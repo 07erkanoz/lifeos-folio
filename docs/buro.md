@@ -155,10 +155,12 @@ UYAP oturum kimlikleri (dosyaId gibi) pakete girmez. Bunlar oturumluktur ve kar�
 
 | Platform | Bulma ve aktarım | Not |
 |---|---|---|
-| Linux | Avahi ile mDNS, arka planda da çalışır | Tepside çalışmayla açık kalır |
-| Windows | mDNS ve TCP dinleme | İlk açılışta Windows Güvenlik Duvarı izni ister |
-| macOS | Bonjour | Info.plist'e `NSLocalNetworkUsageDescription` ve `NSBonjourServices` (`_folio._tcp`) gerekir; yerel ağ izni sorulur |
+| Linux | Avahi ile mDNS, arka planda da çalışır | Tepside çalışmayla açık kalır; ufw ya da firewalld açıksa Senkron’da uyarı ve “İzin ver” (pkexec, yalnız yerel ağlardan) |
+| Windows | mDNS ve TCP dinleme | İlk açılışta Windows Güvenlik Duvarı izni ister; bağlı olunan ağ türünde (çoğu zaman “Ortak”) Folio’ya izin yoksa Senkron’da uyarı ve “İzin ver”: tek yönetici onayıyla Windows’un engelleme kuralı kalkar, “LifeOS Folio (Senkron)” kuralı yalnız yerel alt ağdan izin verir |
+| macOS | Bonjour | Info.plist'e `NSLocalNetworkUsageDescription` ve `NSBonjourServices` (`_folio._tcp`) gerekir; yerel ağ izni sorulur, kapalıysa Senkron’da Sistem Ayarları’na yönlendirilir. Uygulama güvenlik duvarı Folio’yu engelliyorsa “İzin ver” (yönetici parolası); gelen tüm bağlantılar engelliyse ayarlara yönlendirilir |
 | Android | NSD | Yerel ağ izni; büyük aktarımda ön plan hizmeti |
+
+mDNS hiç duyulmasa da (multicast geçirmeyen yönlendirici, kapalı avahi ya da NSD) kendi cihazlar birbirini bulur: eşleşmede ve her duyuluşta cihazın adresi saklanır (`buro_cihazlar.json.adres`); duyulmayan kendi cihaz Şimdi eşitle’de, katılınca ve 45 saniyede bir o adreste denenir. mDNS açılamazsa ağa katılma düşmez.
 | iOS | Bonjour | Yalnız Folio açıkken; paylaşma eklentisi gerekir; Info.plist girdileri macOS'takiyle aynı |
 
 Dart tarafında mDNS için `bonsoir` ya da `nsd` gibi bir paket, şifreli bağlantı için `cryptography` (zaten kullanılıyor) ile Noise ya da `dart:io` SecureSocket düşünülür. Seçim, beş platformda çalıştığı ölçülerek yapılır.

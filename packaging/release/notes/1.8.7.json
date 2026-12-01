@@ -1,0 +1,8 @@
+{
+  "tr": "Senkron onarıldı: telefonda ilk kurulumdaki “Masaüstümdeki Folio’dan al” ve Senkron’daki “Şimdi eşitle” bazı ağlarda hiçbir şey yapmıyordu. Telefon bilgisayarı artık QR ile eşleştiği adresten de bulur; yönlendirici ya da Wi‑Fi cihazların birbirini görmesine izin vermese bile eşitlenir. Cihazlara ulaşılamazsa Folio bunu söyler. Bilgisayarın güvenlik duvarı telefonun bağlanmasını engelliyorsa Senkron’da ve “Telefonumu ekle”de uyarı çıkar, “İzin ver” tek onayla düzeltir: Windows’ta Wi‑Fi “Ortak ağ” olduğunda, Mac’in güvenlik duvarında ve Linux’ta ufw ya da firewalld açıkken. Mac’te yerel ağ izni kapalıysa nereden açılacağı gösterilir. Android’de İndirilenler klasörü arşive eklenebilir (ilk seferde “Tüm dosyalara erişim” izni istenir).",
+  "en": "Senkron fixed: on a phone, “Take from Folio on my computer” during setup and “Sync now” did nothing on some networks. The phone now also finds the computer at the address it paired with by QR, so devices sync even where the router or Wi‑Fi keeps them from seeing each other. When no device can be reached, Folio says so. When the computer’s firewall keeps the phone out, Senkron and “Add my phone” say so and “Allow” fixes it with one approval: on Windows when the Wi‑Fi is a public network, in the Mac’s firewall, and on Linux with ufw or firewalld. On a Mac whose local network permission is off, Folio shows where to turn it on. On Android the Downloads folder can be added to the archive (all-files access is asked for the first time).",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.7: Senkron ve güvenlik duvarı düzeltmeleri.",
+    "en": "LifeOS Ofis 1.8.7: Senkron and firewall fixes."
+  }
+}

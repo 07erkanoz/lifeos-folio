@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../services/office/office_firewall.dart';
 import '../../services/office/office_network.dart';
 import '../../services/office/office_pairing.dart';
 import '../agenda/agenda_page.dart' show AgendaColors;
@@ -350,22 +353,56 @@ class _Result extends StatelessWidget {
   );
 }
 
-/// This computer's firewall (ufw) lets no other device in: one button
-/// asks the system's own password window, as installing does; the
-/// commands are there only should that not be at hand.
+/// This computer's firewall lets no other device in: one button asks the
+/// system's own window for the administrator (the password on Linux and
+/// the Mac, Windows' approval); the commands are there only should that
+/// not be at hand. A Mac that turns away all that comes in is changed by
+/// the person alone, in its settings.
 class FirewallNote extends StatefulWidget {
-  const FirewallNote({super.key, this.at = OfficeNetwork.port, this.onOpened});
+  const FirewallNote({
+    super.key,
+    this.at = OfficeNetwork.port,
+    this.onOpened,
+    @visibleForTesting this.os,
+  });
 
   /// The port Folio listens on.
   final int at;
   final VoidCallback? onOpened;
+
+  /// 'windows', 'macos' or 'linux'; this computer's when not given.
+  final String? os;
 
   @override
   State<FirewallNote> createState() => _FirewallNoteState();
 }
 
 class _FirewallNoteState extends State<FirewallNote> {
-  bool _busy = false, _failed = false, _opened = false;
+  bool _busy = false, _failed = false, _opened = false, _blocksAll = false;
+
+  /// The Linux firewall, for the commands shown: ufw or firewalld.
+  String? _kind;
+
+  String get _os => widget.os ?? Platform.operatingSystem;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_os == 'linux') {
+      unawaited(
+        OfficeFirewall.linuxKind().then((k) {
+          if (mounted) setState(() => _kind = k);
+        }),
+      );
+    }
+    if (_os == 'macos') {
+      unawaited(
+        OfficeFirewall.macBlocksAll().then((all) {
+          if (mounted) setState(() => _blocksAll = all);
+        }),
+      );
+    }
+  }
 
   Future<void> _open() async {
     setState(() => _busy = true);
@@ -379,6 +416,35 @@ class _FirewallNoteState extends State<FirewallNote> {
     if (ok) widget.onOpened?.call();
   }
 
+  String get _why => switch (_os) {
+    'windows' =>
+      'Windows, bu bilgisayarın bağlı olduğu ağda öbür cihazların '
+          'Folio’ya bağlanmasını engelliyor (çoğu zaman Wi‑Fi “Ortak ağ” '
+          'olarak ayarlı olduğu için). “İzin ver”e basın; Windows bir kez '
+          'yönetici onayı ister. İzin yalnız aynı yerel ağdaki cihazlar '
+          'içindir.',
+    'macos' when _blocksAll =>
+      'Mac’in güvenlik duvarı gelen tüm bağlantıları engelliyor. Sistem '
+          'Ayarları › Ağ › Güvenlik Duvarı › Seçenekler’de “Gelen tüm '
+          'bağlantıları engelle”yi kapatın.',
+    'macos' =>
+      'Mac’in güvenlik duvarı öbür cihazların Folio’ya bağlanmasına izin '
+          'vermiyor. “İzin ver”e basın; Mac yönetici parolanızı bir kez '
+          'sorar.',
+    _ =>
+      'Bu bilgisayarın güvenlik duvarı öbür cihazların bağlanmasına izin '
+          'vermiyor. “İzin ver”e basın; bilgisayarınız şifrenizi bir kez '
+          'sorar.',
+  };
+
+  List<String> get _commands {
+    final rules = OfficeNetwork.firewallRules(
+      widget.at,
+      kind: _os == 'linux' ? (_kind ?? 'ufw') : _os,
+    );
+    return _os == 'windows' ? rules : [for (final r in rules) 'sudo $r'];
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_opened) {
@@ -389,6 +455,7 @@ class _FirewallNoteState extends State<FirewallNote> {
             'bağlanabilir.',
       );
     }
+    final ink = tone(const Color(0xFF6B4A12));
     return Container(
       key: const ValueKey('firewall-note'),
       padding: const EdgeInsets.all(10),
@@ -399,37 +466,41 @@ class _FirewallNoteState extends State<FirewallNote> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Bu bilgisayarın güvenlik duvarı öbür cihazların bağlanmasına '
-            'izin vermiyor. “İzin ver”e basın; bilgisayarınız şifrenizi '
-            'bir kez sorar.',
-            style: TextStyle(
-              fontSize: 12.5,
-              color: tone(const Color(0xFF6B4A12)),
-            ),
-          ),
+          Text(_why, style: TextStyle(fontSize: 12.5, color: ink)),
           const SizedBox(height: 8),
-          FilledButton.tonal(
-            key: const ValueKey('firewall-open'),
-            onPressed: _busy ? null : () => unawaited(_open()),
-            child: Text(_busy ? 'Bekleniyor…' : 'İzin ver'),
-          ),
+          if (_os == 'macos' && _blocksAll)
+            FilledButton.tonal(
+              key: const ValueKey('firewall-settings'),
+              onPressed: () => unawaited(
+                launchUrl(
+                  Uri.parse(
+                    'x-apple.systempreferences:'
+                    'com.apple.preference.security?Firewall',
+                  ),
+                ),
+              ),
+              child: const Text('Ayarları aç'),
+            )
+          else
+            FilledButton.tonal(
+              key: const ValueKey('firewall-open'),
+              onPressed: _busy ? null : () => unawaited(_open()),
+              child: Text(_busy ? 'Bekleniyor…' : 'İzin ver'),
+            ),
           if (_failed) ...[
             const SizedBox(height: 8),
             Text(
-              'İzin verilemedi. Bilgisayarınızı yöneten biri uçbirimde şu '
-              'komutları bir kez çalıştırabilir:',
-              style: TextStyle(
-                fontSize: 12,
-                color: tone(const Color(0xFF6B4A12)),
-              ),
+              _os == 'windows'
+                  ? 'İzin verilemedi. Bilgisayarınızı yöneten biri, yönetici '
+                        'olarak açılan PowerShell’de şu komutu bir kez '
+                        'çalıştırabilir:'
+                  : 'İzin verilemedi. Bilgisayarınızı yöneten biri uçbirimde '
+                        'şu komutları bir kez çalıştırabilir:',
+              style: TextStyle(fontSize: 12, color: ink),
             ),
             const SizedBox(height: 4),
             SelectableText(
-              [
-                for (final rule in OfficeNetwork.firewallRules(widget.at))
-                  'sudo $rule',
-              ].join('\n'),
+              _commands.join('\n'),
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
             ),
           ],

@@ -14,6 +14,7 @@ import '../platform/app_directories.dart';
 import '../sync/sync_caps.dart';
 import 'office_channel.dart';
 import 'office_chat.dart';
+import 'office_firewall.dart';
 import 'office_identity.dart';
 import 'office_known.dart';
 import 'office_ledger.dart';
@@ -981,8 +982,11 @@ class OfficeNetwork extends ChangeNotifier {
         );
         probe.destroy();
         host = h;
+        localNetworkDenied.value = false;
         break;
-      } catch (_) {}
+      } catch (e) {
+        _heardRefusal(e);
+      }
     }
     // On no network of the computer's: over the relay, by the QR's code.
     if (host == null) return invite.remote ? _pairOver(invite) : null;
@@ -1560,9 +1564,26 @@ class OfficeNetwork extends ChangeNotifier {
         timeout: const Duration(seconds: 3),
       );
       probe.destroy();
+      localNetworkDenied.value = false;
       return true;
-    } catch (_) {
+    } catch (e) {
+      _heardRefusal(e);
       return false;
+    }
+  }
+
+  /// On a Mac (macOS 15 and later) or an iPhone whose "Yerel Ağ" permission
+  /// was not given to Folio: no device on the network can be reached, and
+  /// only the person can allow it, in the system's settings.
+  static final localNetworkDenied = ValueNotifier<bool>(false);
+
+  /// A connection to a device on the network refused by the system itself:
+  /// on Apple's systems "No route to host" (EHOSTUNREACH, 65) is what a
+  /// missing local network permission looks like.
+  static void _heardRefusal(Object e) {
+    if (!(Platform.isMacOS || Platform.isIOS)) return;
+    if (e is SocketException && e.osError?.errorCode == 65) {
+      localNetworkDenied.value = true;
     }
   }
 
@@ -3922,67 +3943,25 @@ class OfficeNetwork extends ChangeNotifier {
     }
   }
 
-  /// Whether this computer's firewall keeps others out: ufw on Linux,
-  /// which lets nothing in until told to. Windows asks by itself.
   /// The port this Folio listens on now: [port], or another when that
   /// was taken.
   int get listeningPort => _server?.port ?? port;
 
-  /// The local networks only: the office's and the home's, never all of
-  /// the internet.
-  static const _local = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
+  /// The rules that let the person's phone and the office in on [at], as
+  /// the administrator types them (OfficeFirewall.rules).
+  static List<String> firewallRules(int at, {String? kind}) =>
+      OfficeFirewall.rules(at, kind: kind);
 
-  /// The rules that let the person's phone and the office in on [at].
-  static List<String> firewallRules(int at) => [
-    for (final net in _local) ...[
-      'ufw allow from $net to any port $at proto tcp',
-      'ufw allow from $net to any port 5353 proto udp',
-    ],
-  ];
+  /// Whether this computer's firewall keeps the person's other devices out
+  /// of Folio on [at]: ufw or firewalld on Linux, the network's rules on
+  /// Windows, the application firewall on a Mac (OfficeFirewall).
+  static Future<bool> firewallBlocks({int at = port}) =>
+      OfficeFirewall.blocks(at: at);
 
-  static Future<bool> firewallBlocks({int at = port}) async {
-    if (!Platform.isLinux) return false;
-    try {
-      final mark = await _firewallMark();
-      if (await mark.exists()) {
-        final kept = jsonDecode(await mark.readAsString());
-        if (kept is Map && kept['kapi'] == at) return false;
-      }
-      final r = await Process.run('systemctl', ['is-active', 'ufw']);
-      return '${r.stdout}'.trim() == 'active';
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Kept once the firewall was opened from Folio, with the port it was
-  /// opened for: ufw's rules cannot be read without the administrator. A
-  /// hint only, for Folio to say no more; it opens nothing.
-  static Future<File> _firewallMark() async => File(
-    p.join((await folioSupportDirectory()).path, 'guvenlik_duvari.json'),
-  );
-
-  /// "İzin ver": the system's own password window (pkexec), the same one
-  /// that asks when software is installed, then the rules for [at], from
-  /// the local networks only. True when they were added.
-  static Future<bool> openFirewall({int at = port}) async {
-    if (!Platform.isLinux) return false;
-    try {
-      // Fixed words only: nothing the user or the network says is in it.
-      final r = await Process.run('pkexec', [
-        'sh',
-        '-c',
-        firewallRules(at).join(' && '),
-      ]);
-      if (r.exitCode != 0) return false;
-      final mark = await _firewallMark();
-      await mark.parent.create(recursive: true);
-      await mark.writeAsString(jsonEncode({'kapi': at}));
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
+  /// "İzin ver": the system's own window for the administrator, then the
+  /// rules for [at]. True when they were added.
+  static Future<bool> openFirewall({int at = port}) =>
+      OfficeFirewall.open(at: at);
 
   int _silent = 0;
 

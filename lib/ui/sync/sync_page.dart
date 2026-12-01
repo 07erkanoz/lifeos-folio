@@ -20,6 +20,7 @@ import '../office/remote_pairing.dart';
 import '../widgets/drop_zone.dart';
 import '../widgets/notice.dart';
 import '../portfolio/portfolio_rows.dart' show clockText, dayText;
+import '../theme/folio_palette.dart';
 
 /// Senkron (docs/design, the approved mock): the person's own devices and
 /// what they keep alike when on the same network.
@@ -80,6 +81,45 @@ class _SyncPageState extends State<SyncPage> {
   static bool get _phone =>
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// A Mac or an iPhone that did not give Folio the "Yerel Ağ" permission:
+  /// nothing on the network is reached until the person allows it.
+  Widget _localNetworkNote() => Container(
+    key: const ValueKey('local-network-note'),
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: tone(const Color(0xFFFFF4E5)),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Folio’nun yerel ağı kullanma izni kapalı; öbür cihazlarınıza '
+          'ulaşılamıyor. Sistem Ayarları › Gizlilik ve Güvenlik › Yerel '
+          'Ağ’da LifeOS Folio’yu açın.',
+          style: TextStyle(
+            fontSize: 12.5,
+            color: tone(const Color(0xFF6B4A12)),
+          ),
+        ),
+        if (Platform.isMacOS) ...[
+          const SizedBox(height: 8),
+          FilledButton.tonal(
+            onPressed: () => unawaited(
+              launchUrl(
+                Uri.parse(
+                  'x-apple.systempreferences:'
+                  'com.apple.preference.security?Privacy_LocalNetwork',
+                ),
+              ),
+            ),
+            child: const Text('Ayarları aç'),
+          ),
+        ],
+      ],
+    ),
+  );
 
   Future<void> _now() async {
     setState(() => _syncing = true);
@@ -311,8 +351,20 @@ class _SyncPageState extends State<SyncPage> {
               ],
               if (_walled) ...[
                 const SizedBox(height: 10),
-                FirewallNote(at: _net.listeningPort),
+                FirewallNote(
+                  at: _net.listeningPort,
+                  onOpened: () => unawaited(_net.syncOwn()),
+                ),
               ],
+              ValueListenableBuilder<bool>(
+                valueListenable: OfficeNetwork.localNetworkDenied,
+                builder: (context, denied, _) => denied
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: _localNetworkNote(),
+                      )
+                    : const SizedBox.shrink(),
+              ),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
