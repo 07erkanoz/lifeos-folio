@@ -160,9 +160,14 @@ class _MessagesPageState extends State<MessagesPage> {
     );
   }
 
+  /// Whether the talk is shown beside the list. Decided by the page's own
+  /// room, not the screen's: beside the panel an unfolded Fold or a tablet
+  /// has less than its width, and a talk pressed opens on its own page.
+  bool _side = false;
+
   void _show(Chat chat) {
     unawaited(_net.markRead(chat));
-    if (MediaQuery.sizeOf(context).width < 900) {
+    if (!_side) {
       unawaited(
         Navigator.of(context).push(
           MaterialPageRoute<void>(
@@ -192,7 +197,7 @@ class _MessagesPageState extends State<MessagesPage> {
           final chats = _net.chats.all;
           return LayoutBuilder(
             builder: (context, box) {
-              final wide = box.maxWidth >= 900;
+              final wide = _side = box.maxWidth >= 900;
               final list = Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

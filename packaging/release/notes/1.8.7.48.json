@@ -1,0 +1,8 @@
+{
+  "tr": "Katlanabilir telefonlar ve tabletler için düzeltmeler: Fold açıkken ya da tablette Ajanda'da duruşmaya, Tebligatlarım'da tebligata ve Mesajlar'da sohbete dokununca ayrıntı artık açılıyor; aramadan açılan dosya belgesi de yer yoksa kendi sayfasında açılır. Ajanda'nın üst çubuğu dar ekranda taşmıyor, düğmeler yana kayar. Sol menü dar ekranda »» düğmesiyle sayfanın üstünde açılır, yanına dokununca kapanır. Sol menüdeki “Klasör ekle” düğmesi artık ayarları değil, klasör seçimini açar.",
+  "en": "Fixes for foldables and tablets: on an unfolded Fold or a tablet, tapping a hearing in the Agenda, a notice in Tebligatlarım or a chat in Messages now opens its details; a case document opened from search opens on its own page when there is no room beside the list. The Agenda's top bar no longer overflows on narrow screens; its buttons slide. On narrow screens the side menu opens over the page with its »» button and closes with a tap beside it. The side menu's “Add folder” button now picks a folder instead of opening the settings.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.7.48: katlanabilir telefon ve tablet düzeltmeleri.",
+    "en": "LifeOS Ofis 1.8.7.48: foldable and tablet fixes."
+  }
+}

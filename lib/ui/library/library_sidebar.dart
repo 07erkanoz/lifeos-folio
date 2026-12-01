@@ -13,6 +13,7 @@ class LibrarySidebar extends StatelessWidget {
   final String group;
   final VoidCallback pickFiles;
   final VoidCallback pickFolder;
+  final VoidCallback openSettings;
   final VoidCallback showStatus;
   final ValueChanged<String> selectGroup;
 
@@ -87,6 +88,7 @@ class LibrarySidebar extends StatelessWidget {
     required this.group,
     required this.pickFiles,
     required this.pickFolder,
+    required this.openSettings,
     required this.showStatus,
     required this.selectGroup,
     this.shareFolder,
@@ -611,7 +613,7 @@ class LibrarySidebar extends StatelessWidget {
                       if (compact) ...[
                         IconButton(
                           tooltip: 'Ayarlar',
-                          onPressed: pickFolder,
+                          onPressed: openSettings,
                           icon: const Icon(Icons.settings_outlined, size: 18),
                         ),
                         const SizedBox(height: 12),
@@ -630,7 +632,7 @@ class LibrarySidebar extends StatelessWidget {
                           children: [
                             Expanded(
                               child: TextButton.icon(
-                                onPressed: pickFolder,
+                                onPressed: openSettings,
                                 style: TextButton.styleFrom(
                                   foregroundColor: scheme.onSurface,
                                   alignment: Alignment.centerLeft,

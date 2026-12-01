@@ -245,6 +245,20 @@ void main() {
     }
   });
 
+  testWidgets('between a phone and a wide window (an unfolded Fold) a '
+      'hearing pressed opens its card from below', (tester) async {
+    await pump(tester, size: const Size(920, 980));
+    expect(find.byKey(const ValueKey('agenda-prep')), findsNothing);
+    final hearing = find.byWidgetPredicate(
+      (w) =>
+          w.key is ValueKey<String> &&
+          (w.key! as ValueKey<String>).value.startsWith('agenda-hearing-'),
+    );
+    await tester.tap(hearing.first);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('agenda-prep')), findsOneWidget);
+  });
+
   testWidgets('a petition begun from the card closes the sheet first', (
     tester,
   ) async {

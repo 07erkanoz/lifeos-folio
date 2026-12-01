@@ -188,6 +188,15 @@ void main() {
     }
   });
 
+  testWidgets('between a phone and a wide window (an unfolded Fold) a '
+      'notice opens on a page of its own', (tester) async {
+    await pump(tester, size: const Size(920, 980));
+    expect(find.textContaining('otomatik eşleşti'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('uets-row-m1')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('otomatik eşleşti'), findsOne);
+  });
+
   testWidgets('a notice whose package came shows its envelope’s time, its '
       'documents and its waiting deadline', (tester) async {
     await pump(

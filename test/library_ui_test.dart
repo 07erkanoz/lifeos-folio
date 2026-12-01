@@ -233,6 +233,33 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('on a tablet or an unfolded Fold the panel\'s button opens it '
+      'over the page, and a tap beside it folds it again', (tester) async {
+    tester.view.physicalSize = const Size(900, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const EvrakConvertApp());
+    await tester.pump();
+    bool folded() =>
+        tester.widget<LibrarySidebar>(find.byType(LibrarySidebar)).compact;
+    expect(folded(), isTrue);
+    await tester.tap(find.byKey(const ValueKey('sidebar-toggle')));
+    await tester.pumpAndSettle();
+    expect(folded(), isFalse);
+    await tester.tapAt(const Offset(800, 500));
+    await tester.pumpAndSettle();
+    expect(folded(), isTrue);
+    // Its button folds it as well.
+    await tester.tap(find.byKey(const ValueKey('sidebar-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sidebar-toggle')));
+    await tester.pumpAndSettle();
+    expect(folded(), isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('the panel does not name Folio where the window\'s bar does', (
     tester,
   ) async {
@@ -245,6 +272,7 @@ void main() {
           group: 'all',
           pickFiles: () {},
           pickFolder: () {},
+          openSettings: () {},
           showStatus: () {},
           selectGroup: (_) {},
           selectFolder: (_) {},

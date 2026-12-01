@@ -26,6 +26,7 @@ void main() {
             group: group,
             pickFiles: () {},
             pickFolder: () {},
+            openSettings: () {},
             showStatus: () {},
             selectGroup: chosen.add,
             selectFolder: (_) {},

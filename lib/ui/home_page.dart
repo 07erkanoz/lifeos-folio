@@ -48,6 +48,7 @@ import '../services/editor/document_history.dart';
 import 'widgets/document_history_dialog.dart';
 import 'widgets/document_versions_window.dart';
 import 'widgets/draft_prompts.dart' show draftDate;
+import 'mobile/phone_folder_picker.dart';
 import 'widgets/notice.dart';
 import 'widgets/save_folder_sheet.dart';
 import '../services/platform/phone_document_save.dart';
@@ -463,7 +464,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// mounted with their drafts; native close still uses the shared save guard.
   /// A Mac's app menu, Ayarlar… (⌘,): the settings, as the sidebar's.
   void showSettings() {
-    if (_group != 'ayarlar') _pickFolder();
+    if (_group != 'ayarlar') _openSettings();
   }
 
   void showHomeFromTray() {
@@ -866,7 +867,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       },
       onExit: (_) {
         _peekSoon?.cancel();
-        if (_panelPeek) setState(() => _panelPeek = false);
+        if (_panelPeek && !_panelTapped) setState(() => _panelPeek = false);
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
@@ -882,16 +883,40 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ]
               : const [],
         ),
-        child: _sidebar(folded && !peeking, open: !folded),
+        child: _sidebar(
+          folded && !peeking,
+          open: !folded || (peeking && _panelFixed),
+        ),
       ),
     );
   }
 
+  /// Whether the panel is folded whatever the lawyer chose: a window
+  /// narrower than the panel and the page side by side (a tablet, an
+  /// unfolded Fold) or the editor. There, its button opens it over the page.
+  bool _panelFixed = false;
+
+  /// The panel opened over the page by its button, not by the pointer
+  /// resting on it: a tap beside it, or a choice in it, folds it again.
+  bool _panelTapped = false;
+
   /// The panel opened or folded by hand on this page.
   void _togglePanel(bool open) => setState(() {
+    if (_panelFixed) {
+      _panelPeek = _panelTapped = !_panelPeek;
+      return;
+    }
     _panelPinned[_panelPage] = !open;
-    _panelPeek = false;
+    _panelPeek = _panelTapped = false;
   });
+
+  /// The panel opened over the page folded again.
+  void _foldPeek() {
+    if (_panelPeek) {
+      setState(() => _panelPeek = _panelTapped = false);
+    }
+  }
+
   bool _previewExpanded = false;
 
   /// Text providers owned by the open PDFium viewers. This is the same text
@@ -1486,7 +1511,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   /// The settings (docs/design/ayarlar-taslak.png): a page of their own,
   /// over everything on a phone, in the window's place on a computer.
-  void _pickFolder() {
+  void _openSettings() {
     if (MediaQuery.sizeOf(context).width < 700) {
       unawaited(
         SettingsPage.open(
@@ -1499,6 +1524,30 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     _settingsFrom = _group == 'ayarlar' ? _settingsFrom : _group;
     unawaited(_selectGroup('ayarlar'));
+  }
+
+  /// A folder added to the archive, chosen as the phone or the computer
+  /// chooses folders; its documents are indexed as they are found.
+  Future<void> _addFolder() async {
+    try {
+      final path = DocumentIntents.picksFolders
+          ? await pickPhoneFolder(context)
+          : await FilePicker.getDirectoryPath(
+              dialogTitle: 'Arşive eklenecek klasörü seçin',
+            );
+      if (path != null && mounted) {
+        await _library.addPaths([path], recursive: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        showNotice(
+          context,
+          'Klasör eklenemedi',
+          detail: '$e',
+          kind: NoticeKind.error,
+        );
+      }
+    }
   }
 
   /// Where the settings were opened from, to go back to.
@@ -2400,6 +2449,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ? !_editorPanelsVisible
           : (_fullScreen || (!_showLibrary && _previewExpanded));
       final folded = _panelFolded(compact, constraints.maxWidth);
+      _panelFixed = compact || !_showLibrary;
+      if (!folded || mobile) _panelPeek = _panelTapped = false;
       final scheme = Theme.of(context).colorScheme;
       final mobileHome = mobile && !_mobileArchive;
       return PopScope<Object?>(
@@ -2574,7 +2625,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                             ),
                                             IconButton(
                                               tooltip: 'Ayarlar',
-                                              onPressed: _pickFolder,
+                                              onPressed: _openSettings,
                                               icon: const Icon(
                                                 Icons.settings_outlined,
                                               ),
@@ -3161,6 +3212,17 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ),
                           ],
                         ),
+                        // Opened over the page by a tap: a tap beside it
+                        // folds it again.
+                        if (!mobile && !hidePanel && folded && _panelTapped)
+                          Positioned.fill(
+                            child: GestureDetector(
+                              key: const ValueKey('sidebar-scrim'),
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _foldPeek,
+                              child: const ColoredBox(color: Color(0x33000000)),
+                            ),
+                          ),
                         if (!mobile && !hidePanel)
                           Positioned(
                             left: 0,
@@ -3208,7 +3270,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     },
     pickFolder: () {
       _closeDrawer();
-      _pickFolder();
+      unawaited(_addFolder());
+    },
+    openSettings: () {
+      _closeDrawer();
+      _openSettings();
     },
     shareFolder: (path, {required office}) =>
         unawaited(_shareFolder(path, office: office)),
@@ -3288,7 +3354,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     },
     onSettings: () {
       _closeDrawer();
-      _pickFolder();
+      _openSettings();
     },
     onConnectMobile: () async {
       _closeDrawer();
@@ -3328,6 +3394,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   );
 
   void _closeDrawer() {
+    _foldPeek();
     if (MediaQuery.sizeOf(context).width < 700) Navigator.of(context).pop();
   }
 

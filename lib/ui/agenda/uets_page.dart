@@ -104,6 +104,11 @@ class _UetsPageState extends State<UetsPage> {
   /// notice on a page of its own.
   bool _narrow = false;
 
+  /// Whether the chosen notice is shown beside the list. Decided by the
+  /// list's own room, not the screen's: between a phone and a wide window
+  /// (an unfolded Fold) there is neither, and a row pressed opens it.
+  bool _side = false;
+
   /// Ticks with every change, for the notice's own page.
   final _changes = ValueNotifier<int>(0);
 
@@ -402,7 +407,8 @@ class _UetsPageState extends State<UetsPage> {
                       Expanded(child: _list(context)),
                     ],
                   );
-                  if (box.maxWidth < 900) return main;
+                  _side = box.maxWidth >= 900;
+                  if (!_side) return main;
                   return Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -928,7 +934,7 @@ class _UetsPageState extends State<UetsPage> {
           _partsProblem = null;
         });
         if (unread) _markSeen([m.id]);
-        if (_narrow) _openNotice();
+        if (!_side) _openNotice();
       },
       child: Container(
         color: selected ? scheme.primaryContainer.withValues(alpha: .5) : null,

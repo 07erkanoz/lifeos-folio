@@ -207,6 +207,10 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
   /// Whether the last build put the preview beside the list.
   bool _previewShowing = false;
 
+  /// Whether the page has room for a document beside the list, as last
+  /// laid out: a document asked for opens there, else on its own page.
+  bool _splitNow = false;
+
   /// The whole heading shown while a document is open beside the list:
   /// asked for with "Ayrıntılar", or the list scrolled up. Kept from case
   /// to case while Folio runs.
@@ -344,7 +348,7 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
     if (d == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (MediaQuery.sizeOf(context).width >= 900) {
+      if (_splitNow) {
         _show(d);
       } else {
         unawaited(_openPreviewPage(d));
@@ -633,7 +637,8 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
           final wide = box.maxWidth >= 900;
           // Room for the list and a document beside it: the page fills the
           // window and only the list scrolls.
-          final split = box.maxWidth >= 1100 && box.maxHeight >= 520;
+          final split = _splitNow =
+              box.maxWidth >= 1100 && box.maxHeight >= 520;
           _previewShowing =
               split &&
               _previewOpen &&

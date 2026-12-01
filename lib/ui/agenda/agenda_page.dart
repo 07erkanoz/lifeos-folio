@@ -183,6 +183,12 @@ class _AgendaPageState extends State<AgendaPage> {
   /// A phone's width: two rows on top, the list for the week and the
   /// month, and the preparation card in a sheet from below (§13).
   bool _narrow = false;
+
+  /// Whether the chosen hearing's card is shown beside the agenda. Decided
+  /// by the agenda's own room, not the screen's: between a phone and a wide
+  /// window (an unfolded Fold) there is neither, and a hearing pressed
+  /// opens it from below.
+  bool _side = false;
   static const narrowWidth = 700.0;
 
   /// Ticks with every change, for the sheet that shows the card.
@@ -508,7 +514,7 @@ class _AgendaPageState extends State<AgendaPage> {
               padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 16),
               child: LayoutBuilder(
                 builder: (context, box) {
-                  final side = box.maxWidth >= 1000;
+                  final side = _side = box.maxWidth >= 1000;
                   final main = Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -603,6 +609,7 @@ class _AgendaPageState extends State<AgendaPage> {
         ),
       ),
     );
+    final controls = _topControls(context, box);
     return Container(
       height: 58,
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -610,140 +617,171 @@ class _AgendaPageState extends State<AgendaPage> {
         color: scheme.surface,
         border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
       ),
-      child: Row(
-        children: [
-          const Text(
-            'Ajanda',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(width: 10),
-          Flexible(
-            child: Text(
-              '/ Duruşmalar, süreler ve işleriniz',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: AgendaColors.muted),
-            ),
-          ),
-          const Spacer(),
-          const HelpButton(Help.agenda),
-          const SizedBox(width: 8),
-          box(
-            const Icon(Icons.chevron_left, size: 16),
-            onTap: () => _move(-1),
-            tooltip: 'Önceki',
-          ),
-          const SizedBox(width: 6),
-          box(
-            const Text('Bugün', style: TextStyle(fontSize: 13)),
-            onTap: () {
-              setState(() => _anchor = _day(_now()));
-              _reload();
-            },
-          ),
-          const SizedBox(width: 6),
-          box(
-            const Icon(Icons.chevron_right, size: 16),
-            onTap: () => _move(1),
-            tooltip: 'Sonraki',
-          ),
-          const SizedBox(width: 12),
-          Text(
-            _rangeLabel,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(width: 14),
-          // The views as pills on a grey track.
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                for (final (view, label) in const [
-                  (_View.day, 'Gün'),
-                  (_View.week, 'Hafta'),
-                  (_View.month, 'Ay'),
-                  (_View.list, 'Liste'),
-                ])
-                  InkWell(
-                    key: ValueKey('agenda-view-${view.name}'),
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () {
-                      setState(() {
-                        _view = view;
-                        // The list is the days ahead: from today, chosen.
-                        if (view == _View.list) _anchor = _day(_now());
-                      });
-                      unawaited(_saveView());
-                      _reload();
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _view == view ? scheme.surface : null,
-                        borderRadius: BorderRadius.circular(8),
-                        boxShadow: _view == view
-                            ? const [
-                                BoxShadow(
-                                  color: Color(0x1A000000),
-                                  blurRadius: 3,
-                                  offset: Offset(0, 1),
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: _view == view
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: _view == view
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
+      child: LayoutBuilder(
+        builder: (context, bar) {
+          final wide = bar.maxWidth >= 1100;
+          return Row(
+            children: [
+              const Text(
+                'Ajanda',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(width: 10),
+              if (wide) ...[
+                Flexible(
+                  child: Text(
+                    '/ Duruşmalar, süreler ve işleriniz',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: AgendaColors.muted),
+                  ),
+                ),
+                const Spacer(),
+                ...controls,
+              ] else
+                // Between a phone and a wide window (an unfolded Fold) the
+                // controls do not all fit: they slide, the last ones in reach.
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      reverse: true,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: controls,
                       ),
                     ),
                   ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-            key: const ValueKey('agenda-calendar'),
-            tooltip: 'Takvime aktar (Google, Outlook, Apple)',
-            onPressed: _db == null ? null : _exportCalendar,
-            icon: const Icon(Icons.event_available_outlined, size: 20),
-          ),
-          const SizedBox(width: 6),
-          FilledButton.icon(
-            key: const ValueKey('agenda-add'),
-            onPressed: _db == null ? null : () => _addItem(),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-              textStyle: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            icon: const Icon(Icons.add, size: 16),
-            label: const Text('Not / iş ekle'),
-          ),
-        ],
+                ),
+            ],
+          );
+        },
       ),
     );
+  }
+
+  /// The top bar's buttons: the days, the views, the calendar and adding.
+  List<Widget> _topControls(
+    BuildContext context,
+    Widget Function(Widget child, {VoidCallback? onTap, String? tooltip}) box,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    return [
+      const HelpButton(Help.agenda),
+      const SizedBox(width: 8),
+      box(
+        const Icon(Icons.chevron_left, size: 16),
+        onTap: () => _move(-1),
+        tooltip: 'Önceki',
+      ),
+      const SizedBox(width: 6),
+      box(
+        const Text('Bugün', style: TextStyle(fontSize: 13)),
+        onTap: () {
+          setState(() => _anchor = _day(_now()));
+          _reload();
+        },
+      ),
+      const SizedBox(width: 6),
+      box(
+        const Icon(Icons.chevron_right, size: 16),
+        onTap: () => _move(1),
+        tooltip: 'Sonraki',
+      ),
+      const SizedBox(width: 12),
+      Text(
+        _rangeLabel,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(width: 14),
+      // The views as pills on a grey track.
+      Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            for (final (view, label) in const [
+              (_View.day, 'Gün'),
+              (_View.week, 'Hafta'),
+              (_View.month, 'Ay'),
+              (_View.list, 'Liste'),
+            ])
+              InkWell(
+                key: ValueKey('agenda-view-${view.name}'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  setState(() {
+                    _view = view;
+                    // The list is the days ahead: from today, chosen.
+                    if (view == _View.list) _anchor = _day(_now());
+                  });
+                  unawaited(_saveView());
+                  _reload();
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _view == view ? scheme.surface : null,
+                    borderRadius: BorderRadius.circular(8),
+                    boxShadow: _view == view
+                        ? const [
+                            BoxShadow(
+                              color: Color(0x1A000000),
+                              blurRadius: 3,
+                              offset: Offset(0, 1),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: _view == view
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: _view == view
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(width: 8),
+      IconButton(
+        key: const ValueKey('agenda-calendar'),
+        tooltip: 'Takvime aktar (Google, Outlook, Apple)',
+        onPressed: _db == null ? null : _exportCalendar,
+        icon: const Icon(Icons.event_available_outlined, size: 20),
+      ),
+      const SizedBox(width: 6),
+      FilledButton.icon(
+        key: const ValueKey('agenda-add'),
+        onPressed: _db == null ? null : () => _addItem(),
+        style: FilledButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          textStyle: const TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        icon: const Icon(Icons.add, size: 16),
+        label: const Text('Not / iş ekle'),
+      ),
+    ];
   }
 
   Widget _channels(BuildContext context) => Padding(
@@ -1333,7 +1371,7 @@ class _AgendaPageState extends State<AgendaPage> {
       selected: h.key == _selected,
       onTap: () {
         setState(() => _selected = h.key);
-        if (_narrow) _showPrep();
+        if (!_side) _showPrep();
       },
     );
   }
