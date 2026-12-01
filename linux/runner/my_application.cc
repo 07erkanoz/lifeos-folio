@@ -16,10 +16,20 @@
 
 void register_quick_search(FlView* view, GtkWindow* window);
 
-#ifdef FOLIO_EDITOR
+#if defined(FOLIO_EDITOR)
 // LifeOS Editor: the same app, asked for its editor alone.
 static constexpr const char* kTitle = "LifeOS Edit\xc3\xb6r";
 static constexpr const char* kIcon = "lifeos_editor.png";
+#elif defined(FOLIO_OFIS)
+// LifeOS Ofis: the same app, asked for the documents and the editor for
+// anyone (lib/ofis_app.dart).
+static constexpr const char* kTitle = "LifeOS Ofis";
+static constexpr const char* kIcon = "lifeos_ofis.png";
+#elif defined(FOLIO_AJAN)
+// Folio Ajan: the voice assistant, a program of its own beside Folio
+// (lib/ajan_app.dart); Folio's mark is its icon.
+static constexpr const char* kTitle = "Folio Ajan";
+static constexpr const char* kIcon = "lifeos_folio.png";
 #else
 static constexpr const char* kTitle = "LifeOS Folio";
 static constexpr const char* kIcon = "lifeos_folio.png";
@@ -28,13 +38,33 @@ static constexpr const char* kIcon = "lifeos_folio.png";
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  // Opened as a preview: keeps the size it asks for, never maximized.
+  gboolean preview;
+  // Folio Ajan: no window until Dart shows it, full screen or small, or
+  // none at all while it only listens (--arka).
+  gboolean hidden;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
+  if (self->hidden) return;
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+}
+
+// Folio, its editor and Ofis are maximized as the window is shown (by the
+// first frame or by Dart, whichever comes first), before it is mapped: it
+// appears maximized, never small first. Asked earlier, before the view was
+// realized, the window stayed black on two LifeOS computers (20 Kasım 2026).
+//
+// Once: "show" comes again each time Dart shows the window, and the quick
+// search's palette, shown from hidden, was maximized with it, filling the
+// screen and waiting to be made small again (22 Kasım 2026).
+static void maximize_on_show_cb(GtkWidget* window, MyApplication* self) {
+  g_signal_handlers_disconnect_by_func(
+      window, reinterpret_cast<gpointer>(maximize_on_show_cb), self);
+  if (!self->preview) gtk_window_maximize(GTK_WINDOW(window));
 }
 
 // GTK asks a Wayland compositor to draw an undecorated window's frame
@@ -71,6 +101,30 @@ static void my_application_activate(GApplication* application) {
                          G_CALLBACK(own_decorations_cb), nullptr);
 
   gtk_window_set_default_size(window, 1280, 720);
+  // A window that can be see-through: the quick search palette is a card
+  // floating over the desktop, in a full-screen window with nothing else
+  // drawn (Wayland lets no app place its window; centred this way it is).
+  // Without a compositor there is no see-through, and the view stays black.
+  GdkScreen* screen = gtk_window_get_screen(window);
+  GdkVisual* rgba = gdk_screen_get_rgba_visual(screen);
+  const gboolean see_through =
+      rgba != nullptr && gdk_screen_is_composited(screen);
+  if (see_through) {
+    gtk_widget_set_visual(GTK_WIDGET(window), rgba);
+    gtk_widget_set_app_paintable(GTK_WIDGET(window), TRUE);
+  }
+  self->preview = FALSE;
+  self->hidden = FALSE;
+  for (char** arg = self->dart_entrypoint_arguments; arg && *arg; arg++) {
+    if (g_strcmp0(*arg, "--preview") == 0) self->preview = TRUE;
+    // Started by Folio Ajan for UYAP or UETS: in the tray, no window.
+    if (g_strcmp0(*arg, "--arka") == 0) self->hidden = TRUE;
+  }
+#ifdef FOLIO_AJAN
+  // Its own sizes, set by Dart before it shows the window.
+  self->preview = TRUE;
+  self->hidden = TRUE;
+#endif
   g_autofree gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
   if (executable != nullptr) {
     g_autofree gchar* directory = g_path_get_dirname(executable);
@@ -97,12 +151,17 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
+  // Skia draws Folio on Linux: Impeller was markedly slower here, Folio
+  // Ajan's animations stuttered under it (22 Kasım 2026).
+  // LIFEOS_CIZIM=impeller chooses Impeller, to compare.
+  fl_dart_project_set_enable_impeller(
+      project, g_strcmp0(g_getenv("LIFEOS_CIZIM"), "impeller") == 0);
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.
-  gdk_rgba_parse(&background_color, "#000000");
+  gdk_rgba_parse(&background_color, see_through ? "#00000000" : "#000000");
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
@@ -112,6 +171,7 @@ static void my_application_activate(GApplication* application) {
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
+  g_signal_connect(window, "show", G_CALLBACK(maximize_on_show_cb), self);
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   register_file_actions(view, window);
@@ -128,11 +188,18 @@ static gboolean my_application_local_command_line(GApplication* application,
                                                   int* exit_status) {
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
-#ifdef FOLIO_EDITOR
-  // And put --editor first, which is all that makes this program the editor.
+#if defined(FOLIO_EDITOR) || defined(FOLIO_OFIS) || defined(FOLIO_AJAN)
+  // And put --editor (or --ofis, --ajan) first, which is all that makes this
+  // program the editor (or Ofis).
   {
     GStrvBuilder* builder = g_strv_builder_new();
+#if defined(FOLIO_OFIS)
+    g_strv_builder_add(builder, "--ofis");
+#elif defined(FOLIO_AJAN)
+    g_strv_builder_add(builder, "--ajan");
+#else
     g_strv_builder_add(builder, "--editor");
+#endif
     g_strv_builder_addv(builder, (const char**)(*arguments + 1));
     self->dart_entrypoint_arguments = g_strv_builder_end(builder);
     g_strv_builder_unref(builder);

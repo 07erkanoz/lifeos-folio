@@ -13,6 +13,8 @@ import 'package:xml/xml.dart' show XmlBuilder;
 import '../../models/document_model.dart';
 import '../editor/tab_stops.dart';
 import '../layout/page_numbers.dart';
+import 'docx_regions.dart';
+import 'docx_splice.dart';
 
 class DocxBridge {
   static Future<DocModel?> readFile(String filePath) async {
@@ -27,16 +29,25 @@ class DocxBridge {
 
   static Future<DocModel?> readBytes(Uint8List bytes) async {
     try {
-      final patched = _preprocessDocxForReading(bytes);
+      bytes = _openContentControls(bytes);
+      final regions = DocxPageRegions.read(bytes);
+      final patched = _preprocessDocxForReading(bytes, regions);
       final doc = await DocxReader.loadFromBytes(patched);
-      return _docxToModel(doc, defaultTabStop: _defaultTabStop(bytes));
+      return _docxToModel(
+        doc,
+        defaultTabStop: _defaultTabStop(bytes),
+        regions: regions,
+      );
     } catch (e) {
       debugPrint('DocxBridge.readBytes hatası: $e');
       return null;
     }
   }
 
-  static Uint8List _preprocessDocxForReading(Uint8List rawBytes) {
+  static Uint8List _preprocessDocxForReading(
+    Uint8List rawBytes, [
+    DocxPageRegions? regions,
+  ]) {
     try {
       final input = ZipDecoder().decodeBytes(rawBytes);
       final output = Archive();
@@ -57,6 +68,21 @@ class DocxBridge {
         if (isPatchableXml) {
           content = _stripFalseToggleElements(content);
         }
+        if (file.name == 'word/document.xml' ||
+            file.name.startsWith('word/header') ||
+            file.name.startsWith('word/footer') ||
+            file.name == 'word/footnotes.xml' ||
+            file.name == 'word/endnotes.xml') {
+          content = splitMixedRuns(content);
+        }
+        if (file.name == 'word/document.xml') {
+          content = pageBreaksAsMarks(content);
+        }
+        // Only the header and footer Folio keeps, for the reader to take
+        // those rather than the first and the last it meets.
+        if (file.name == 'word/document.xml' && regions != null) {
+          content = regions.keepChosen(String.fromCharCodes(content)).codeUnits;
+        }
 
         output.addFile(ArchiveFile(file.name, content.length, content));
       }
@@ -67,6 +93,282 @@ class DocxBridge {
       return rawBytes;
     }
   }
+
+  /// The file with its content controls opened: what is in each stays, the
+  /// box around it goes. Word's own page number block is a footer paragraph
+  /// in such a box, and a table of contents is one too; the reader dropped
+  /// the box and what it held (18 of 63 real footers were lost whole). Done
+  /// before the page regions are read, for both to count the same parts.
+  static Uint8List _openContentControls(Uint8List rawBytes) {
+    try {
+      final input = ZipDecoder().decodeBytes(rawBytes);
+      if (!input.files.any(
+        (f) =>
+            f.isFile &&
+            _holdsBody(f.name) &&
+            (_contains(f.content as List<int>, _sdtOpen) ||
+                _contains(f.content as List<int>, _boxOpen.codeUnits)),
+      )) {
+        return rawBytes;
+      }
+      final output = Archive();
+      for (final file in input) {
+        if (!file.isFile) continue;
+        var content = file.content as List<int>;
+        if (_holdsBody(file.name)) {
+          content = textBoxesAsParagraphs(openContentControls(content));
+        }
+        output.addFile(ArchiveFile(file.name, content.length, content));
+      }
+      return Uint8List.fromList(ZipEncoder().encode(output));
+    } catch (_) {
+      return rawBytes;
+    }
+  }
+
+  static bool _holdsBody(String name) =>
+      name == 'word/document.xml' ||
+      name == 'word/footnotes.xml' ||
+      name == 'word/endnotes.xml' ||
+      ((name.startsWith('word/header') || name.startsWith('word/footer')) &&
+          name.endsWith('.xml'));
+
+  static final _sdtOpen = '<w:sdt>'.codeUnits;
+
+  static bool _contains(List<int> bytes, List<int> what) {
+    outer:
+    for (var i = 0; i <= bytes.length - what.length; i++) {
+      for (var j = 0; j < what.length; j++) {
+        if (bytes[i + j] != what[j]) continue outer;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  static List<int> openContentControls(List<int> content) {
+    try {
+      return String.fromCharCodes(content)
+          .replaceAll(_sdtProperties, '')
+          .replaceAll(_sdtTags, '')
+          .codeUnits;
+    } catch (_) {
+      return content;
+    }
+  }
+
+  /// A letter of the private use area, put first in a paragraph that starts
+  /// a page: the reader keeps nothing of a page break, and a paragraph's
+  /// own "page break before" is not read either.
+  static const _pageMark = '';
+  static const _pageMarkRun = '<w:r><w:t>î\u0080\u0080</w:t></w:r>';
+  static final _paragraphOpen = RegExp(r'<w:p(?: [^>]*)?>');
+  static final _pageBreakRun = RegExp(
+    r'<w:r(?: [^>]*)?>(?:<w:rPr>(?:(?!</w:rPr>).)*</w:rPr>|<w:rPr/>)?'
+    r'<w:br [^>]*w:type="page"[^>]*/></w:r>',
+    dotAll: true,
+  );
+  static final _breakBefore = RegExp(
+    r'<w:pageBreakBefore(?: w:val="(?:1|true|on)")?\s*/>',
+  );
+
+  /// Where Word starts a new page, said by a mark at the start of the
+  /// paragraph that starts it: a page break (the paragraph after it, or the
+  /// one it is in when it comes before its text), a paragraph's "page break
+  /// before", and a section that does not go on on the same page. Runs are
+  /// of one thing each by now ([splitMixedRuns]) and no paragraph is inside
+  /// another ([textBoxesAsParagraphs]).
+  @visibleForTesting
+  static List<int> pageBreaksAsMarks(List<int> content) {
+    try {
+      var xml = String.fromCharCodes(content);
+      if (!xml.contains('w:type="page"') &&
+          !xml.contains('<w:pageBreakBefore') &&
+          '<w:sectPr'.allMatches(xml).length < 2) {
+        return content;
+      }
+      final starts = _paragraphOpen.allMatches(xml).toList();
+      final own = List.filled(starts.length, false);
+      final next = List.filled(starts.length, false);
+      final headEnd = List.filled(starts.length, 0);
+      final ends = List.filled(starts.length, 0);
+      for (final (i, m) in starts.indexed) {
+        if (m.group(0)!.endsWith('/>')) {
+          headEnd[i] = ends[i] = -1;
+          continue;
+        }
+        final close = xml.indexOf('</w:p>', m.end);
+        if (close < 0) return content;
+        ends[i] = close;
+        var head = m.end;
+        if (xml.startsWith('<w:pPr>', head)) {
+          final end = xml.indexOf('</w:pPr>', head);
+          if (end > 0 && end < close) head = end + '</w:pPr>'.length;
+        }
+        headEnd[i] = head;
+        final properties = xml.substring(m.end, head);
+        if (_breakBefore.hasMatch(properties)) own[i] = true;
+        if (properties.contains('<w:sectPr')) {
+          // The section after this one says how it starts.
+          final after = xml.indexOf('<w:sectPr', head);
+          final until = after < 0 ? -1 : xml.indexOf('</w:sectPr>', after);
+          final section = after < 0
+              ? ''
+              : xml.substring(after, until < 0 ? after + 10 : until);
+          if (after >= 0 && !section.contains('w:val="continuous"')) {
+            next[i] = true;
+          }
+        }
+        final body = xml.substring(head, close);
+        final broken = _pageBreakRun.firstMatch(body);
+        if (broken != null) {
+          final before = body.substring(0, broken.start).contains('<w:t');
+          final after = body.substring(broken.end).contains('<w:t');
+          if (!before && after) {
+            own[i] = true;
+          } else {
+            next[i] = true;
+          }
+        }
+      }
+      // An empty paragraph cannot carry the mark; the one after it does.
+      for (var i = 1; i < starts.length - 1; i++) {
+        if (headEnd[i] < 0 && next[i - 1]) next[i] = true;
+      }
+      for (var i = starts.length - 1; i >= 0; i--) {
+        if (headEnd[i] < 0) continue;
+        final marked = own[i] || (i > 0 && next[i - 1]);
+        xml =
+            xml.substring(0, headEnd[i]) +
+            (marked ? _pageMarkRun : '') +
+            xml.substring(headEnd[i], ends[i]).replaceAll(_pageBreakRun, '') +
+            xml.substring(ends[i]);
+      }
+      return xml.codeUnits;
+    } catch (_) {
+      return content;
+    }
+  }
+
+  static const _boxOpen = '<w:txbxContent>', _boxClose = '</w:txbxContent>';
+  static final _paragraphEdge = RegExp(r'<w:p(?: [^>]*)?>|</w:p>');
+
+  /// A text box's paragraphs put after the paragraph the box hangs on. The
+  /// editor has no boxes; left in theirs, what they say was lost whole (a
+  /// real objection petition lost 1.400 letters of its 22.000). Word keeps
+  /// each box twice, for old readers; the second copy is dropped.
+  static List<int> textBoxesAsParagraphs(List<int> content) {
+    try {
+      var xml = String.fromCharCodes(content);
+      if (!xml.contains(_boxOpen)) return content;
+      String letters(String x) =>
+          x.replaceAll(RegExp(r'<[^>]*>'), '').replaceAll(RegExp(r'\s'), '');
+      // From the last box to the first: what is put in does not move the
+      // boxes still to be taken.
+      final seen = <String>{};
+      for (var guard = 0; guard < 2000; guard++) {
+        final open = xml.lastIndexOf(_boxOpen);
+        if (open < 0) break;
+        final close = xml.indexOf(_boxClose, open);
+        if (close < 0) break;
+        final inner = xml.substring(open + _boxOpen.length, close);
+        // The paragraph the box is in ends where as many close as opened.
+        var depth = 0, end = -1;
+        for (final m in _paragraphEdge.allMatches(xml, close)) {
+          if (m.group(0) == '</w:p>') {
+            if (depth == 0) {
+              end = m.end;
+              break;
+            }
+            depth--;
+          } else if (!m.group(0)!.endsWith('/>')) {
+            depth++;
+          }
+        }
+        if (end < 0) break;
+        // The same box's other copy is in the same paragraph.
+        final key = '$end:${letters(inner)}';
+        final again = !seen.add(key);
+        xml =
+            xml.substring(0, open) +
+            xml.substring(close + _boxClose.length, end) +
+            (again || letters(inner).isEmpty ? '' : inner) +
+            xml.substring(end);
+        if (!again) {
+          // The copy before this one ends at the same place less what was
+          // taken out; told apart by its letters alone.
+          seen
+            ..clear()
+            ..add(
+              '${end - (close + _boxClose.length - open)}:${letters(inner)}',
+            );
+        }
+      }
+      return xml.codeUnits;
+    } catch (_) {
+      return content;
+    }
+  }
+
+  static final _sdtProperties = RegExp(
+    r'<w:sdt(?:End)?Pr>.*?</w:sdt(?:End)?Pr>|<w:sdt(?:End)?Pr/>',
+    dotAll: true,
+  );
+  static final _sdtTags = RegExp(r'</?w:sdt(?:Content)?>|<w:sdtContent/>');
+
+  /// A run that holds more than one thing split into runs of one thing
+  /// each. Word writes `ADRESİ<tab>: Side Mah.` as one run; the reader takes
+  /// one thing of a run — the tab or the line break when there is one, else
+  /// the first text — and the rest was lost: measured on 551 real
+  /// documents, 399 lost text, some nine tenths of it.
+  static List<int> splitMixedRuns(List<int> content) {
+    try {
+      final xml = String.fromCharCodes(content);
+      final out = xml.replaceAllMapped(_run, (m) {
+        final body = m.group(2)!;
+        // A drawing or a text box holds runs of its own; left as it is.
+        if (body.contains('<w:r>') || body.contains('<w:r ')) {
+          return m.group(0)!;
+        }
+        final properties = _runProperties.firstMatch(body)?.group(0) ?? '';
+        final rest = body.substring(properties.length);
+        final parts = _runPart.allMatches(rest).toList();
+        // Anything else in it (a field, a footnote's mark, a drawing):
+        // not this run's kind.
+        if (rest.replaceAll(_runPart, '').trim().isNotEmpty) {
+          return m.group(0)!;
+        }
+        final kept = [
+          for (final p in parts)
+            switch (p.group(1) ?? p.group(2)) {
+              // What Word last laid out, and a hyphen it may break at:
+              // nothing to keep.
+              'lastRenderedPageBreak' || 'softHyphen' => null,
+              // U+2011 in UTF-8: the text here is the file's bytes.
+              'noBreakHyphen' => '<w:t>\u00e2\u0080\u0091</w:t>',
+              'cr' => '<w:br/>',
+              _ => p.group(0)!,
+            },
+        ].nonNulls.toList();
+        if (kept.length < 2 && kept.length == parts.length) return m.group(0)!;
+        final open = m.group(1)!;
+        return [for (final k in kept) '$open$properties$k</w:r>'].join();
+      });
+      return out.codeUnits;
+    } catch (_) {
+      return content;
+    }
+  }
+
+  static final _run = RegExp(r'(<w:r(?: [^>]*)?>)(.*?)</w:r>', dotAll: true);
+  static final _runProperties = RegExp(
+    r'^\s*(?:<w:rPr>.*?</w:rPr>|<w:rPr/>)',
+    dotAll: true,
+  );
+  static final _runPart = RegExp(
+    r'<w:(t)(?: [^>]*)?>[^<]*</w:t>|<w:t(?: [^>]*)?/>|'
+    r'<w:(tab|br|cr|lastRenderedPageBreak|softHyphen|noBreakHyphen)(?: [^>]*)?/>',
+  );
 
   static List<int> _stripFalseToggleElements(List<int> content) {
     try {
@@ -118,7 +420,28 @@ class DocxBridge {
     }
   }
 
-  static Future<Uint8List> writeBytes(DocModel model) async {
+  /// [writeBytes] with the file it was opened from, away from the screen:
+  /// a document with large pictures takes most of a second to write, and
+  /// the editor must not stand still for it.
+  static Future<Uint8List> writeInBackground(
+    DocModel model, {
+    Uint8List? original,
+  }) => compute(_write, (model, original));
+
+  static Future<Uint8List> _write((DocModel, Uint8List?) job) =>
+      writeBytes(job.$1, original: job.$2);
+
+  /// [model] as a Word file. With [original], the Word file the document
+  /// was opened from, what was not touched keeps the bytes it had there
+  /// ([DocxSplice]); written anew when that cannot be done, or with none.
+  static Future<Uint8List> writeBytes(
+    DocModel model, {
+    Uint8List? original,
+  }) async {
+    if (original != null) {
+      final kept = await DocxSplice.save(original, model);
+      if (kept != null) return kept;
+    }
     // A Word document's stops are counted from the margin; UYAP's from the
     // paragraph's left indent (see TabStops).
     _wordTabs = model.metadata['tabRules'] == 'word';
@@ -497,10 +820,74 @@ class DocxBridge {
   static DocModel _docxToModel(
     DocxBuiltDocument doc, {
     double? defaultTabStop,
+    DocxPageRegions? regions,
   }) {
+    final blocks = _blocksOf(doc.elements);
+
+    if (blocks.isEmpty) {
+      blocks.add(DocBlock(plainText: ''));
+    }
+
+    final section = doc.section;
+    // The header and footer, their page number taken apart from their text
+    // as UYAP keeps it, and the pages they show on.
+    final pageRegions = <String, List<DocBlock>>{};
+    final regionAttrs = <String, Map<String, String>>{};
+    for (final kind in const ['header', 'footer']) {
+      final region = regions?.regions[kind];
+      final children = kind == 'header'
+          ? section?.header?.children
+          : section?.footer?.children;
+      if (region == null || children == null || region.unplaced) continue;
+      var kept = children;
+      final at = region.numberAt;
+      if (at != null) {
+        // Taken apart only when the parts match what was read, one to one.
+        if (children.length != region.blocks) continue;
+        kept = [...children]..removeAt(at);
+      }
+      final content = _blocksOf(kept);
+      pageRegions[kind] = content.isEmpty ? [DocBlock(plainText: '')] : content;
+      regionAttrs[kind] = {
+        ...region.placement,
+        ...?region.numbering?.toAttributes(),
+      };
+    }
+    // The sheet upright, whichever way the file gives it.
+    final width = section?.effectiveWidth.toDouble();
+    final height = section?.effectiveHeight.toDouble();
+    return DocModel(
+      blocks: blocks,
+      // Word's tab rules, not UYAP's: see TabRules.
+      metadata: {
+        'tabRules': 'word',
+        'defaultTabStop': defaultTabStop ?? 36.0,
+        if (regionAttrs.isNotEmpty) 'pageRegionAttrs': regionAttrs,
+      },
+      pageRegions: pageRegions,
+      pageProperties: section == null || width == null || height == null
+          ? const DocPageProperties()
+          : DocPageProperties(
+              marginLeft: section.marginLeft / 20,
+              marginRight: section.marginRight / 20,
+              marginTop: section.marginTop / 20,
+              marginBottom: section.marginBottom / 20,
+              landscape:
+                  section.orientation == DocxPageOrientation.landscape ||
+                  width > height,
+              headerOffset: regions?.headerOffset ?? 20.0,
+              footerOffset: regions?.footerOffset ?? 20.0,
+              paperWidth: math.min(width, height) / 20,
+              paperHeight: math.max(width, height) / 20,
+            ),
+    );
+  }
+
+  /// Word's blocks as Folio's: the body's, a header's or a footer's.
+  static List<DocBlock> _blocksOf(Iterable<DocxNode> elements) {
     final blocks = <DocBlock>[];
 
-    for (final element in doc.elements) {
+    for (final element in elements) {
       if (element is DocxParagraph) {
         final images = element.children.whereType<DocxInlineImage>();
         final paragraph = _paragraphToBlock(element);
@@ -531,7 +918,7 @@ class DocxBridge {
             final cellBlocks = <DocBlock>[];
             for (final child in cell.children) {
               if (child is DocxParagraph) {
-                cellBlocks.add(_paragraphToBlock(child));
+                cellBlocks.add(_paragraphToBlock(child, cell: true));
                 for (final image
                     in child.children.whereType<DocxInlineImage>()) {
                   cellBlocks.add(_imageToBlock(image));
@@ -561,25 +948,7 @@ class DocxBridge {
       }
     }
 
-    if (blocks.isEmpty) {
-      blocks.add(DocBlock(plainText: ''));
-    }
-
-    final section = doc.section;
-    return DocModel(
-      blocks: blocks,
-      // Word's tab rules, not UYAP's: see TabRules.
-      metadata: {'tabRules': 'word', 'defaultTabStop': defaultTabStop ?? 36.0},
-      pageProperties: section == null
-          ? const DocPageProperties()
-          : DocPageProperties(
-              marginLeft: section.marginLeft / 20,
-              marginRight: section.marginRight / 20,
-              marginTop: section.marginTop / 20,
-              marginBottom: section.marginBottom / 20,
-              landscape: section.orientation == DocxPageOrientation.landscape,
-            ),
-    );
+    return blocks;
   }
 
   static DocBlock _imageToBlock(DocxInlineImage image) => DocBlock(
@@ -593,6 +962,25 @@ class DocxBridge {
     imageHeight: image.height,
   );
 
+  /// Word's highlighter pens as the colours they are.
+  static const _highlights = {
+    DocxHighlight.yellow: '#FFFF00',
+    DocxHighlight.green: '#00FF00',
+    DocxHighlight.cyan: '#00FFFF',
+    DocxHighlight.magenta: '#FF00FF',
+    DocxHighlight.blue: '#0000FF',
+    DocxHighlight.red: '#FF0000',
+    DocxHighlight.darkBlue: '#000080',
+    DocxHighlight.darkCyan: '#008080',
+    DocxHighlight.darkGreen: '#008000',
+    DocxHighlight.darkMagenta: '#800080',
+    DocxHighlight.darkRed: '#800000',
+    DocxHighlight.darkYellow: '#808000',
+    DocxHighlight.darkGray: '#808080',
+    DocxHighlight.lightGray: '#C0C0C0',
+    DocxHighlight.black: '#000000',
+  };
+
   /// A run of Word inlines as text and its formatting: line breaks and
   /// tabs as themselves, each text run's bold, italic, font, size and
   /// colours as a span of its own. A paragraph's, and a list item's.
@@ -601,6 +989,12 @@ class DocxBridge {
     final spans = <DocSpan>[];
 
     for (final child in children) {
+      // The page mark is no text of the paragraph's: only its first letter
+      // says so, and one anywhere else is dropped.
+      if (child is DocxText && child.content == _pageMark) {
+        if (buffer.isEmpty) buffer.write(_pageMark);
+        continue;
+      }
       if (child is DocxLineBreak) buffer.write('\n');
       if (child is DocxTab) buffer.write('\t');
       if (child is DocxText) {
@@ -623,6 +1017,8 @@ class DocxBridge {
             child.color != null ||
             child.shadingFill != null ||
             child.isSuperscript ||
+            child.href != null ||
+            child.highlight != DocxHighlight.none ||
             child.isSubscript) {
           spans.add(
             DocSpan(
@@ -635,7 +1031,9 @@ class DocxBridge {
               fontFamily: child.fontFamily,
               fontSize: child.fontSize,
               color: _hexColor(child.color?.hex),
-              background: _hexColor(child.shadingFill),
+              background:
+                  _hexColor(child.shadingFill) ?? _highlights[child.highlight],
+              link: child.href,
               superscript: child.isSuperscript,
               subscript: child.isSubscript,
             ),
@@ -646,8 +1044,39 @@ class DocxBridge {
     return (buffer.toString(), spans);
   }
 
-  static DocBlock _paragraphToBlock(DocxParagraph para) {
-    final (text, spans) = _inlines(para.children);
+  /// A paragraph's text and formatting without its page mark, and whether
+  /// it had one: a page starts with it.
+  static (String, List<DocSpan>, bool) _unmarked(
+    (String, List<DocSpan>) inlines,
+  ) {
+    final (marked, spans) = inlines;
+    if (!marked.startsWith(_pageMark)) return (marked, spans, false);
+    return (
+      marked.substring(_pageMark.length),
+      [
+        for (final s in spans)
+          DocSpan(
+            startOffset: math.max(0, s.startOffset - _pageMark.length),
+            length: s.length,
+            bold: s.bold,
+            italic: s.italic,
+            underline: s.underline,
+            strikethrough: s.strikethrough,
+            fontFamily: s.fontFamily,
+            fontSize: s.fontSize,
+            color: s.color,
+            background: s.background,
+            superscript: s.superscript,
+            subscript: s.subscript,
+            link: s.link,
+          ),
+      ],
+      true,
+    );
+  }
+
+  static DocBlock _paragraphToBlock(DocxParagraph para, {bool cell = false}) {
+    final (text, spans, broke) = _unmarked(_inlines(para.children));
 
     DocAlignment alignment = DocAlignment.left;
     switch (para.align) {
@@ -689,11 +1118,12 @@ class DocxBridge {
       spacingBefore: twipsToPt(para.spacingBefore),
       spacingAfter: twipsToPt(para.spacingAfter),
       lineSpacing: resolveLineSpacing(para.lineSpacing, para.lineRule),
+      pageBreakBefore: broke && !cell,
     );
   }
 
   static DocBlock _listItemToBlock(DocxListItem item, DocxList list) {
-    final (text, spans) = _inlines(item.children);
+    final (text, spans, _) = _unmarked(_inlines(item.children));
     // Numbered or bulleted by the item's own level where it has one, else
     // by the list's first level. Not by comparing the style with Word's
     // named ones: the reader makes a style of its own for each list, which
@@ -771,6 +1201,7 @@ class DocxBridge {
         out.add(
           DocxParagraph(
             children: [?_tabsMark(block), ..._buildDocxChildren(block)],
+            pageBreakBefore: block.pageBreakBefore,
             align: _toDocxAlign(block.alignment),
             // Word's own way round: the rows after the first set in, and the
             // first pulled back out by the hanging indent.
@@ -862,7 +1293,10 @@ class DocxBridge {
     return DocxBuiltDocument(
       elements: built.elements,
       section: DocxSectionDef(
-        pageSize: DocxPageSize.a4,
+        // A4 by name; any other sheet (Letter, Legal…) by its size.
+        pageSize: p.isA4 ? DocxPageSize.a4 : DocxPageSize.custom,
+        customWidth: p.isA4 ? null : (p.paperWidth * 20).round(),
+        customHeight: p.isA4 ? null : (p.paperHeight * 20).round(),
         orientation: p.landscape
             ? DocxPageOrientation.landscape
             : DocxPageOrientation.portrait,
@@ -939,6 +1373,7 @@ class DocxBridge {
             fontSize: span.fontSize,
             color: span.color == null ? null : DocxColor(span.color!),
             shadingFill: span.background?.replaceFirst('#', ''),
+            href: span.link,
             isSuperscript: span.superscript,
             isSubscript: span.subscript,
           ),

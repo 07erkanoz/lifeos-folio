@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import '../../services/speech/speech_models.dart';
 import '../../services/speech/speech_session.dart';
+import '../../services/platform/document_write.dart';
 import '../../services/platform/phone_document_save.dart';
 
 import 'dart:async';
@@ -61,6 +62,9 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
+import '../../services/platform/app_language.dart';
+
 import 'package:flutter/services.dart';
 
 import 'editor_toolbar.dart';
@@ -81,9 +85,9 @@ import 'suggestion_list.dart';
 import 'document_ruler.dart';
 import 'editor_page_viewport.dart';
 
-import 'package:pdf/pdf.dart' show PdfPageFormat;
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_quill/quill_delta.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../services/editor/petition_format.dart';
 import '../../services/editor/tab_stops.dart';
@@ -124,6 +128,12 @@ import 'editor_ribbon.dart';
 import '../../services/editor/petition_templates.dart';
 import 'desktop_frame.dart' show windowFullScreen;
 import '../../services/live/live_share.dart';
+import '../../services/live/live_remote.dart';
+import '../../services/platform/app_edition.dart';
+import '../live/live_chat_panel.dart';
+import '../../services/live/live_owner.dart';
+import '../ai/ai_panel.dart';
+import '../../services/ai/ai_assistant.dart';
 import '../live/live_share_dialog.dart';
 import '../../services/portal/observed.dart';
 import '../../services/portal/portal_database.dart';
@@ -184,6 +194,11 @@ class EditorWidget extends StatefulWidget {
   @visibleForTesting
   final CaseLaw? caseLaw;
 
+  /// Asked from the home page to share it live with another office, once
+  /// for each count (Canlı belge, approved mockup 26 Ekim 2026): the
+  /// sharing opens on its Uzaktan side with the code made.
+  final int liveAsk;
+
   const EditorWidget({
     super.key,
     this.initialFilePath,
@@ -199,6 +214,7 @@ class EditorWidget extends StatefulWidget {
     this.reveal,
     this.fileHost,
     this.caseLaw,
+    this.liveAsk = 0,
     this.hostTabs = true,
   });
 
@@ -243,8 +259,8 @@ class _EditorWidgetState extends State<EditorWidget>
     _historyErrorShown = true;
     showNotice(
       context,
-      'Belge geçmişine yazılamadı',
-      detail: 'Belgeniz yine de kaydedilebilir; yalnız bu sürüm saklanmadı.',
+      context.l.editorHistoryWriteFailed,
+      detail: context.l.editorHistoryWriteFailedDetail,
       kind: NoticeKind.error,
     );
   }
@@ -295,6 +311,10 @@ class _EditorWidgetState extends State<EditorWidget>
 
   void _unwatchLive() {
     _live?.peers.removeListener(_livePeersChanged);
+    _live?.chat.removeListener(_livePeersChanged);
+    _live?.remoteInvite.removeListener(_inviteChanged);
+    _invite?.removeListener(_inviteChanged);
+    _invite = null;
     _live?.pen.removeListener(_livePenChanged);
     _live?.asking.removeListener(_livePenChanged);
   }
@@ -350,8 +370,8 @@ class _EditorWidgetState extends State<EditorWidget>
       final choice = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Kaydedilmemiş değişiklikler var'),
-          content: const Text('Paylaşılan, belgenin kaydedilmiş hâlidir.'),
+          title: Text(context.l.editorUnsavedChangesTitle),
+          content: Text(context.l.editorShareSavedOnly),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
@@ -360,12 +380,12 @@ class _EditorWidgetState extends State<EditorWidget>
             OutlinedButton(
               key: const ValueKey('share-saved'),
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Kaydedilmiş hâlini paylaş'),
+              child: Text(context.l.editorShareSavedVersion),
             ),
             FilledButton(
               key: const ValueKey('share-save-first'),
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Kaydet ve paylaş'),
+              child: Text(context.l.editorSaveAndShare),
             ),
           ],
         ),
@@ -389,7 +409,26 @@ class _EditorWidgetState extends State<EditorWidget>
     }
   }
 
-  Future<void> _openLive() async {
+  /// Whether the sharing's window is on screen: one who came with a code
+  /// opens it when it is not.
+  bool _liveShown = false;
+
+  /// The invitation by a code watched: one coming with it is asked about
+  /// at once, the sharing's window opened if it is not.
+  RemoteInvite? _invite;
+
+  void _inviteChanged() {
+    final next = _live?.remoteInvite.value;
+    if (!identical(next, _invite)) {
+      _invite?.removeListener(_inviteChanged);
+      _invite = next?..addListener(_inviteChanged);
+    }
+    if (_invite?.state == RemoteInviteState.arrived && !_liveShown && mounted) {
+      unawaited(_openLive(remote: true));
+    }
+  }
+
+  Future<void> _openLive({bool remote = false}) async {
     // A window of its own (LifeOS Editör) is not where the network is: it
     // joined it under this computer's very identity beside Folio's own
     // window, and a device reached either at random. The code matched on
@@ -399,6 +438,23 @@ class _EditorWidgetState extends State<EditorWidget>
     if (handOver != null && !LiveShare.instance.listening) {
       await _shareInFolio(handOver);
       return;
+    }
+    // LifeOS Ofis is on the network once a document is shared or joined,
+    // and in one of its windows alone.
+    if (!LiveShare.instance.listening && startLiveHere != null) {
+      if (!await startLiveHere!()) {
+        if (mounted) {
+          showNotice(
+            context,
+            'Canlı paylaşım başka bir pencerede açık',
+            detail:
+                'Aynı anda yalnız bir pencere paylaşabilir. Diğer pencereyi '
+                'kapatıp yeniden deneyin.',
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
     }
     final path = _documentPath;
     // A sharing closed is not taken up again: a new one is made.
@@ -420,13 +476,19 @@ class _EditorWidgetState extends State<EditorWidget>
     if (!_liveWatched) {
       _liveWatched = true;
       _live!.peers.addListener(_livePeersChanged);
+      _live!.chat.addListener(_livePeersChanged);
       _live!.pen.addListener(_livePenChanged);
       _live!.asking.addListener(_livePenChanged);
+      _live!.remoteInvite.addListener(_inviteChanged);
     }
-    await showDialog<void>(
-      context: context,
-      builder: (_) => LiveShareDialog(host: _live!),
-    );
+    _live!.me = _lawyerName ?? '';
+    if (_liveShown) return;
+    _liveShown = true;
+    try {
+      await LiveShareDialog.show(context, _live!, remote: remote);
+    } finally {
+      _liveShown = false;
+    }
     if (mounted) setState(() {});
   }
 
@@ -488,6 +550,12 @@ class _EditorWidgetState extends State<EditorWidget>
       "udf": base64Encode(UdfWriter.writeBytes(value.$1)),
       "delta": value.$2,
       "saveFormat": value.$4,
+      // UDF knows A4 only: another sheet (a Word file's) is kept beside it.
+      if (!value.$1.pageProperties.isA4)
+        "paper": [
+          value.$1.pageProperties.paperWidth,
+          value.$1.pageProperties.paperHeight,
+        ],
       "protected": base64Encode(
         UdfWriter.writeBytes(DocModel(blocks: value.$3)),
       ),
@@ -561,7 +629,10 @@ class _EditorWidgetState extends State<EditorWidget>
       }
     } else {
       if (_hasChanges) {
-        final choice = await confirmReplaceEdits(context, 'Taslak');
+        final choice = await confirmReplaceEdits(
+          context,
+          context.l.editorReplaceWhatDraft,
+        );
         if (choice == null || !mounted) return;
         if (choice == ReplaceChoice.saveFirst && !await _save()) return;
       }
@@ -577,11 +648,15 @@ class _EditorWidgetState extends State<EditorWidget>
       final bytes = await DocumentHistory.instance.read(entry);
       String? delta;
       List<DocBlock>? protected;
+      List<num>? paper;
       List<int> content = bytes;
       var format = EvrakFormat.fromExtension(entry.format);
       if (entry.format == "rich-draft") {
         final snapshot = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
         delta = snapshot["delta"] as String;
+        if (snapshot["paper"] case [final num width, final num height]) {
+          paper = [width, height];
+        }
         final preferred = EvrakFormat.fromExtension(
           snapshot["saveFormat"] as String? ?? 'udf',
         );
@@ -604,22 +679,30 @@ class _EditorWidgetState extends State<EditorWidget>
         Uint8List.fromList(content),
         format,
       );
-      if (model == null) throw const FormatException("Sürüm okunamadı.");
+      if (model == null) {
+        throw FormatException(AppLanguage.t.editorVersionUnreadable);
+      }
       await DocumentFonts.loadEditorFamilies(
         DocumentFonts.modelFamilies(model),
       );
       if (!mounted) return false;
       final mapped = DocDeltaMap.modeldenDelta(model);
       final metadata = _sourceModel?.metadata ?? const <String, dynamic>{};
+      final page = paper == null
+          ? model.pageProperties
+          : model.pageProperties.copyWith(
+              paperWidth: paper[0].toDouble(),
+              paperHeight: paper[1].toDouble(),
+            );
       _sourceModel = DocModel(
         blocks: model.blocks,
         styles: model.styles,
-        pageProperties: model.pageProperties,
+        pageProperties: page,
         pageRegions: model.pageRegions,
         metadata: metadata,
       );
       _korunanBloklar = protected ?? mapped.korunanlar;
-      _pageProperties = model.pageProperties;
+      _pageProperties = page;
       _quillController.document = delta == null
           ? Document.fromDelta(mapped.delta)
           : Document.fromJson(jsonDecode(delta) as List);
@@ -639,7 +722,7 @@ class _EditorWidgetState extends State<EditorWidget>
       if (mounted) {
         showNotice(
           context,
-          'Sürüm açılamadı',
+          context.l.editorVersionOpenFailed,
           detail: '$e',
           kind: NoticeKind.error,
         );
@@ -655,8 +738,8 @@ class _EditorWidgetState extends State<EditorWidget>
     if (path == null) {
       showNotice(
         context,
-        'Bu belge henüz kaydedilmedi',
-        detail: 'Geçmiş, ilk kayıttan itibaren tutulur.',
+        context.l.editorNotSavedYet,
+        detail: context.l.editorHistoryFromFirstSave,
       );
       return;
     }
@@ -669,14 +752,15 @@ class _EditorWidgetState extends State<EditorWidget>
       currentText: _loadError == null
           ? () async => _currentModel().toPlainText()
           : null,
-      restoreLabel: 'Editöre yükle',
-      restoreHint:
-          'Seçilen sürüm editöre kaydedilmemiş değişiklik olarak gelir; siz '
-          'kaydedene kadar dosya değişmez.',
+      restoreLabel: context.l.editorRestoreLabel,
+      restoreHint: context.l.editorRestoreHint,
     );
     if (entry == null || !mounted) return;
     if (_hasChanges) {
-      final choice = await confirmReplaceEdits(context, 'Seçilen sürüm');
+      final choice = await confirmReplaceEdits(
+        context,
+        context.l.editorReplaceWhatVersion,
+      );
       if (choice == null || !mounted) return;
       if (choice == ReplaceChoice.saveFirst && !await _save()) return;
       if (!mounted) return;
@@ -684,8 +768,8 @@ class _EditorWidgetState extends State<EditorWidget>
     if (await _restoreRevision(entry) && mounted) {
       showNotice(
         context,
-        '${draftDate(entry.created)} sürümü editöre yüklendi',
-        detail: 'Dosyada kalıcı olması için kaydedin.',
+        context.l.editorVersionLoaded(draftDate(entry.created)),
+        detail: context.l.editorSaveToKeep,
         kind: NoticeKind.success,
       );
     }
@@ -869,6 +953,10 @@ class _EditorWidgetState extends State<EditorWidget>
   /// is saved somewhere else — the original on disk must stay protected either
   /// way.
   bool _sourceSigned = false;
+
+  /// The document on disk as last read or written here; a save over it
+  /// asks first when another program changed it since.
+  DiskStamp? _diskStamp;
   bool _isSaving = false;
   bool _isPrinting = false;
   final _editorFocus = FocusNode(debugLabel: 'document-editor');
@@ -961,16 +1049,17 @@ class _EditorWidgetState extends State<EditorWidget>
     if (total == 0) return null;
     final scheme = Theme.of(context).colorScheme;
     final detail = [
-      if (count.laws > 0) '${count.laws} kanun maddesi',
-      if (count.decisions > 0) '${count.decisions} karar',
+      if (count.laws > 0) context.l.editorCitationLaws(count.laws),
+      if (count.decisions > 0)
+        context.l.editorCitationDecisions(count.decisions),
     ].join(', ');
     return Tooltip(
-      message: '$detail · dayanakları göster',
+      message: context.l.editorCitationShowTip(detail),
       child: TextButton.icon(
         key: const ValueKey('citation-status'),
         onPressed: () => unawaited(_showCitations(detail)),
         icon: const Icon(Icons.balance_outlined, size: 15),
-        label: Text('$total dayanak'),
+        label: Text(context.l.editorCitationTotal(total)),
         style: TextButton.styleFrom(
           foregroundColor: scheme.primary,
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -989,7 +1078,7 @@ class _EditorWidgetState extends State<EditorWidget>
     context: context,
     builder: (dialog) => FolioDialog(
       icon: Icons.balance_outlined,
-      title: 'Bu belgenin dayanakları',
+      title: context.l.editorCitationTitle,
       subtitle: detail,
       width: 560,
       onClose: () => Navigator.pop(dialog),
@@ -1019,6 +1108,32 @@ class _EditorWidgetState extends State<EditorWidget>
   /// The UYAP case the document is written for, beside the page.
   bool _uyapOpen = false;
 
+  /// The talk beside a document shared live, right of the page; and how
+  /// many of the others' lines were there when it was last looked at.
+  bool _chatOpen = false;
+  double _chatWidth = 330;
+
+  /// The lawyer's AI program beside the page: asked about the document as
+  /// it is written, what it gives written into it.
+  bool _aiOpen = false;
+  double _aiWidth = 400;
+  int _chatSeen = 0;
+
+  /// The others' lines in the talk, and those not yet seen.
+  int get _chatHeard =>
+      _live?.chat.value.where((m) => !m.mine && !m.note).length ?? 0;
+  int get _chatUnseen => _chatOpen ? 0 : _chatHeard - _chatSeen;
+
+  /// What is selected in the document, to quote in the talk.
+  String? _selectedText() {
+    final sel = _quillController.selection;
+    if (!sel.isValid || sel.isCollapsed) return null;
+    return _quillController.document.getPlainText(
+      sel.start,
+      sel.end - sel.start,
+    );
+  }
+
   /// Opens [side]'s panel, or closes it if it is open. On a phone it is a
   /// sheet from below rather than a column beside a page there is no room
   /// beside.
@@ -1030,6 +1145,10 @@ class _EditorWidgetState extends State<EditorWidget>
     setState(() {
       if (side == _Side.uyap) {
         _uyapOpen = !_uyapOpen;
+      } else if (side == _Side.chat) {
+        _chatOpen = !_chatOpen;
+      } else if (side == _Side.ai) {
+        _aiOpen = !_aiOpen;
       } else {
         _caseLawOpen = !_caseLawOpen;
       }
@@ -1039,6 +1158,7 @@ class _EditorWidgetState extends State<EditorWidget>
 
   Future<void> _sideSheet(_Side side) async {
     if (side == _Side.uyap) unawaited(_uyap.bind(_documentPath));
+    if (side == _Side.chat) _chatOpen = true;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1048,6 +1168,12 @@ class _EditorWidgetState extends State<EditorWidget>
         child: _sidePanel(sheet, side, onClose: () => Navigator.pop(sheet)),
       ),
     );
+    if (side == _Side.chat && mounted) {
+      setState(() {
+        _chatOpen = false;
+        _chatSeen = _chatHeard;
+      });
+    }
   }
 
   /// Ties the document to a case at once: the picker, then the case in
@@ -1074,6 +1200,37 @@ class _EditorWidgetState extends State<EditorWidget>
     _Side side, {
     required VoidCallback onClose,
   }) {
+    if (side == _Side.ai) {
+      return Material(
+        color: Theme.of(context).colorScheme.surface,
+        child: AiPanel(
+          key: const ValueKey('editor-ai-panel'),
+          path: _documentPath,
+          embedded: true,
+          document: () => _active.document.toPlainText(),
+          documentName: _documentPath == null
+              ? _currentTitle
+              : p.basename(_documentPath!),
+          selection: _selectedText,
+          onInsert: (text) => unawaited(_writeFromAi(text)),
+          onClose: onClose,
+          onOpen: (path) => setState(() {
+            _evrakPath = path;
+            _evrakTitle = p.basename(path);
+          }),
+        ),
+      );
+    }
+    if (side == _Side.chat) {
+      final live = _live;
+      if (live == null) return const SizedBox();
+      return LiveChatPanel(
+        chat: live.chat,
+        onSay: live.say,
+        quote: _selectedText,
+        onClose: onClose,
+      );
+    }
     if (side == _Side.uyap) {
       return UyapCasePanel(
         key: const ValueKey('editor-uyap-panel'),
@@ -1099,14 +1256,17 @@ class _EditorWidgetState extends State<EditorWidget>
               children: [
                 Icon(Icons.balance_outlined, size: 18, color: scheme.primary),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Emsal karar ara',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    context.l.editorCaseLawPanelTitle,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Paneli kapat',
+                  tooltip: context.l.editorClosePanel,
                   onPressed: onClose,
                   icon: const Icon(Icons.close_rounded, size: 19),
                 ),
@@ -1114,7 +1274,15 @@ class _EditorWidgetState extends State<EditorWidget>
             ),
           ),
           Divider(height: 1, color: scheme.outlineVariant),
-          Expanded(child: CaseLawSearchScreen(bank: _caseLaw, compact: true)),
+          Expanded(
+            child: CaseLawSearchScreen(
+              bank: _caseLaw,
+              compact: true,
+              // The petition being written: what the AI search reads the
+              // question in.
+              document: () => _quillController.document.toPlainText(),
+            ),
+          ),
         ],
       ),
     );
@@ -1169,7 +1337,7 @@ class _EditorWidgetState extends State<EditorWidget>
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Ayrı pencerede aç',
+                  tooltip: context.l.editorOpenInWindow,
                   onPressed: () {
                     unawaited(openPreviewWindow(path));
                     setState(() => _evrakPath = null);
@@ -1177,7 +1345,7 @@ class _EditorWidgetState extends State<EditorWidget>
                   icon: const Icon(Icons.open_in_new_rounded, size: 19),
                 ),
                 IconButton(
-                  tooltip: 'Kapat',
+                  tooltip: context.l.editorClose,
                   onPressed: () => setState(() => _evrakPath = null),
                   icon: const Icon(Icons.close_rounded, size: 19),
                 ),
@@ -1303,7 +1471,7 @@ class _EditorWidgetState extends State<EditorWidget>
           !selection.isCollapsed &&
           identical(state.controller, _quillController))
         ContextMenuButtonItem(
-          label: 'Sesli oku',
+          label: context.l.editorReadAloud,
           onPressed: () {
             ContextMenuController.removeAny();
             unawaited(_readAloud(restart: true));
@@ -1311,7 +1479,7 @@ class _EditorWidgetState extends State<EditorWidget>
         ),
       if (term != null)
         ContextMenuButtonItem(
-          label: '“${term.term}” ne demek?',
+          label: context.l.editorTermMeaning(term.term),
           onPressed: () {
             final at = state.contextMenuAnchors.primaryAnchor;
             ContextMenuController.removeAny();
@@ -1353,7 +1521,7 @@ class _EditorWidgetState extends State<EditorWidget>
               },
             ),
           ContextMenuButtonItem(
-            label: 'Sözlüğe ekle',
+            label: context.l.editorAddToDictionary,
             onPressed: () {
               ContextMenuController.removeAny();
               unawaited(
@@ -1377,6 +1545,20 @@ class _EditorWidgetState extends State<EditorWidget>
   final _fileMenu = MenuController();
   String? _savedPath;
   EvrakFormat? _savedFormat;
+
+  /// The Word file this document was opened from or last saved as, as it
+  /// is on disk now; null when it is not a Word file's.
+  Future<Uint8List?> _wordOrigin() async {
+    final path = _documentPath;
+    final format = _savedFormat ?? widget.initialFormat;
+    if (path == null || format != EvrakFormat.docx) return null;
+    try {
+      return await File(path).readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
   String _baselineDelta = '';
   DocPageProperties _baselinePage = const DocPageProperties();
   String _deltaSnapshot() =>
@@ -1540,6 +1722,8 @@ class _EditorWidgetState extends State<EditorWidget>
     page.landscape,
     page.headerOffset,
     page.footerOffset,
+    page.paperWidth,
+    page.paperHeight,
   ];
 
   /// The saved text, decoded once for each time it is saved, and its length.
@@ -1661,6 +1845,7 @@ class _EditorWidgetState extends State<EditorWidget>
       (LogicalKeyboardKey.keyF, false): 'find',
       (LogicalKeyboardKey.keyF, true): 'format',
       (LogicalKeyboardKey.keyH, false): 'replace',
+      (LogicalKeyboardKey.enter, false): 'pageBreak',
       (LogicalKeyboardKey.keyB, false): 'bold',
       (LogicalKeyboardKey.keyI, false): 'italic',
       (LogicalKeyboardKey.keyU, false): 'underline',
@@ -1739,6 +1924,8 @@ class _EditorWidgetState extends State<EditorWidget>
         _formatPetition();
       case 'replace':
         _find(replace: true);
+      case 'pageBreak':
+        _pageBreak();
       case 'bold':
         _toggle(Attribute.bold);
       case 'italic':
@@ -2057,8 +2244,8 @@ class _EditorWidgetState extends State<EditorWidget>
     if (snippet == null) {
       showNotice(
         context,
-        'Alt+F$key bir kalıba atanmamış.',
-        detail: 'Ctrl+Space → Kalıplarımı yönet ile atayabilirsiniz.',
+        context.l.editorSnippetHotkeyUnassigned(key),
+        detail: context.l.editorSnippetHotkeyHint,
       );
       return;
     }
@@ -2129,8 +2316,8 @@ class _EditorWidgetState extends State<EditorWidget>
         if (mounted && SnippetStore.holdsEmbeds(passage)) {
           showNotice(
             context,
-            'Seçimdeki tablo ve görseller kalıba alınmadı.',
-            detail: 'Kalıp yalnız metni ve biçimini tutar.',
+            context.l.editorSnippetEmbedsSkipped,
+            detail: context.l.editorSnippetTextOnly,
           );
         }
       case HarvestArchive():
@@ -2160,7 +2347,10 @@ class _EditorWidgetState extends State<EditorWidget>
       messenger
         ?..clearSnackBars()
         ..showSnackBar(
-          noticeBar('$kept kalıp eklendi.', kind: NoticeKind.success),
+          noticeBar(
+            AppLanguage.t.editorSnippetsAdded(kept),
+            kind: NoticeKind.success,
+          ),
         );
     }
   }
@@ -2351,10 +2541,56 @@ class _EditorWidgetState extends State<EditorWidget>
     }
     _pathLock = lock;
     if (held != _heldElsewhere) {
+      final freed = _heldElsewhere && !held;
       setState(() => _heldElsewhere = held);
       _quillController.readOnly = held || _penAway;
+      if (freed && mounted) {
+        showNotice(
+          context,
+          context.l.editorNowEditable,
+          kind: NoticeKind.success,
+        );
+      }
+      // Opened here while another window edits it: that window is asked
+      // to come forward, where the lawyer can write.
+      if (held && path != null && !_askedOther) {
+        _askedOther = true;
+        unawaited(DocumentLock.askToShow(path).catchError((Object _) {}));
+      }
     }
+    _watchLock();
   }
+
+  /// Whether this editor asked the window holding its document to come
+  /// forward, once.
+  bool _askedOther = false;
+
+  Timer? _lockWatch;
+
+  /// Every two seconds: a document held elsewhere is tried again, and is
+  /// written in here as soon as that window lets it go; one held here
+  /// comes forward when another window asks for it.
+  void _watchLock() {
+    _lockWatch ??= Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (!mounted) return;
+      final path = _documentPath;
+      if (path == null) return;
+      if (_heldElsewhere) {
+        _lockedPath = null;
+        await _holdDocument();
+      } else if (_pathLock != null && _desktopWindow) {
+        try {
+          if (await DocumentLock.askedToShow(path)) {
+            await windowManager.show();
+            await windowManager.focus();
+          }
+        } catch (_) {}
+      }
+    });
+  }
+
+  static bool get _desktopWindow =>
+      !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
   /// Whether another window edits the document at [path]. A lock that
   /// cannot be looked at does not stand in the way of saving.
@@ -2368,10 +2604,8 @@ class _EditorWidgetState extends State<EditorWidget>
 
   void _showHeldElsewhere() => showNotice(
     context,
-    'Bu belge başka bir pencerede açık',
-    detail:
-        'Aynı belge iki pencerede düzenlenirse biri ötekinin kaydını ezer. '
-        'Belgeyi açık olduğu pencerede düzenleyin.',
+    context.l.editorOpenElsewhere,
+    detail: context.l.editorOpenElsewhereDetail,
     kind: NoticeKind.error,
   );
 
@@ -2465,17 +2699,23 @@ class _EditorWidgetState extends State<EditorWidget>
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Bu belge başka bir Folio penceresinde düzenleniyor. Burada '
-                'yalnız okunabilir; değişiklikleri o pencerede yapın.',
+                context.l.editorHeldElsewhereBanner,
                 style: TextStyle(color: scheme.onTertiaryContainer),
               ),
             ),
+            if (_documentPath case final path?)
+              TextButton(
+                onPressed: () => unawaited(
+                  DocumentLock.askToShow(path).catchError((Object _) {}),
+                ),
+                child: Text(context.l.editorShowOther),
+              ),
             TextButton(
               onPressed: () {
                 _lockedPath = null;
                 unawaited(_holdDocument());
               },
-              child: const Text('Yeniden dene'),
+              child: Text(context.l.editorRetry),
             ),
           ],
         ),
@@ -2540,7 +2780,7 @@ class _EditorWidgetState extends State<EditorWidget>
     if (dictation.error != null && mounted) {
       showNotice(
         context,
-        'Sesli yazma başlamadı',
+        context.l.editorDictationFailed,
         detail: dictation.error,
         kind: NoticeKind.error,
       );
@@ -2690,8 +2930,8 @@ class _EditorWidgetState extends State<EditorWidget>
     setState(() {});
     showNotice(
       context,
-      changed == 0 ? 'Biçimlendirilecek bir şey bulunamadı' : 'Biçimlendirildi',
-      detail: changed == 0 ? null : 'Ctrl+Z ile geri alabilirsiniz.',
+      changed == 0 ? context.l.editorFormatNothing : context.l.editorFormatted,
+      detail: changed == 0 ? null : context.l.editorUndoHint,
     );
   }
 
@@ -2824,6 +3064,50 @@ class _EditorWidgetState extends State<EditorWidget>
     setState(() {});
   }
 
+  /// A text the AI program gave, written into the document: at the caret,
+  /// or, with a part of the document selected, where the lawyer says (in
+  /// its place, or after it, so that nothing is written over unasked).
+  Future<void> _writeFromAi(String text) async {
+    final controller = _active;
+    final selection = controller.selection;
+    if (selection.isValid && !selection.isCollapsed) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Metin nereye eklensin?'),
+          content: const Text(
+            'Belgede seçili bir metin var. Yeni metin onun yerine '
+            'yazılabilir ya da hemen sonrasına eklenebilir.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Vazgeç'),
+            ),
+            TextButton(
+              key: const ValueKey('ai-insert-after'),
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Sonrasına ekle'),
+            ),
+            FilledButton(
+              key: const ValueKey('ai-insert-replace'),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Yerine yaz'),
+            ),
+          ],
+        ),
+      );
+      if (replace == null || !mounted) return;
+      if (!replace) {
+        controller.updateSelection(
+          TextSelection.collapsed(offset: selection.end),
+          ChangeSource.local,
+        );
+      }
+    }
+    _writeHeard(text);
+  }
+
   void _writeHeard(String text) {
     if (!mounted) return;
     final controller = _active;
@@ -2855,13 +3139,13 @@ class _EditorWidgetState extends State<EditorWidget>
       await PrintScreen.show(
         context,
         pdf: bytes,
-        name: _currentTitle ?? 'Belge',
+        name: _currentTitle ?? context.l.editorPrintName,
       );
     } catch (e) {
       if (mounted) {
         showNotice(
           context,
-          'Yazdırılamadı',
+          context.l.editorPrintFailed,
           detail: '$e',
           kind: NoticeKind.error,
         );
@@ -2876,7 +3160,7 @@ class _EditorWidgetState extends State<EditorWidget>
   /// with it.
   Future<void> _insertImage() async {
     final picked = await FilePicker.pickFiles(
-      dialogTitle: 'Görsel ekle',
+      dialogTitle: context.l.editorInsertImageTitle,
       type: FileType.custom,
       allowedExtensions: EditorImages.extensions,
     );
@@ -2890,13 +3174,13 @@ class _EditorWidgetState extends State<EditorWidget>
     try {
       final file = File(path);
       if (await file.length() > EditorImages.maxBytes) {
-        uyar('Görsel çok büyük — en çok 12 MB eklenebilir.');
+        uyar(AppLanguage.t.editorImageTooLarge);
         return;
       }
       final bytes = await file.readAsBytes();
       final size = EditorImages.measure(bytes);
       if (size == null) {
-        uyar('Görsel okunamadı: ${p.basename(path)}');
+        uyar(AppLanguage.t.editorImageUnreadable(p.basename(path)));
         return;
       }
       if (!mounted) return;
@@ -2907,7 +3191,7 @@ class _EditorWidgetState extends State<EditorWidget>
         size: size,
       );
     } catch (e) {
-      uyar('Görsel eklenemedi: $e');
+      uyar(AppLanguage.t.editorImageInsertFailed('$e'));
     }
   }
 
@@ -3039,13 +3323,10 @@ class _EditorWidgetState extends State<EditorWidget>
           builder: (context) => AlertDialog(
             title: Text(
               key == 'header'
-                  ? 'Üst bilgi silinsin mi?'
-                  : 'Alt bilgi silinsin mi?',
+                  ? context.l.editorDeleteHeaderTitle
+                  : context.l.editorDeleteFooterTitle,
             ),
-            content: const Text(
-              'Yazdıklarınız belgeden kaldırılacak. Kaydetmeden çıkarsanız '
-              'değişiklik uygulanmaz.',
-            ),
+            content: Text(context.l.editorDeleteRegionBody),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
@@ -3053,7 +3334,7 @@ class _EditorWidgetState extends State<EditorWidget>
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('Sil'),
+                child: Text(context.l.editorDelete),
               ),
             ],
           ),
@@ -3102,6 +3383,61 @@ class _EditorWidgetState extends State<EditorWidget>
     EditorEmbeds.insertOnOwnLine(
       _quillController,
       Embeddable(DocDeltaMap.kTableEmbed, index),
+    );
+    setState(() {});
+  }
+
+  /// A page break where the cursor is, Ctrl+Enter: what follows it starts
+  /// a new page as a paragraph of its own. At the start of a paragraph that
+  /// starts a page already, the break is taken off.
+  void _pageBreak() {
+    final controller = _active;
+    final selection = controller.selection;
+    if (!selection.isValid) return;
+    var at = selection.start;
+    Line? lineAt(int offset) {
+      var from = 0;
+      for (final line in _lines(controller.document.root)) {
+        if (offset < from + line.length) {
+          return offset == from || offset > from ? line : null;
+        }
+        from += line.length;
+      }
+      return null;
+    }
+
+    int startOf(Line line) => line.documentOffset;
+    var line = lineAt(at);
+    if (line == null) return;
+    // Not in a table's cell: its rows break the pages.
+    if (!identical(controller, _quillController)) return;
+    final atStart = at == startOf(line);
+    bool broken(Line l) {
+      final layout = l.style.attributes['doc-layout']?.value;
+      return layout is Map && layout['break'] == true;
+    }
+
+    final off = atStart && broken(line);
+    if (!atStart) {
+      controller.replaceText(
+        at,
+        selection.end - at,
+        '\n',
+        TextSelection.collapsed(offset: at + 1),
+      );
+      at += 1;
+      line = lineAt(at);
+      if (line == null) return;
+    }
+    final had = line.style.attributes['doc-layout']?.value;
+    final map = <String, dynamic>{
+      ...(had is Map ? had.cast<String, dynamic>() : const {}),
+      'break': off ? null : true,
+    }..removeWhere((key, value) => key == 'break' && value == null);
+    controller.formatText(
+      at,
+      0,
+      Attribute('doc-layout', AttributeScope.block, map),
     );
     setState(() {});
   }
@@ -3220,7 +3556,7 @@ class _EditorWidgetState extends State<EditorWidget>
               ),
               const SizedBox(width: 6),
               Text(
-                flows ? 'Sayfa görünümü' : 'Mobil görünüm',
+                flows ? context.l.editorPageView : context.l.editorMobileView,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -3347,11 +3683,71 @@ class _EditorWidgetState extends State<EditorWidget>
   /// The sheets and the text on them, with the header and footer in the
   /// first page's margins, where UYAP and the printed page put them, rather
   /// than in the text.
+  Widget? _rulerStrip;
+  List<double>? _rulerStripOf;
+
+  /// The rulers beside the pages, one a page. Kept as they were built
+  /// while the sheet and its margins are the same: built anew with the
+  /// page at every movement of the caret, they were laid out and drawn
+  /// again each time, a quarter of every frame in a document of 75 pages.
+  Widget _verticalRulers(double paperHeight, double heightPoints) {
+    final of = [
+      paperHeight,
+      heightPoints,
+      _pageProperties.marginTop,
+      _pageProperties.marginBottom,
+    ];
+    if (_rulerStrip case final kept? when listEquals(_rulerStripOf, of)) {
+      return kept;
+    }
+    _rulerStripOf = of;
+    final top = _pageProperties.marginTop;
+    final bottom = _pageProperties.marginBottom;
+    return _rulerStrip = RepaintBoundary(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final pages = EditorSheetsPainter.pageCount(
+            box.maxHeight,
+            paperHeight,
+            EditorSheetsPainter.room,
+          );
+          return Column(
+            children: [
+              for (var page = 0; page < pages; page++) ...[
+                if (page > 0) const SizedBox(height: EditorSheetsPainter.room),
+                DocumentRuler(
+                  key: ValueKey('vertical-ruler-$page'),
+                  axis: Axis.vertical,
+                  pagePoints: heightPoints,
+                  pixels: paperHeight,
+                  leading: top,
+                  trailing: bottom,
+                  onChanged: _verticalMargins,
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// The top and bottom margins set on a ruler beside a page.
+  void _verticalMargins(double start, double end) => setState(() {
+    _recovery.changed();
+    _checkEditedSoon();
+    _pageProperties = _pageProperties.copyWith(
+      marginTop: start,
+      marginBottom: end,
+    );
+    // A header breaks its lines at the page's width.
+    _measureRegionsSoon();
+  });
+
   Widget _paged({
     required double scale,
     required double paperHeight,
     required double heightPoints,
-    required void Function(double start, double end) onMargins,
     required double textTop,
     required double textBottom,
     required Widget child,
@@ -3374,32 +3770,7 @@ class _EditorWidgetState extends State<EditorWidget>
             top: 0,
             bottom: 0,
             width: ruler,
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final pages = EditorSheetsPainter.pageCount(
-                  box.maxHeight,
-                  paperHeight,
-                  EditorSheetsPainter.room,
-                );
-                return Column(
-                  children: [
-                    for (var page = 0; page < pages; page++) ...[
-                      if (page > 0)
-                        const SizedBox(height: EditorSheetsPainter.room),
-                      DocumentRuler(
-                        key: ValueKey('vertical-ruler-$page'),
-                        axis: Axis.vertical,
-                        pagePoints: heightPoints,
-                        pixels: paperHeight,
-                        leading: _pageProperties.marginTop,
-                        trailing: _pageProperties.marginBottom,
-                        onChanged: onMargins,
-                      ),
-                    ],
-                  ],
-                );
-              },
-            ),
+            child: _verticalRulers(paperHeight, heightPoints),
           ),
         // The header and footer on every page, where the printed page draws
         // them: a header at its offset from the top edge, a footer ending at
@@ -3461,7 +3832,9 @@ class _EditorWidgetState extends State<EditorWidget>
     // there faded, so that it can still be written in.
     final printed = PageNumbering.regionShows(_regionAttrs[key], page + 1);
     final start = _regionAttrs[key]?['startPage'];
-    final note = printed ? null : '$start. sayfadan itibaren basılır';
+    final note = printed
+        ? null
+        : AppLanguage.t.editorRegionPrintsFromPage('$start');
     // The page's own number, drawn over the band as UYAP draws it.
     final numbering = PageNumbering.parse(_regionAttrs[key]);
     final label =
@@ -3927,9 +4300,7 @@ class _EditorWidgetState extends State<EditorWidget>
     );
     final send = _desktop ? () => unawaited(_sendToUyap()) : null;
     // Shown live on others' screens: where the document can be shared.
-    final live = PhoneDocumentSave.here || Platform.isIOS
-        ? null
-        : () => unawaited(_openLive());
+    void live() => unawaited(_openLive());
     final watching =
         _live?.peers.value
             .where((p) => p.state == LivePeerState.watching)
@@ -3938,6 +4309,9 @@ class _EditorWidgetState extends State<EditorWidget>
     final liveLabel = watching > 0 ? 'Canlı ($watching)' : 'Canlı paylaş';
     final liveTip = watching > 0
         ? '$watching kişi izliyor · paylaşımı yönet'
+        : AppEdition.isOfis
+        ? 'Belgeyi yakındaki bir cihazda ya da bir kodla uzaktaki birinde '
+              'canlı gösterin'
         : 'Belgeyi cihazlarınızda, büronuzda ya da yakındaki bir Folio’da '
               'canlı gösterin';
     final canSign = _canSignNew && !_isSaving && !_signingNew;
@@ -3948,21 +4322,31 @@ class _EditorWidgetState extends State<EditorWidget>
     // Why a signing button is off, said on it.
     final udf = (_savedFormat ?? widget.initialFormat) == EvrakFormat.udf;
     String signTip(String way, {bool here = true}) => !udf
-        ? 'Yalnız UDF belgeler imzalanır: önce UDF olarak kaydedin'
+        ? context.l.editorSignOnlyUdf
         : !here
-        ? '$way bu cihazda kullanılamıyor'
+        ? context.l.editorSignUnavailable(way)
         : _signingNew || _isSaving
-        ? 'İmzalanıyor…'
-        : 'UDF olarak $way imzala';
+        ? context.l.editorSigning
+        : context.l.editorSignAsUdf(way);
+    // LifeOS Ofis: research, signing by card and the document's history;
+    // no petitions, UYAP, mobile signature, agenda or live sharing.
+    final ofis = AppEdition.isOfis;
 
     if (!expanded) {
       return ribbonStrip(
         [
           const SizedBox(width: 2),
-          ribbonMenu(context, Icons.auto_stories_outlined, 'Şablon', templates),
-          ribbonMenu(context, Icons.people_outline, 'Taraf', parties),
-          ribbonDivider(context),
-          if (_desktop)
+          if (!ofis) ...[
+            ribbonMenu(
+              context,
+              Icons.auto_stories_outlined,
+              'Şablon',
+              templates,
+            ),
+            ribbonMenu(context, Icons.people_outline, 'Taraf', parties),
+            ribbonDivider(context),
+          ],
+          if (_desktop && !ofis)
             ribbonMenu(context, Icons.gavel_rounded, 'UYAP', [
               MenuItemButton(
                 onPressed: _toggleUyap,
@@ -3977,149 +4361,174 @@ class _EditorWidgetState extends State<EditorWidget>
                 child: const Text('İşlemlerim'),
               ),
             ]),
-          ribbonMenu(context, Icons.draw_outlined, 'İmzala', [
+          ribbonMenu(context, Icons.draw_outlined, context.l.editorSign, [
             MenuItemButton(
               onPressed: desktopSigningAvailable ? sign : null,
               leadingIcon: const Icon(Icons.usb_rounded, size: 18),
-              child: const Text('E-imza kartıyla'),
+              child: Text(context.l.editorSignWithCard),
             ),
-            MenuItemButton(
-              onPressed: signMobile,
-              leadingIcon: const Icon(Icons.phone_android_rounded, size: 18),
-              child: const Text('Mobil imzayla'),
-            ),
+            if (!ofis)
+              MenuItemButton(
+                onPressed: signMobile,
+                leadingIcon: const Icon(Icons.phone_android_rounded, size: 18),
+                child: const Text('Mobil imzayla'),
+              ),
           ]),
-          ribbonButton(
-            context,
-            Icons.event_available_outlined,
-            'Süre',
-            () => unawaited(_addDeadline()),
-          ),
-          if (live != null)
+          if (!ofis)
             ribbonButton(
               context,
-              watching > 0 ? Icons.cast_connected_rounded : Icons.cast_outlined,
-              liveLabel,
-              live,
-              selected: watching > 0,
-              tooltip: liveTip,
-              key: const ValueKey('legal-live'),
+              Icons.event_available_outlined,
+              'Süre',
+              () => unawaited(_addDeadline()),
             ),
+          ribbonButton(
+            context,
+            watching > 0 ? Icons.cast_connected_rounded : Icons.cast_outlined,
+            liveLabel,
+            live,
+            selected: watching > 0,
+            tooltip: liveTip,
+            key: const ValueKey('legal-live'),
+          ),
           ribbonDivider(context),
           ribbonButton(
             context,
             Icons.balance_outlined,
-            'İçtihat',
+            context.l.editorCaseLaw,
             () => _toggleSide(_Side.caseLaw),
             selected: _caseLawOpen,
           ),
         ],
-        more: ribbonMore('Diğer hukuk araçları', [
-          SubmenuButton(
-            menuChildren: styles,
-            leadingIcon: const Icon(Icons.format_paint_outlined, size: 18),
-            child: const Text('Dilekçe stili'),
-          ),
-          SubmenuButton(
-            menuChildren: sections,
-            leadingIcon: const Icon(Icons.segment, size: 18),
-            child: const Text('Bölüm başlığı'),
-          ),
-          MenuItemButton(
-            onPressed: date,
-            leadingIcon: const Icon(Icons.event_outlined, size: 18),
-            child: const Text('Bugünün tarihi'),
-          ),
-          MenuItemButton(
-            onPressed: signature,
-            leadingIcon: const Icon(Icons.edit_note_outlined, size: 18),
-            child: const Text('İmza bloğu'),
-          ),
-          MenuItemButton(
-            onPressed: _formatPetition,
-            leadingIcon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-            child: const Text('Biçimlendir'),
-          ),
-          const Divider(height: 8),
-          MenuItemButton(
-            onPressed: needsCase(() => unawaited(_tieToHearing())),
-            leadingIcon: const Icon(Icons.calendar_month_outlined, size: 18),
-            child: const Text('Duruşmaya bağla'),
-          ),
-          MenuItemButton(
-            onPressed: () => unawaited(_snippets()),
-            leadingIcon: const Icon(Icons.bolt_outlined, size: 18),
-            child: const Text('Kalıp metin'),
-          ),
-          MenuItemButton(
-            onPressed: () => unawaited(_history()),
-            leadingIcon: const Icon(Icons.history_rounded, size: 18),
-            child: const Text('Belge geçmişi'),
-          ),
-        ], key: const ValueKey('legal-more')),
+        more: ribbonMore(
+          ofis ? context.l.editorMoreTools : 'Diğer hukuk araçları',
+          [
+            if (!ofis) ...[
+              SubmenuButton(
+                menuChildren: styles,
+                leadingIcon: const Icon(Icons.format_paint_outlined, size: 18),
+                child: const Text('Dilekçe stili'),
+              ),
+              SubmenuButton(
+                menuChildren: sections,
+                leadingIcon: const Icon(Icons.segment, size: 18),
+                child: const Text('Bölüm başlığı'),
+              ),
+            ],
+            MenuItemButton(
+              onPressed: date,
+              leadingIcon: const Icon(Icons.event_outlined, size: 18),
+              child: Text(context.l.editorTodaysDate),
+            ),
+            if (!ofis) ...[
+              MenuItemButton(
+                onPressed: signature,
+                leadingIcon: const Icon(Icons.edit_note_outlined, size: 18),
+                child: const Text('İmza bloğu'),
+              ),
+              MenuItemButton(
+                onPressed: _formatPetition,
+                leadingIcon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                child: const Text('Biçimlendir'),
+              ),
+              const Divider(height: 8),
+              MenuItemButton(
+                onPressed: needsCase(() => unawaited(_tieToHearing())),
+                leadingIcon: const Icon(
+                  Icons.calendar_month_outlined,
+                  size: 18,
+                ),
+                child: const Text('Duruşmaya bağla'),
+              ),
+            ],
+            MenuItemButton(
+              onPressed: () => unawaited(_snippets()),
+              leadingIcon: const Icon(Icons.bolt_outlined, size: 18),
+              child: Text(context.l.editorSnippets),
+            ),
+            MenuItemButton(
+              onPressed: () => unawaited(_history()),
+              leadingIcon: const Icon(Icons.history_rounded, size: 18),
+              child: Text(context.l.editorDocumentHistory),
+            ),
+          ],
+          key: const ValueKey('legal-more'),
+        ),
       );
     }
     return ribbonStrip([
-      ribbonGroup(context, 'Dilekçe', [
-        [
-          ribbonMenu(
-            context,
-            Icons.auto_stories_outlined,
-            'Şablon',
-            templates,
-            key: const ValueKey('legal-templates'),
-          ),
-          ribbonMenu(context, Icons.people_outline, 'Taraf satırı', parties),
-          ribbonButton(
-            context,
-            Icons.event_outlined,
-            'Tarih',
-            date,
-            tooltip: 'Bugünün tarihi, sağa yaslı',
-          ),
-        ],
-        [
-          ribbonMenu(
-            context,
-            Icons.format_paint_outlined,
-            'Dilekçe stili',
-            styles,
-          ),
-          ribbonMenu(context, Icons.segment, 'Bölüm başlığı', sections),
-          ribbonButton(
-            context,
-            Icons.edit_note_outlined,
-            'İmza bloğu',
-            signature,
-          ),
-          ribbonButton(
-            context,
-            Icons.auto_fix_high_rounded,
-            'Biçimlendir',
-            _formatPetition,
-            key: const ValueKey('legal-format'),
-            tooltip:
-                'Başlık, taraflar, gövde ve imza dilekçe kurallarıyla '
-                '· Ctrl+Shift+F',
-          ),
-        ],
-      ]),
+      if (!ofis)
+        ribbonGroup(context, 'Dilekçe', [
+          [
+            ribbonMenu(
+              context,
+              Icons.auto_stories_outlined,
+              'Şablon',
+              templates,
+              key: const ValueKey('legal-templates'),
+            ),
+            ribbonMenu(context, Icons.people_outline, 'Taraf satırı', parties),
+            ribbonButton(
+              context,
+              Icons.event_outlined,
+              'Tarih',
+              date,
+              tooltip: 'Bugünün tarihi, sağa yaslı',
+            ),
+          ],
+          [
+            ribbonMenu(
+              context,
+              Icons.format_paint_outlined,
+              'Dilekçe stili',
+              styles,
+            ),
+            ribbonMenu(context, Icons.segment, 'Bölüm başlığı', sections),
+            ribbonButton(
+              context,
+              Icons.edit_note_outlined,
+              'İmza bloğu',
+              signature,
+            ),
+            ribbonButton(
+              context,
+              Icons.auto_fix_high_rounded,
+              'Biçimlendir',
+              _formatPetition,
+              key: const ValueKey('legal-format'),
+              tooltip:
+                  'Başlık, taraflar, gövde ve imza dilekçe kurallarıyla '
+                  '· Ctrl+Shift+F',
+            ),
+          ],
+        ]),
       // Research second, not last: at the end the row ran past a laptop's
       // width, and "İçtihat ara" was there but out of sight.
-      ribbonGroup(context, 'Araştırma', [
+      ribbonGroup(context, context.l.editorResearch, [
         [
           ribbonButton(
             context,
             Icons.balance_outlined,
-            'İçtihat ara',
+            context.l.editorSearchCaseLaw,
             () => _toggleSide(_Side.caseLaw),
             selected: _caseLawOpen,
             key: const ValueKey('legal-case-law'),
           ),
+          if (AiAssistant.shown)
+            ribbonButton(
+              context,
+              Icons.auto_awesome_outlined,
+              'Yapay zekâ',
+              () => _toggleSide(_Side.ai),
+              selected: _aiOpen,
+              tooltip:
+                  'Yazdığınız belgeyi yapay zekâya sorun; verdiği metni '
+                  'tek tıkla belgeye ekleyin',
+              key: const ValueKey('legal-ai'),
+            ),
           ribbonButton(
             context,
             Icons.bolt_outlined,
-            'Kalıp metin',
+            context.l.editorSnippets,
             () => unawaited(_snippets()),
           ),
         ],
@@ -4127,19 +4536,19 @@ class _EditorWidgetState extends State<EditorWidget>
           ribbonButton(
             context,
             Icons.history_rounded,
-            'Belge geçmişi',
+            context.l.editorDocumentHistory,
             () => unawaited(_history()),
           ),
           ribbonButton(
             context,
             Icons.compare_outlined,
-            'Karşılaştır',
+            context.l.editorCompare,
             () => unawaited(_history()),
-            tooltip: 'Kaydedilmiş sürümlerle karşılaştır',
+            tooltip: context.l.editorCompareTip,
           ),
         ],
       ]),
-      if (_desktop)
+      if (_desktop && !ofis)
         ribbonGroup(context, 'Dosya', [
           [
             ribbonButton(
@@ -4179,81 +4588,91 @@ class _EditorWidgetState extends State<EditorWidget>
               ),
           ],
         ]),
-      ribbonGroup(context, 'İmzala ve gönder', [
+      ribbonGroup(
+        context,
+        ofis ? context.l.editorSign : 'İmzala ve gönder',
+        last: ofis,
         [
-          ribbonBigButton(
-            context,
-            Icons.usb_rounded,
-            'E-imza\nkartı',
-            desktopSigningAvailable ? sign : null,
-            tooltip: signTip('e-imza kartıyla', here: desktopSigningAvailable),
-            key: const ValueKey('legal-sign-card'),
-          ),
-          const SizedBox(width: 4),
-          ribbonBigButton(
-            context,
-            Icons.phone_android_rounded,
-            'Mobil\nimza',
-            signMobile,
-            tooltip: signTip('mobil imzayla', here: mobileSigningAvailable),
-            key: const ValueKey('legal-sign-mobile'),
-          ),
-          if (_desktop) ...[
-            const SizedBox(width: 4),
-            ribbonBigButton(
-              context,
-              Icons.send_rounded,
-              'UYAP’a\ngönder',
-              send,
-              primary: true,
-              key: const ValueKey('legal-send'),
-            ),
-          ],
-        ],
-      ]),
-      if (live != null)
-        ribbonGroup(context, 'Paylaşım', [
           [
             ribbonBigButton(
               context,
-              watching > 0 ? Icons.cast_connected_rounded : Icons.cast_outlined,
-              watching > 0 ? 'Canlı\n$watching izliyor' : 'Canlı\npaylaş',
-              live,
-              primary: watching > 0,
-              tooltip: liveTip,
-              key: const ValueKey('legal-live'),
+              Icons.usb_rounded,
+              context.l.editorSignCardButton,
+              desktopSigningAvailable ? sign : null,
+              tooltip: signTip(
+                context.l.editorSignWayCard,
+                here: desktopSigningAvailable,
+              ),
+              key: const ValueKey('legal-sign-card'),
             ),
+            if (!ofis) ...[
+              const SizedBox(width: 4),
+              ribbonBigButton(
+                context,
+                Icons.phone_android_rounded,
+                'Mobil\nimza',
+                signMobile,
+                tooltip: signTip('mobil imzayla', here: mobileSigningAvailable),
+                key: const ValueKey('legal-sign-mobile'),
+              ),
+            ],
+            if (_desktop && !ofis) ...[
+              const SizedBox(width: 4),
+              ribbonBigButton(
+                context,
+                Icons.send_rounded,
+                'UYAP’a\ngönder',
+                send,
+                primary: true,
+                key: const ValueKey('legal-send'),
+              ),
+            ],
           ],
-        ]),
-      ribbonGroup(context, 'Ajanda', last: true, [
-        [
-          ribbonButton(
-            context,
-            Icons.event_available_outlined,
-            'Süre ekle',
-            () => unawaited(_addDeadline()),
-            key: const ValueKey('legal-deadline'),
-          ),
-          ribbonButton(
-            context,
-            Icons.calendar_month_outlined,
-            'Duruşmaya bağla',
-            needsCase(() => unawaited(_tieToHearing())),
-            tooltip: linked ? null : unlinked,
-          ),
         ],
+      ),
+      ribbonGroup(context, 'Paylaşım', last: ofis, [
         [
-          ribbonButton(
+          ribbonBigButton(
             context,
-            Icons.mark_email_unread_outlined,
-            'Tebligattan süre',
-            needsCase(() => unawaited(_noticeDeadlines())),
-            tooltip: linked
-                ? 'Dosyanın UETS tebligatlarındaki süreler'
-                : unlinked,
+            watching > 0 ? Icons.cast_connected_rounded : Icons.cast_outlined,
+            watching > 0 ? 'Canlı\n$watching izliyor' : 'Canlı\npaylaş',
+            live,
+            primary: watching > 0,
+            tooltip: liveTip,
+            key: const ValueKey('legal-live'),
           ),
         ],
       ]),
+      if (!ofis)
+        ribbonGroup(context, 'Ajanda', last: true, [
+          [
+            ribbonButton(
+              context,
+              Icons.event_available_outlined,
+              'Süre ekle',
+              () => unawaited(_addDeadline()),
+              key: const ValueKey('legal-deadline'),
+            ),
+            ribbonButton(
+              context,
+              Icons.calendar_month_outlined,
+              'Duruşmaya bağla',
+              needsCase(() => unawaited(_tieToHearing())),
+              tooltip: linked ? null : unlinked,
+            ),
+          ],
+          [
+            ribbonButton(
+              context,
+              Icons.mark_email_unread_outlined,
+              'Tebligattan süre',
+              needsCase(() => unawaited(_noticeDeadlines())),
+              tooltip: linked
+                  ? 'Dosyanın UETS tebligatlarındaki süreler'
+                  : unlinked,
+            ),
+          ],
+        ]),
     ]);
   }
 
@@ -4266,20 +4685,20 @@ class _EditorWidgetState extends State<EditorWidget>
         for (final (rows, columns) in const [(2, 2), (3, 3), (4, 3), (5, 4)])
           MenuItemButton(
             onPressed: () => _insertTable(rows, columns),
-            child: Text('$rows × $columns tablo'),
+            child: Text(context.l.editorTableSize(rows, columns)),
           ),
       ],
       builder: (context, menu, _) => expanded
           ? ribbonBigButton(
               context,
               Icons.table_chart_outlined,
-              'Tablo',
+              context.l.editorTable,
               () => menu.isOpen ? menu.close() : menu.open(),
             )
           : ribbonButton(
               context,
               Icons.table_chart_outlined,
-              'Tablo',
+              context.l.editorTable,
               () => menu.isOpen ? menu.close() : menu.open(),
             ),
     );
@@ -4287,27 +4706,27 @@ class _EditorWidgetState extends State<EditorWidget>
         ? ribbonBigButton(
             context,
             Icons.image_outlined,
-            'Görsel',
+            context.l.editorImage,
             () => unawaited(_insertImage()),
           )
         : ribbonButton(
             context,
             Icons.image_outlined,
-            'Görsel',
+            context.l.editorImage,
             () => unawaited(_insertImage()),
           );
     final bands = [
       ribbonButton(
         context,
         Icons.vertical_align_top_rounded,
-        'Üst bilgi',
+        context.l.editorHeader,
         () => unawaited(_toggleRegion('header')),
         selected: header,
       ),
       ribbonButton(
         context,
         Icons.vertical_align_bottom_rounded,
-        'Alt bilgi',
+        context.l.editorFooter,
         () => unawaited(_toggleRegion('footer')),
         selected: footer,
       ),
@@ -4316,13 +4735,13 @@ class _EditorWidgetState extends State<EditorWidget>
       ribbonButton(
         context,
         Icons.tag_rounded,
-        'Sayfa numarası',
+        context.l.editorPageNumbers,
         () => unawaited(_pageNumbers()),
       ),
       ribbonButton(
         context,
         Icons.branding_watermark_outlined,
-        'Antet',
+        context.l.editorLetterhead,
         () => unawaited(_letterheads()),
       ),
     ];
@@ -4330,13 +4749,13 @@ class _EditorWidgetState extends State<EditorWidget>
       ribbonButton(
         context,
         Icons.bolt_outlined,
-        'Kalıp metin',
+        context.l.editorSnippets,
         () => unawaited(_snippets()),
       ),
       ribbonButton(
         context,
         Icons.event_outlined,
-        'Tarih',
+        context.l.editorDate,
         () => _petitionEdit((x) => x.date()),
       ),
     ];
@@ -4352,17 +4771,17 @@ class _EditorWidgetState extends State<EditorWidget>
       ]);
     }
     return ribbonStrip([
-      ribbonGroup(context, 'Tablo ve görsel', [
+      ribbonGroup(context, context.l.editorTableAndImage, [
         [table, const SizedBox(width: 4), image],
       ]),
-      ribbonGroup(context, 'Üst ve alt bilgi', [bands, page]),
-      ribbonGroup(context, 'Metin', last: true, [
+      ribbonGroup(context, context.l.editorHeaderAndFooter, [bands, page]),
+      ribbonGroup(context, context.l.editorText, last: true, [
         text,
         [
           ribbonButton(
             context,
             Icons.edit_note_outlined,
-            'İmza bloğu',
+            context.l.editorSignatureBlock,
             () => _petitionEdit(
               (x) => x.signature(lawyer: _lawyerName ?? 'Av. [Ad Soyad]'),
             ),
@@ -4379,14 +4798,14 @@ class _EditorWidgetState extends State<EditorWidget>
       ribbonButton(
         context,
         Icons.description_outlined,
-        'Sayfa görünümü',
+        context.l.editorPageView,
         () => _flowChoice.value = false,
         selected: !flows,
       ),
       ribbonButton(
         context,
         Icons.smartphone_rounded,
-        'Mobil görünüm',
+        context.l.editorMobileView,
         () => _flowChoice.value = true,
         selected: flows,
       ),
@@ -4395,14 +4814,14 @@ class _EditorWidgetState extends State<EditorWidget>
       ribbonButton(
         context,
         Icons.straighten_rounded,
-        'Yatay cetvel',
+        context.l.editorHorizontalRuler,
         () => setState(() => _showHorizontalRuler = !_showHorizontalRuler),
         selected: _showHorizontalRuler,
       ),
       ribbonButton(
         context,
         Icons.height_rounded,
-        'Dikey cetvel',
+        context.l.editorVerticalRuler,
         () => setState(() => _showVerticalRuler = !_showVerticalRuler),
         selected: _showVerticalRuler,
       ),
@@ -4412,13 +4831,13 @@ class _EditorWidgetState extends State<EditorWidget>
         ribbonButton(
           context,
           Icons.record_voice_over_outlined,
-          'Sesli oku',
+          context.l.editorReadAloud,
           () => unawaited(_readAloud()),
         ),
       ribbonButton(
         context,
         Icons.keyboard_outlined,
-        'Kısayollar',
+        context.l.editorShortcuts,
         _showShortcuts,
       ),
     ];
@@ -4432,15 +4851,15 @@ class _EditorWidgetState extends State<EditorWidget>
       ]);
     }
     return ribbonStrip([
-      ribbonGroup(context, 'Görünüm', [
+      ribbonGroup(context, context.l.editorView, [
         [views.first],
         [views.last],
       ]),
-      ribbonGroup(context, 'Cetveller', [
+      ribbonGroup(context, context.l.editorRulers, [
         [rulers.first],
         [rulers.last],
       ]),
-      ribbonGroup(context, 'Diğer', last: true, [
+      ribbonGroup(context, context.l.editorOther, last: true, [
         [other.first],
         if (other.length > 1) [other.last],
       ]),
@@ -4450,16 +4869,14 @@ class _EditorWidgetState extends State<EditorWidget>
   void _showShortcuts() => showDialog<void>(
     context: context,
     builder: (_) => AlertDialog(
-      title: const Text('Editör kısayolları'),
-      content: const SingleChildScrollView(
-        child: Text(
-          'Ctrl+S  Kaydet\nCtrl+Shift+S  Farklı kaydet\nCtrl+Z  Geri al\nCtrl+Y / Ctrl+Shift+Z  Yinele\nCtrl+B / I / U  Kalın / İtalik / Altı çizili\nCtrl+A / C / X / V  Seç / Kopyala / Kes / Yapıştır\nCtrl+F  Belgede bul\nCtrl+H  Bul ve değiştir\nCtrl+P  Yazdır\nCtrl+L / E / R / J  Sola / Ortaya / Sağa / İki yana\nCtrl+Shift+L / 8  Madde işaretleri\nCtrl+Shift+7  Numaralı liste\nCtrl+M / Ctrl+Shift+M  Girintiyi artır / azalt\n\nmacOS’ta Ctrl yerine ⌘ kullanılır.',
-        ),
+      title: Text(context.l.editorShortcutsTitle),
+      content: SingleChildScrollView(
+        child: Text(context.l.editorShortcutsList),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Tamam'),
+          child: Text(context.l.editorOk),
         ),
       ],
     ),
@@ -4615,8 +5032,10 @@ class _EditorWidgetState extends State<EditorWidget>
   /// signature only when it opened the file, so without this the banner
   /// stayed away until the document was opened again.
   Future<void> _takeSignature(String path) async {
+    final stamp = await DiskStamp.of(path);
     final signed = UdfReader.readBytes(await File(path).readAsBytes());
     if (!mounted) return;
+    _diskStamp = stamp;
     setState(() {
       _savedPath = path;
       _savedFormat = EvrakFormat.udf;
@@ -4680,6 +5099,56 @@ class _EditorWidgetState extends State<EditorWidget>
     );
   }
 
+  /// Which kind to save in (Farklı kaydet): UDF, Word, RTF or PDF, [current]
+  /// chosen at first. Null when given up.
+  Future<EvrakFormat?> _askSaveFormat(EvrakFormat current) {
+    var chosen = saveFormats.contains(current) ? current : EvrakFormat.udf;
+    return showDialog<EvrakFormat>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text(context.l.editorSaveFormatTitle),
+          content: SizedBox(
+            width: 380,
+            child: RadioGroup<EvrakFormat>(
+              groupValue: chosen,
+              onChanged: (f) => setState(() => chosen = f ?? chosen),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (format, title, detail) in [
+                    (EvrakFormat.udf, 'UDF', context.l.editorFormatUdf),
+                    (EvrakFormat.docx, 'Word', context.l.editorFormatDocx),
+                    (EvrakFormat.rtf, 'RTF', context.l.editorFormatRtf),
+                    (EvrakFormat.pdf, 'PDF', context.l.editorFormatPdf),
+                  ])
+                    RadioListTile<EvrakFormat>(
+                      key: ValueKey('save-format-${format.defaultExtension}'),
+                      value: format,
+                      title: Text(title),
+                      subtitle: Text(detail),
+                      dense: true,
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Vazgeç'),
+            ),
+            FilledButton(
+              key: const ValueKey('save-format-go'),
+              onPressed: () => Navigator.pop(context, chosen),
+              child: Text(context.l.editorContinue),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<_SignedSave?> _askSignedSave() => showDialog<_SignedSave>(
     context: context,
     builder: (context) => AlertDialog(
@@ -4687,19 +5156,8 @@ class _EditorWidgetState extends State<EditorWidget>
         Icons.draw_outlined,
         color: Theme.of(context).colorScheme.primary,
       ),
-      title: const Text('Bu belge e-imzalı'),
-      content: const SizedBox(
-        width: 460,
-        child: Text(
-          'İmza, belgenin imzalandığı andaki içeriğini kapsar; değiştirilmiş '
-          'belgeye taşınamaz.\n\n'
-          '• Üzerine kaydet: dosya değişikliklerinizle, imzasız olarak '
-          'güncellenir. İmzalı hali belge geçmişinde saklanır; istediğinizde '
-          'ona dönebilir ya da kopyasını alabilirsiniz.\n\n'
-          '• İmzasız kopya: imzalı dosya olduğu gibi kalır, değişiklikler '
-          'yeni bir dosyaya yazılır.',
-        ),
-      ),
+      title: Text(context.l.editorSignedTitle),
+      content: SizedBox(width: 460, child: Text(context.l.editorSignedBody)),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
@@ -4708,27 +5166,45 @@ class _EditorWidgetState extends State<EditorWidget>
         TextButton(
           key: const ValueKey('save-unsigned-copy'),
           onPressed: () => Navigator.pop(context, _SignedSave.copy),
-          child: const Text('İmzasız kopya kaydet…'),
+          child: Text(context.l.editorSaveUnsignedCopy),
         ),
         FilledButton(
           key: const ValueKey('overwrite-signed'),
           onPressed: () => Navigator.pop(context, _SignedSave.overwrite),
-          child: const Text('Üzerine kaydet'),
+          child: Text(context.l.editorOverwriteSave),
         ),
       ],
     ),
   );
 
   /// The same question, for a signed file picked in the save dialog.
+  Future<bool> _confirmExternalOverwrite() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(context.l.editorChangedElsewhereTitle),
+          content: Text(context.l.editorChangedElsewhereBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Vazgeç'),
+            ),
+            FilledButton(
+              key: const ValueKey('external-overwrite'),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(context.l.editorSaveMine),
+            ),
+          ],
+        ),
+      ) ==
+      true;
+
   Future<bool> _confirmSignedOverwrite() async =>
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('İmzalı dosyanın üzerine yazılsın mı?'),
-          content: const Text(
-            'Dosya değişikliklerinizle, imzasız olarak güncellenir. İmzalı '
-            'hali belge geçmişinde saklanır.',
-          ),
+          title: Text(context.l.editorOverwriteSignedTitle),
+          content: Text(context.l.editorOverwriteSignedBody),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -4736,7 +5212,7 @@ class _EditorWidgetState extends State<EditorWidget>
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Üzerine yaz'),
+              child: Text(context.l.editorOverwrite),
             ),
           ],
         ),
@@ -4748,6 +5224,15 @@ class _EditorWidgetState extends State<EditorWidget>
     super.initState();
     // A decision previewed is written into this petition.
     DecisionInsert.target = _insertDecision;
+    // An editor window is a program of its own: whether the lawyer turned
+    // the AI features on is read here too.
+    if (!AppEdition.isOfis) {
+      unawaited(
+        AiSettings.load().then((_) {
+          if (mounted) setState(() {});
+        }),
+      );
+    }
     unawaited(
       SnippetStore.shared().then((store) {
         if (mounted) _snippetStore = store;
@@ -4829,6 +5314,24 @@ class _EditorWidgetState extends State<EditorWidget>
       );
     }
     if (!identical(widget.reveal, oldWidget.reveal)) _reveal();
+    if (widget.liveAsk != oldWidget.liveAsk ||
+        (widget.isActive && !oldWidget.isActive)) {
+      _liveAsked();
+    }
+  }
+
+  /// The home page's asking to share it live, answered once each, when
+  /// the document is open and on screen.
+  int _liveAnswered = 0;
+
+  void _liveAsked() {
+    if (widget.liveAsk == _liveAnswered || !widget.isActive || _isLoading) {
+      return;
+    }
+    _liveAnswered = widget.liveAsk;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_openLive(remote: true));
+    });
   }
 
   @override
@@ -4845,6 +5348,7 @@ class _EditorWidgetState extends State<EditorWidget>
     _loadGeneration++;
     _editedCheck?.cancel();
     _regionMeasure?.cancel();
+    _lockWatch?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _documentChanges?.cancel();
     _hideSuggestions();
@@ -4880,11 +5384,7 @@ class _EditorWidgetState extends State<EditorWidget>
   /// almost without fault; either way this is the only text there is.
   Future<DocModel> _readPages(String path) async {
     if (!await OcrService.available) {
-      throw const FormatException(
-        'Bu PDF’te metin katmanı yok: yazıları taranmış ya da yazdırılırken '
-        'şekle dönüştürülmüş. Okumak için gereken OCR aracı bu kurulumda '
-        'bulunamadı.',
-      );
+      throw FormatException(AppLanguage.t.editorPdfNoTextNoOcr);
     }
     if (mounted) setState(() => _readingPages = true);
     try {
@@ -4894,10 +5394,7 @@ class _EditorWidgetState extends State<EditorWidget>
         pdfPages: _pagesToRead,
       );
       if (text == null || text.trim().isEmpty) {
-        throw const FormatException(
-          'Bu PDF’te metin katmanı yok ve sayfalarında okunabilir yazı '
-          'bulunamadı.',
-        );
+        throw FormatException(AppLanguage.t.editorPdfNoTextUnreadable);
       }
       return ocrDocModel(text);
     } finally {
@@ -4915,9 +5412,14 @@ class _EditorWidgetState extends State<EditorWidget>
       _signatureNoticeShown = false;
       _savedPath = null;
       _savedFormat = null;
+      _diskStamp = null;
     });
     unawaited(_holdDocument(carry: false));
     try {
+      // Before reading: a change made while it is read is a change too.
+      final stamp = await DiskStamp.of(path);
+      if (!mounted || generation != _loadGeneration) return;
+      _diskStamp = stamp;
       final pdfText = format == EvrakFormat.pdf
           ? await widget.initialPdfTextLoader?.call()
           : null;
@@ -4936,7 +5438,7 @@ class _EditorWidgetState extends State<EditorWidget>
       }
       if (!mounted || generation != _loadGeneration) return;
       if (model == null) {
-        throw const FormatException('Belge okunamadı veya bozuk.');
+        throw FormatException(AppLanguage.t.editorUnreadable);
       }
       await DocumentFonts.loadEditorFamilies(
         DocumentFonts.modelFamilies(model),
@@ -4981,13 +5483,12 @@ class _EditorWidgetState extends State<EditorWidget>
         if (_desktop && _loadError == null) {
           unawaited(_uyap.bind(_documentPath));
         }
+        if (_loadError == null) _liveAsked();
         if (readByOcr && _loadError == null) {
           showNotice(
             context,
-            'Bu PDF’te metin katmanı yoktu; metin sayfalardan okundu (OCR).',
-            detail:
-                'Kaydetmeden önce özellikle rakamları ve adları kontrol '
-                'edin.',
+            context.l.editorOcrRead,
+            detail: context.l.editorOcrCheck,
             duration: const Duration(seconds: 8),
           );
         }
@@ -5020,21 +5521,22 @@ class _EditorWidgetState extends State<EditorWidget>
     final go = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Doldurulmamış yer var'),
+        title: Text(context.l.editorBlanksTitle),
         content: Text(
-          'Belgede kalıptan gelen ${left.length} yer hâlâ boş: '
-          '${left.map((one) => '[$one]').join(', ')}.\n\n'
-          'Yine de kaydedilsin mi?',
+          context.l.editorBlanksBody(
+            left.length,
+            left.map((one) => '[$one]').join(', '),
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Geri dön'),
+            child: Text(context.l.editorGoBack),
           ),
           FilledButton(
             key: const ValueKey('save-with-blanks'),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Yine de kaydet'),
+            child: Text(context.l.editorSaveAnyway),
           ),
         ],
       ),
@@ -5047,7 +5549,7 @@ class _EditorWidgetState extends State<EditorWidget>
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('İmzasız kopya kaydedilecek'),
+        title: Text(context.l.editorUnsignedCopyTitle),
         content: const Text(SignatureBanner.saveNotice),
         actions: [
           TextButton(
@@ -5056,7 +5558,7 @@ class _EditorWidgetState extends State<EditorWidget>
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Anladım, kaydet'),
+            child: Text(context.l.editorUnderstoodSave),
           ),
         ],
       ),
@@ -5104,8 +5606,17 @@ class _EditorWidgetState extends State<EditorWidget>
     String? destination,
     bool overwriteSigned = false,
     bool toFolder = false,
+    bool chooseFormat = false,
   }) async {
     if (_isSaving || _isLoading || _loadError != null) return false;
+    // Farklı kaydet: which kind, asked before the system's save screen,
+    // which does not tell what was chosen there. A new document's kind was
+    // chosen when it was made.
+    if (chooseFormat && destination == null && !PhoneDocumentSave.here) {
+      final chosen = await _askSaveFormat(targetFormat);
+      if (chosen == null || !mounted) return false;
+      targetFormat = chosen;
+    }
     setState(() => _isSaving = true);
     final model = _currentModel();
     final savedDelta = _deltaSnapshot();
@@ -5117,7 +5628,7 @@ class _EditorWidgetState extends State<EditorWidget>
     final savedTables = _tableRevision;
     final savedPage = _pageProperties;
     final savedProtected = List<DocBlock>.of(_korunanBloklar);
-    final ext = targetFormat.defaultExtension;
+    var ext = targetFormat.defaultExtension;
     final defaultName =
         '${_currentTitle ?? "yeni_evrak"}${model.metadata['hasSignature'] == true ? '_imzasiz' : ''}.$ext';
 
@@ -5129,21 +5640,26 @@ class _EditorWidgetState extends State<EditorWidget>
         return false;
       }
       if (!mounted) return false;
-      List<int> outBytes;
-      if (targetFormat == EvrakFormat.udf) {
-        outBytes = UdfWriter.writeBytes(model);
-      } else if (targetFormat == EvrakFormat.docx) {
-        outBytes = await DocxBridge.writeBytes(model);
-      } else if (targetFormat == EvrakFormat.rtf) {
-        outBytes = RtfWriter.writeBytes(model);
-      } else if (targetFormat == EvrakFormat.pdf) {
-        outBytes = await PdfService.modelToPdfBytes(
+      Future<List<int>> encode(EvrakFormat format) async => switch (format) {
+        EvrakFormat.udf => UdfWriter.writeBytes(model),
+        // Into the Word file it was opened from: what was not touched
+        // keeps what the editor cannot show.
+        EvrakFormat.docx => await DocxBridge.writeInBackground(
+          model,
+          original: await _wordOrigin(),
+        ),
+        EvrakFormat.rtf => RtfWriter.writeBytes(model),
+        EvrakFormat.pdf => await PdfService.modelToPdfBytes(
           model,
           title: _currentTitle,
-        );
-      } else {
-        outBytes = utf8.encode(model.toPlainText());
-      }
+        ),
+        _ => utf8.encode(model.toPlainText()),
+      };
+      // A phone's save takes the bytes with the name; a computer's are
+      // made once the name is chosen, which may say another kind.
+      var outBytes = PhoneDocumentSave.here
+          ? await encode(targetFormat)
+          : const <int>[];
 
       // Where a phone's save went, as the lawyer would look for it: said
       // when it went into the save folder.
@@ -5153,7 +5669,7 @@ class _EditorWidgetState extends State<EditorWidget>
           ? await ensureSaveFolder(context)
           : null;
       if (PhoneDocumentSave.here && toFolder && folder == null) return false;
-      final savePath = folder != null
+      var savePath = folder != null
           ? await PhoneDocumentSave.saveToFolder(
               fileName: defaultName,
               bytes: outBytes,
@@ -5166,13 +5682,25 @@ class _EditorWidgetState extends State<EditorWidget>
           ? await PhoneDocumentSave.save(fileName: defaultName, bytes: outBytes)
           : destination ??
                 await FilePicker.saveFile(
-                  dialogTitle: 'Evrakı Kaydet ($ext)',
+                  dialogTitle: AppLanguage.t.editorSaveDialogTitle(ext),
                   fileName: defaultName,
                   type: FileType.custom,
                   allowedExtensions: [ext],
                 );
 
       if (savePath == null || !mounted) return false;
+      if (!PhoneDocumentSave.here) {
+        if (destination == null) {
+          // The name as typed: without its extension it is given the one
+          // chosen; with another kind's, saved as that kind.
+          final named = savedNameAndFormat(savePath, targetFormat);
+          savePath = named.path;
+          targetFormat = named.format;
+          ext = targetFormat.defaultExtension;
+        }
+        outBytes = await encode(targetFormat);
+        if (!mounted) return false;
+      }
       // Another window's document is not written over from this one: its
       // own name too, when this window only reads it, held elsewhere.
       if (!PhoneDocumentSave.here &&
@@ -5182,15 +5710,20 @@ class _EditorWidgetState extends State<EditorWidget>
         if (mounted) {
           showNotice(
             context,
-            'Bu belge başka bir pencerede açık',
-            detail:
-                'Üzerine yazmak, o penceredeki çalışmayı kaybettirebilir. '
-                'Başka bir adla kaydedin ya da önce o pencereyi kapatın.',
+            context.l.editorOpenElsewhere,
+            detail: context.l.editorOverwriteHeldDetail,
             kind: NoticeKind.error,
           );
         }
         return false;
       }
+      // Changed by another program since it was opened or saved here: its
+      // version goes to the history, but only when the lawyer says so.
+      final overExternal =
+          !PhoneDocumentSave.here &&
+          await (_diskStamp?.changedAt(savePath)) == true;
+      if (overExternal && !await _confirmExternalOverwrite()) return false;
+      if (!mounted) return false;
       final source = widget.initialFilePath;
       final overSource =
           !PhoneDocumentSave.here &&
@@ -5231,18 +5764,31 @@ class _EditorWidgetState extends State<EditorWidget>
             if (mounted) {
               showNotice(
                 context,
-                'İmzalı dosyanın üzerine yazılmadı',
-                detail:
-                    'İmzalı hali belge geçmişine saklanamadı. Değişiklikleri '
-                    'imzasız kopya olarak kaydedebilirsiniz.',
+                context.l.editorSignedNotOverwritten,
+                detail: context.l.editorSignedNotOverwrittenDetail,
+                kind: NoticeKind.error,
+              );
+            }
+            return false;
+          }
+          // The same promise for the other program's version.
+          if (!kept && overExternal) {
+            if (mounted) {
+              showNotice(
+                context,
+                context.l.editorNotOverwritten,
+                detail: context.l.editorNotOverwrittenDetail,
                 kind: NoticeKind.error,
               );
             }
             return false;
           }
         }
-        // Keep the destination semantics (including existing symlinks).
-        await file.writeAsBytes(outBytes, flush: true);
+        // Whole or not at all; through a link, the file it points at.
+        await writeDocument(savePath, outBytes);
+        if (targetFormat != EvrakFormat.pdf) {
+          _diskStamp = await DiskStamp.of(savePath);
+        }
         // The file on disk carries no signature any more.
         if (overSource) _sourceSigned = false;
       }
@@ -5304,14 +5850,14 @@ class _EditorWidgetState extends State<EditorWidget>
         showNotice(
           context,
           savedAt != null
-              ? 'Kaydedildi'
+              ? context.l.editorSaved
               : PhoneDocumentSave.here
-              ? 'Belge seçtiğiniz konuma kaydedildi.'
-              : 'Başarıyla kaydedildi: ${p.basename(savePath)}',
+              ? context.l.editorSavedToLocation
+              : context.l.editorSavedAs(p.basename(savePath)),
           detail:
               savedAt ?? (PhoneDocumentSave.here ? null : p.dirname(savePath)),
           kind: NoticeKind.success,
-          actionLabel: savedAt != null ? 'Farklı kaydet' : null,
+          actionLabel: savedAt != null ? context.l.editorSaveAs : null,
           onAction: savedAt != null
               ? () => unawaited(_saveAs(targetFormat))
               : null,
@@ -5322,7 +5868,7 @@ class _EditorWidgetState extends State<EditorWidget>
       if (mounted) {
         showNotice(
           context,
-          'Kaydetme hatası: belge kaydedilemedi',
+          context.l.editorSaveFailed,
           detail: '$e',
           kind: NoticeKind.error,
         );
@@ -5345,14 +5891,14 @@ class _EditorWidgetState extends State<EditorWidget>
             const CircularProgressIndicator(),
             if (_readingPages) ...[
               const SizedBox(height: 16),
-              const Text(
-                'Bu PDF’te metin katmanı yok; sayfalar okunuyor (OCR)…',
-                key: ValueKey('reading-pages'),
+              Text(
+                context.l.editorOcrReading,
+                key: const ValueKey('reading-pages'),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 4),
               Text(
-                'Sayfa başına birkaç saniye sürebilir.',
+                context.l.editorOcrPerPage,
                 style: TextStyle(
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -5371,12 +5917,12 @@ class _EditorWidgetState extends State<EditorWidget>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SelectableText('Belge açılamadı: $_loadError'),
+              SelectableText(context.l.editorOpenFailed('$_loadError')),
               const SizedBox(height: 16),
               OutlinedButton.icon(
                 onPressed: _history,
                 icon: const Icon(Icons.history_rounded),
-                label: const Text('Belge geçmişinden kurtar'),
+                label: Text(context.l.editorRecoverFromHistory),
               ),
             ],
           ),
@@ -5459,11 +6005,10 @@ class _EditorWidgetState extends State<EditorWidget>
                             MediaQuery.sizeOf(context).width < 1000 ||
                             MediaQuery.sizeOf(context).height < 550,
                         onSave: () => unawaited(_save()),
-                        onSaveAs: () => unawaited(_saveAs(_ownFormat)),
+                        onSaveAs: () =>
+                            unawaited(_saveAs(_ownFormat, chooseFormat: true)),
                         onSaveIn: (format) => unawaited(_saveAs(format)),
-                        onLiveShare: PhoneDocumentSave.here || Platform.isIOS
-                            ? null
-                            : () => unawaited(_openLive()),
+                        onLiveShare: () => unawaited(_openLive()),
                         onShare: () => unawaited(_share()),
                         onPrint: () => unawaited(_print()),
                         onHistory: () => unawaited(_history()),
@@ -5533,6 +6078,7 @@ class _EditorWidgetState extends State<EditorWidget>
                                 onReplace: () => _find(replace: true),
                                 onPrint: _print,
                                 onInsertImage: _insertImage,
+                                onPageBreak: _pageBreak,
                                 onInsertTable: _insertTable,
                                 hasHeader: _regions.containsKey('header'),
                                 hasFooter: _regions.containsKey('footer'),
@@ -5562,7 +6108,7 @@ class _EditorWidgetState extends State<EditorWidget>
                                     if (context.mounted) {
                                       showNotice(
                                         context,
-                                        'Yazı tipi yüklenemedi',
+                                        context.l.editorFontLoadFailed,
                                         detail: '$e',
                                         kind: NoticeKind.error,
                                       );
@@ -5623,7 +6169,7 @@ class _EditorWidgetState extends State<EditorWidget>
                         ),
                       if (_canSignNew)
                         IconButton(
-                          tooltip: 'UDF e-imzala',
+                          tooltip: context.l.editorSignUdf,
                           onPressed: _isSaving || _signingNew ? null : _signNew,
                           icon: const Icon(Icons.draw_outlined, size: 20),
                         ),
@@ -5639,7 +6185,7 @@ class _EditorWidgetState extends State<EditorWidget>
                         ),
                       // Shown only while the document is shared: the menu
                       // shares it, and the bar has no room to spare.
-                      if (_live?.sharing ?? false)
+                      if (_live?.sharing ?? false) ...[
                         IconButton(
                           key: const ValueKey('editor-live'),
                           tooltip: 'Canlı paylaşılıyor',
@@ -5650,8 +6196,20 @@ class _EditorWidgetState extends State<EditorWidget>
                             size: 19,
                           ),
                         ),
+                        IconButton(
+                          key: const ValueKey('editor-live-chat'),
+                          tooltip: 'Yazışma',
+                          onPressed: () => _toggleSide(_Side.chat),
+                          isSelected: _chatOpen,
+                          icon: Badge(
+                            isLabelVisible: _chatUnseen > 0,
+                            label: Text('$_chatUnseen'),
+                            child: const Icon(Icons.chat_outlined, size: 19),
+                          ),
+                        ),
+                      ],
                       IconButton(
-                        tooltip: 'Kaydet · Ctrl+S',
+                        tooltip: context.l.editorSaveTooltip,
                         onPressed: _isSaving ? null : _save,
                         icon: _isSaving
                             ? const SizedBox(
@@ -5724,18 +6282,17 @@ class _EditorWidgetState extends State<EditorWidget>
                                       )) {
                                         return _flowing(context, constraints);
                                       }
-                                      // A4 exactly, as the preview lays it out: the
-                                      // 595.28 this used to round to made the page a
-                                      // hair wider, enough for a word the preview
-                                      // put on the next row to stay on this one.
-                                      final widthPoints =
-                                          _pageProperties.landscape
-                                          ? PdfPageFormat.a4.height
-                                          : PdfPageFormat.a4.width;
-                                      final heightPoints =
-                                          _pageProperties.landscape
-                                          ? PdfPageFormat.a4.width
-                                          : PdfPageFormat.a4.height;
+                                      // The sheet exactly, as the preview lays it
+                                      // out: the 595.28 A4 used to round to made
+                                      // the page a hair wider, enough for a word
+                                      // the preview put on the next row to stay
+                                      // on this one.
+                                      final (
+                                        width: widthPoints,
+                                        height: heightPoints,
+                                      ) = EditorPages.sheet(
+                                        _pageProperties,
+                                      );
                                       // The page is laid out in points and drawn
                                       // larger (see EditorUnits).
                                       const scale = EditorUnits.pixelsPerPoint;
@@ -5761,25 +6318,15 @@ class _EditorWidgetState extends State<EditorWidget>
                                       ) => setState(() {
                                         _recovery.changed();
                                         _checkEditedSoon();
-                                        _pageProperties = DocPageProperties(
-                                          marginLeft: horizontal
-                                              ? start
-                                              : _pageProperties.marginLeft,
-                                          marginRight: horizontal
-                                              ? end
-                                              : _pageProperties.marginRight,
-                                          marginTop: horizontal
-                                              ? _pageProperties.marginTop
-                                              : start,
-                                          marginBottom: horizontal
-                                              ? _pageProperties.marginBottom
-                                              : end,
-                                          landscape: _pageProperties.landscape,
-                                          headerOffset:
-                                              _pageProperties.headerOffset,
-                                          footerOffset:
-                                              _pageProperties.footerOffset,
-                                        );
+                                        _pageProperties = horizontal
+                                            ? _pageProperties.copyWith(
+                                                marginLeft: start,
+                                                marginRight: end,
+                                              )
+                                            : _pageProperties.copyWith(
+                                                marginTop: start,
+                                                marginBottom: end,
+                                              );
                                         // A header breaks its lines at the page's
                                         // width.
                                         _measureRegionsSoon();
@@ -5806,52 +6353,44 @@ class _EditorWidgetState extends State<EditorWidget>
                                             children: [
                                               if (_showHorizontalRuler)
                                                 Padding(
-                                                  padding: EdgeInsets.only(
-                                                    left: _showVerticalRuler
-                                                        ? 24
-                                                        : 0,
-                                                    bottom: 6,
-                                                  ),
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        bottom: 6,
+                                                      ),
                                                   // The caret's paragraph on
                                                   // it, as the caret moves.
-                                                  child:
-                                                      DistinctBuilder<
-                                                        RulerParagraph?
-                                                      >(
-                                                        listenable:
-                                                            _quillController,
-                                                        value: _rulerParagraph,
-                                                        builder:
-                                                            (
-                                                              context,
-                                                              now,
-                                                            ) => DocumentRuler(
-                                                              axis: Axis
-                                                                  .horizontal,
-                                                              pagePoints:
-                                                                  widthPoints,
-                                                              pixels:
-                                                                  paperWidth,
-                                                              leading:
-                                                                  _pageProperties
-                                                                      .marginLeft,
-                                                              trailing:
-                                                                  _pageProperties
-                                                                      .marginRight,
-                                                              onChanged:
-                                                                  (
-                                                                    start,
-                                                                    end,
-                                                                  ) => margins(
+                                                  child: DistinctBuilder<RulerParagraph?>(
+                                                    listenable:
+                                                        _quillController,
+                                                    value: _rulerParagraph,
+                                                    builder: (context, now) =>
+                                                        DocumentRuler(
+                                                          axis: Axis.horizontal,
+                                                          pagePoints:
+                                                              widthPoints,
+                                                          pixels: paperWidth,
+                                                          leading:
+                                                              _pageProperties
+                                                                  .marginLeft,
+                                                          trailing:
+                                                              _pageProperties
+                                                                  .marginRight,
+                                                          onChanged:
+                                                              (start, end) =>
+                                                                  margins(
                                                                     true,
                                                                     start,
                                                                     end,
                                                                   ),
-                                                              paragraph: now,
-                                                              onParagraph:
-                                                                  _applyRuler,
-                                                            ),
-                                                      ),
+                                                          paragraph: now,
+                                                          onParagraph:
+                                                              _applyRuler,
+                                                          corner:
+                                                              _showVerticalRuler
+                                                              ? 24
+                                                              : 0,
+                                                        ),
+                                                  ),
                                                 ),
                                               Row(
                                                 crossAxisAlignment:
@@ -5862,12 +6401,6 @@ class _EditorWidgetState extends State<EditorWidget>
                                                     scale: scale,
                                                     paperHeight: paperHeight,
                                                     heightPoints: heightPoints,
-                                                    onMargins: (start, end) =>
-                                                        margins(
-                                                          false,
-                                                          start,
-                                                          end,
-                                                        ),
                                                     textTop: textTop,
                                                     textBottom: textBottom,
                                                     child: CustomPaint(
@@ -5982,6 +6515,53 @@ class _EditorWidgetState extends State<EditorWidget>
                     ),
                     SizedBox(width: _evrakWidth, child: _evrakPane(context)),
                   ],
+                  // The talk beside a document shared live.
+                  if (_chatOpen &&
+                      (_live?.sharing ?? false) &&
+                      MediaQuery.sizeOf(context).width >= 760) ...[
+                    ResizeHandle(
+                      onDrag: (dx) => setState(
+                        () =>
+                            _chatWidth = (_chatWidth - dx).clamp(280.0, 520.0),
+                      ),
+                    ),
+                    SizedBox(
+                      width: _chatWidth,
+                      child: _sidePanel(
+                        context,
+                        _Side.chat,
+                        onClose: () => setState(() {
+                          _chatOpen = false;
+                          _chatSeen = _chatHeard;
+                        }),
+                      ),
+                    ),
+                  ],
+                  // The AI program, right of the page.
+                  if (_aiOpen &&
+                      AiAssistant.shown &&
+                      MediaQuery.sizeOf(context).width >= 760) ...[
+                    ResizeHandle(
+                      onDrag: (dx) => setState(
+                        () => _aiWidth = (_aiWidth - dx).clamp(340.0, 640.0),
+                      ),
+                    ),
+                    Container(
+                      width: _aiWidth,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(
+                            color: Theme.of(context).colorScheme.outlineVariant,
+                          ),
+                        ),
+                      ),
+                      child: _sidePanel(
+                        context,
+                        _Side.ai,
+                        onClose: () => setState(() => _aiOpen = false),
+                      ),
+                    ),
+                  ],
                   // The case-law search on its own, right of the page.
                   if (_caseLawOpen &&
                       MediaQuery.sizeOf(context).width >= 760) ...[
@@ -6054,4 +6634,28 @@ class _DocumentController extends QuillController with EditorClipboard {
 }
 
 /// What the panel left of the page shows.
-enum _Side { uyap, caseLaw }
+enum _Side { uyap, caseLaw, chat, ai }
+
+/// The kinds the editor saves in, as Farklı kaydet offers them.
+const saveFormats = [
+  EvrakFormat.udf,
+  EvrakFormat.docx,
+  EvrakFormat.rtf,
+  EvrakFormat.pdf,
+];
+
+/// [path] as typed in the system's save screen, and the kind it is saved
+/// in: without an extension (or with one that is no kind the editor
+/// writes) it is given [format]'s; with another kind's, it is saved as that
+/// kind. A name typed without its extension went to disk without one.
+({String path, EvrakFormat format}) savedNameAndFormat(
+  String path,
+  EvrakFormat format,
+) {
+  final typed = p.extension(path).replaceFirst('.', '').toLowerCase();
+  for (final kind in [...saveFormats, EvrakFormat.text]) {
+    if (kind.defaultExtension == typed) return (path: path, format: kind);
+  }
+  final base = path.endsWith('.') ? path.substring(0, path.length - 1) : path;
+  return (path: '$base.${format.defaultExtension}', format: format);
+}

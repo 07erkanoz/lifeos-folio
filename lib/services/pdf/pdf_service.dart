@@ -143,9 +143,8 @@ class PdfService {
     final baseFamily = baseStyle?.family ?? 'Times New Roman';
     final baseSize = baseStyle?.size ?? 12.0;
     final p = model.pageProperties;
-    final pageFormat = p.landscape
-        ? PdfPageFormat.a4.landscape
-        : PdfPageFormat.a4;
+    final sheet = p.sheet;
+    final pageFormat = PdfPageFormat(sheet.width, sheet.height);
     final width = pageFormat.width - p.marginLeft - p.marginRight;
     final height = pageFormat.height - p.marginTop - p.marginBottom;
     if (width <= 0 || height <= 0) {
@@ -857,8 +856,11 @@ class PdfService {
             else if (b.type == DocBlockType.table ||
                 b.type == DocBlockType.image)
               _trace == null ? render(b) : _Traced(render(b), i)
-            else
+            else ...[
+              // A paragraph that starts a page; the first is on one already.
+              if (b.pageBreakBefore && i > 0) pw.NewPage(),
               ...paragraphRows(b, width, block: i),
+            ],
         ],
       ),
     );

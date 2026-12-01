@@ -11,6 +11,14 @@ set(APPLICATION_ID "com.erkanoz.evrak_convert")
 # LifeOS Editör: the editor alone, built from the same runner.
 set(EDITOR_BINARY_NAME "lifeos_editor")
 set(EDITOR_APPLICATION_ID "com.erkanoz.lifeos_editor")
+# LifeOS Ofis: the documents and the editor for anyone, built from the same
+# runner (lib/ofis_app.dart).
+set(OFIS_BINARY_NAME "lifeos_ofis")
+set(OFIS_APPLICATION_ID "com.erkanoz.lifeos_ofis")
+# Folio Ajan: the voice assistant, a program of its own beside Folio, so
+# that neither holds the other up (lib/ajan_app.dart, 22 Kasım 2026).
+set(AJAN_BINARY_NAME "lifeos_ajan")
+set(AJAN_APPLICATION_ID "com.erkanoz.lifeos_ajan")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -73,12 +81,14 @@ add_subdirectory("runner")
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 add_dependencies(${EDITOR_BINARY_NAME} flutter_assemble)
+add_dependencies(${OFIS_BINARY_NAME} flutter_assemble)
+add_dependencies(${AJAN_BINARY_NAME} flutter_assemble)
 
 # Only the install-generated bundle's copy of the executable will launch
 # correctly, since the resources must in the right relative locations. To avoid
 # people trying to run the unbundled copy, put it in a subdirectory instead of
 # the default top-level location.
-set_target_properties(${BINARY_NAME} ${EDITOR_BINARY_NAME} ${EDEVLET_BINARY_NAME}
+set_target_properties(${BINARY_NAME} ${EDITOR_BINARY_NAME} ${OFIS_BINARY_NAME} ${AJAN_BINARY_NAME} ${EDEVLET_BINARY_NAME}
   PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/intermediates_do_not_run"
 )
@@ -87,10 +97,17 @@ set_target_properties(${BINARY_NAME} ${EDITOR_BINARY_NAME} ${EDEVLET_BINARY_NAME
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)
-# The generated file links the plugins to Folio alone; LifeOS Editör
-# registers the same plugins and needs them too.
+# flutter_webrtc trips a newer clang warning, built as an error (21 Kasım 2026);
+# an older clang (Ubuntu 24.04's, the CI's and the release's) does not know
+# the option and stopped on it: unknown options are let pass.
+target_compile_options(flutter_webrtc_plugin PRIVATE
+  -Wno-unknown-warning-option -Wno-unused-but-set-global)
+# The generated file links the plugins to Folio alone; LifeOS Editör,
+# LifeOS Ofis and Folio Ajan register the same plugins and need them too.
 foreach(plugin ${FLUTTER_PLUGIN_LIST})
   target_link_libraries(${EDITOR_BINARY_NAME} PRIVATE ${plugin}_plugin)
+  target_link_libraries(${OFIS_BINARY_NAME} PRIVATE ${plugin}_plugin)
+  target_link_libraries(${AJAN_BINARY_NAME} PRIVATE ${plugin}_plugin)
 endforeach(plugin)
 
 
@@ -113,6 +130,10 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}/lib")
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 install(TARGETS ${EDITOR_BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
+  COMPONENT Runtime)
+install(TARGETS ${OFIS_BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
+  COMPONENT Runtime)
+install(TARGETS ${AJAN_BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 install(TARGETS ${EDEVLET_BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
@@ -159,6 +180,8 @@ if(NOT EXISTS "${FOLIO_TOOLS}/bin/qpdf" OR
   message(FATAL_ERROR "LifeOS Folio native tools are missing from the checkout")
 endif()
 include("${FOLIO_TOOLS}/checksums.cmake")
+# The wake word's speech recognition ("Ajan açıl").
+include(vosk.cmake)
 install(DIRECTORY "${FOLIO_TOOLS}/" DESTINATION "${CMAKE_INSTALL_PREFIX}/tools"
   USE_SOURCE_PERMISSIONS COMPONENT Runtime)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../native_tools/licenses/"

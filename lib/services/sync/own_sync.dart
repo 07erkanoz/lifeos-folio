@@ -18,6 +18,9 @@ import '../office/task_package.dart';
 import '../platform/app_directories.dart';
 import '../portal/portal_database.dart';
 import '../portal/portal_sync.dart';
+import '../ai/ai_external.dart';
+import '../ai/ai_keys_sync.dart';
+import '../ai/ai_relay.dart';
 import '../uets/notice_deadlines.dart';
 import '../uyap/uyap_case_store.dart';
 import '../portal/portal_channel.dart';
@@ -31,6 +34,10 @@ import '../../models/json_shape.dart';
 /// Senkron (docs/buro.md): what one person's own devices keep alike when
 /// they are on the same network, each part on or off on this device.
 class OwnSync extends ChangeNotifier {
+  /// Own devices on another network whose UYAP data is being taken in
+  /// after a keeping alike (see the uyap part): one at a time each.
+  final _uyapLater = <String>{};
+
   OwnSync({
     OfficeNetwork? network,
     Future<PortalDatabase> Function()? database,
@@ -90,6 +97,19 @@ class OwnSync extends ChangeNotifier {
   /// whatever else is, for two own devices never to run it at once
   /// (docs/uyap-is-sahipligi.md).
   static const uyapJob = 'uyap-is';
+
+  /// What the lawyer's AI program left of their cases: conversations, the
+  /// findings kept and the drafts; between their own devices alone, never
+  /// to the office.
+  static const aiPart = 'yapay-zeka';
+
+  /// The API keys of the AI services (Gemini, ChatGPT, Claude): given on
+  /// one own device, there on all; never to the office.
+  static const apiKeysPart = 'api-anahtarlari';
+
+  /// Not a part: whether the own devices on different networks are kept
+  /// alike over the relay (OwnRemote).
+  static const remote = 'uzak';
   static const _optIn = {officeClients};
   final _on = <String>{};
 
@@ -412,7 +432,27 @@ class OwnSync extends ChangeNotifier {
       );
       _net.ownParts[uyapData] = OwnPart(
         export: () async => uyap.summary(_net.self?.deviceId ?? ''),
-        merge: uyap.merge,
+        merge: (theirs) {
+          // Taking in asks the other device for each case and list it
+          // differs in. Over the relay each ask is a talk of its own, a
+          // few seconds: done after the keeping alike, one at a time, not
+          // within it (the other side waits only so long).
+          final from = theirs is Map ? theirs['cihaz'] : null;
+          final near = _net.ownOnline.any((p) => p.deviceId == from);
+          if (from is! String || near) return uyap.merge(theirs);
+          if (!_uyapLater.add(from)) return Future.value(false);
+          unawaited(
+            Future<void>(() async {
+              try {
+                await uyap.merge(theirs);
+              } catch (_) {
+              } finally {
+                _uyapLater.remove(from);
+              }
+            }),
+          );
+          return Future.value(false);
+        },
       );
       _net.ownAnswers[UyapOwnSync.kind] = (asked) async =>
           (await uyap.answer(asked), null);
@@ -428,6 +468,31 @@ class OwnSync extends ChangeNotifier {
       _net.ownAnswers.remove(UyapOwnSync.kind);
       _net.ownAnswers.remove(UyapDocumentsSync.kind);
       _net.ownFiles.remove(UyapDocumentsSync.kind);
+    }
+    if (isOn(aiPart)) {
+      final db = await _database();
+      _net.ownParts[aiPart] = OwnPart(
+        export: () async => db.aiExport(),
+        merge: (theirs) async {
+          final changed = db.aiMerge(theirs);
+          if (changed) {
+            PortalSync.started?.notifyListeners();
+            // A question asked on the phone: answered here, if this asks.
+            unawaited(AiRelay.instance.poke());
+          }
+          return changed;
+        },
+      );
+    } else {
+      _net.ownParts.remove(aiPart);
+    }
+    if (isOn(apiKeysPart)) {
+      _net.ownParts[apiKeysPart] = OwnPart(
+        export: ApiKeysSync.export,
+        merge: ApiKeysSync.merge,
+      );
+    } else {
+      _net.ownParts.remove(apiKeysPart);
     }
     if (isOn(agenda)) {
       final db = await _database();
@@ -540,6 +605,10 @@ class OwnSync extends ChangeNotifier {
     // The money others wrote comes from own devices only while it may.
     PortalDatabase.clientMoneyAllowed = () => _net.seesMoney;
     PortalDatabase.clientPerson = () => _net.me;
+    // Told to the AI programs on this computer too (FolioExternal).
+    ExternalHost.seesMoney = () => _net.seesMoney;
+    ExternalHost.inOffice = () => _net.ledger.exists;
+    ExternalHost.person = () => _net.me;
     // The notes' tracking and the tasks' notes are on always: every change
     // is told to both.
     PortalDatabase.changed = () {

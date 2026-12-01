@@ -5,15 +5,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../services/ai/ai_assistant.dart';
 import '../../services/office/office_known.dart';
 import '../../services/office/office_network.dart';
 import '../../services/office/office_peer.dart';
 import '../../services/sync/folder_sync.dart';
+import '../../services/sync/own_remote.dart';
 import '../../services/sync/own_sync.dart';
 import '../agenda/agenda_page.dart' show AgendaColors;
 import '../help/help_button.dart';
 import '../office/office_pairing_dialog.dart';
 import '../office/qr_pairing.dart';
+import '../office/remote_pairing.dart';
 import '../widgets/drop_zone.dart';
 import '../portfolio/portfolio_rows.dart' show clockText, dayText;
 
@@ -150,8 +153,8 @@ class _SyncPageState extends State<SyncPage> {
             ),
             const SizedBox(height: 2),
             Text(
-              'Yalnız kendi cihazlarınız arasında; aynı ağda olunca '
-              'kendiliğinden',
+              'Yalnız kendi cihazlarınız eşitlenir. Aynı ağdayken doğrudan, '
+              'farklı ağlardayken aktarma sunucusu üzerinden bağlanırlar.',
               style: TextStyle(fontSize: 12.5, color: AgendaColors.muted),
             ),
           ],
@@ -217,7 +220,8 @@ class _SyncPageState extends State<SyncPage> {
                   Expanded(
                     child: Text(
                       'Folio’nun Windows, macOS ve Linux sürümleri '
-                      'lifeos.com.tr adresinden ücretsiz indirilir.',
+                      'lifeos.com.tr/lifeos-folio adresinden ücretsiz '
+                      'indirilir.',
                       style: TextStyle(
                         fontSize: 12.5,
                         color: AgendaColors.muted,
@@ -228,7 +232,7 @@ class _SyncPageState extends State<SyncPage> {
                     key: const ValueKey('sync-get-folio'),
                     onPressed: () => unawaited(
                       launchUrl(
-                        Uri.parse('https://lifeos.com.tr/#indir'),
+                        Uri.parse('https://lifeos.com.tr/lifeos-folio#indir'),
                         mode: LaunchMode.externalApplication,
                       ).catchError((Object _) => false),
                     ),
@@ -307,6 +311,7 @@ class _SyncPageState extends State<SyncPage> {
                           icon: const Icon(Icons.qr_code_scanner_rounded),
                           label: const Text('QR okut'),
                         ),
+                        ..._remoteButtons,
                       ]
                     : [
                         FilledButton.tonalIcon(
@@ -322,6 +327,7 @@ class _SyncPageState extends State<SyncPage> {
                           icon: const Icon(Icons.laptop_rounded),
                           label: const Text('Bilgisayarımı ekle'),
                         ),
+                        ..._remoteButtons,
                       ],
               ),
             ],
@@ -330,6 +336,22 @@ class _SyncPageState extends State<SyncPage> {
       ),
     );
   }
+
+  /// A device elsewhere, on no network of this one's: by a code.
+  List<Widget> get _remoteButtons => [
+    OutlinedButton.icon(
+      key: const ValueKey('sync-remote-invite'),
+      onPressed: () => unawaited(RemoteInviteDialog.show(context, _net)),
+      icon: const Icon(Icons.public_rounded),
+      label: const Text('Uzaktaki cihazımı ekle'),
+    ),
+    OutlinedButton.icon(
+      key: const ValueKey('sync-remote-code'),
+      onPressed: () => unawaited(RemoteCodeDialog.show(context, _net)),
+      icon: const Icon(Icons.password_rounded),
+      label: const Text('Kod gir'),
+    ),
+  ];
 
   String _seenText(String deviceId) {
     final online = _net.isOnline(deviceId);
@@ -359,6 +381,8 @@ class _SyncPageState extends State<SyncPage> {
       OwnSync.noteTracking: 'Gizli notlar',
       OwnSync.ownProposals: 'Öneriler',
       OwnSync.ownShares: 'Dosya paylaşımları',
+      OwnSync.aiPart: 'Yapay zekâ kayıtları',
+      OwnSync.apiKeysPart: 'Yapay zekâ API anahtarları',
     };
     final what = [for (final p in parts.keys) names[p] ?? p];
     return '${what.join(', ')} bu cihazla eşitlenmiyor. Bu cihazdaki Folio '
@@ -420,10 +444,51 @@ class _SyncPageState extends State<SyncPage> {
     ),
   );
 
+  /// The relay's word on the own devices on other networks.
+  String _remoteSaid() {
+    final remote = OwnRemote.instance;
+    final until = remote.stoppedUntil;
+    if (until != null && DateTime.now().isBefore(until)) {
+      return 'Bugünkü uzak eşitleme kotası doldu (günde 50 MB). Aynı ağda '
+          'eşitleme sürer; yarın kendiliğinden devam eder.';
+    }
+    final last = remote.metAt.values.fold<DateTime?>(
+      null,
+      (a, b) => a == null || b.isAfter(a) ? b : a,
+    );
+    final base =
+        'Cihazlarınız farklı ağlardayken (telefon mobil veride, bilgisayar '
+        'büroda) LifeOS aktarma sunucusu üzerinden eşitlenir. Veri cihaz '
+        'anahtarlarınızla şifrelidir; sunucu içeriği göremez ve saklamaz. '
+        'Günde en çok 50 MB, ayda 500 MB.';
+    if (last == null) return base;
+    final t = TimeOfDay.fromDateTime(last).format(context);
+    return '$base Son uzak eşitleme: $t.';
+  }
+
   Widget _parts(BuildContext context) => _card(
     context,
     child: Column(
       children: [
+        SwitchListTile(
+          key: const ValueKey('sync-remote'),
+          secondary: const Icon(Icons.cloud_sync_outlined),
+          title: const Text(
+            'Uzaktan eşitleme',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text(_remoteSaid(), style: const TextStyle(fontSize: 12)),
+          value: _sync.isOn(OwnSync.remote),
+          onChanged: (on) async {
+            await _sync.turn(OwnSync.remote, on);
+            if (on) {
+              OwnRemote.instance.start();
+            } else {
+              await OwnRemote.instance.stop();
+            }
+            if (mounted) setState(() {});
+          },
+        ),
         SwitchListTile(
           key: const ValueKey('sync-profile'),
           secondary: const Icon(Icons.badge_outlined),
@@ -469,6 +534,41 @@ class _SyncPageState extends State<SyncPage> {
           value: _sync.isOn(OwnSync.agenda),
           onChanged: (on) => unawaited(_sync.turn(OwnSync.agenda, on)),
         ),
+        // Not there at all while the AI features are off.
+        if (AiSettings.on.value)
+          SwitchListTile(
+            key: const ValueKey('sync-ai'),
+            secondary: const Icon(Icons.auto_awesome_outlined),
+            title: const Text(
+              'Yapay zekâ kayıtları',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Dosyalarınızdaki yapay zekâ sohbetleri, kaydettiğiniz bulgular '
+              've taslaklar. Yalnız kendi cihazlarınıza gider, büroya gitmez.',
+              style: TextStyle(fontSize: 12),
+            ),
+            value: _sync.isOn(OwnSync.aiPart),
+            onChanged: (on) => unawaited(_sync.turn(OwnSync.aiPart, on)),
+          ),
+        if (AiSettings.on.value)
+          SwitchListTile(
+            key: const ValueKey('sync-api-keys'),
+            secondary: const Icon(Icons.key_outlined),
+            title: const Text(
+              'Yapay zekâ API anahtarları',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Bir cihazınıza girdiğiniz Gemini, ChatGPT ya da Claude '
+              'anahtarı öbür cihazlarınızda da kullanılır; kaldırdığınız '
+              'hepsinden kalkar. Şifreli olarak yalnız kendi cihazlarınıza '
+              'gider, büroya gitmez.',
+              style: TextStyle(fontSize: 12),
+            ),
+            value: _sync.isOn(OwnSync.apiKeysPart),
+            onChanged: (on) => unawaited(_sync.turn(OwnSync.apiKeysPart, on)),
+          ),
         SwitchListTile(
           key: const ValueKey('sync-uyap'),
           secondary: const Icon(Icons.gavel_rounded),

@@ -38,6 +38,12 @@ abstract final class Help {
         'Sırayla düzenleyebilir.',
     'Yakındaki bir Folio’yu davet edince satırında altı haneli bir kod '
         'görünür; karşı tarafın davet penceresinde de aynı kod çıkar.',
+    'Başka bir büroyla, aynı ağda olmadan paylaşmak için Uzaktan’a basın; '
+        'ya da ana sayfada Canlı belge’den bir belge seçin, kod hemen çıkar. '
+        'Çıkan kodu WhatsApp ya da e-postayla gönderin. Kişi kodu yazınca '
+        'size sorulur; iki ekranda da aynı dört rakam görünür. Yalnız '
+        'görsün ya da Sırayla düzenlesin’e basın. Her kod bir kişi içindir '
+        've 15 dakika geçerlidir.',
     'Sırayla düzenleyebilen birine Kalemi ver dediğinizde onun '
         'yazdıkları sizin belgenize anında işlenir; o sırada siz yalnız '
         'okursunuz.',
@@ -51,6 +57,9 @@ abstract final class Help {
         'belge kendiliğinden açılır. İstemiyorsanız Reddet’e basın.',
     'Başka bir büronun sizi davet edebilmesi için Ayarlar › Editör’de '
         'Canlı paylaşıma davet edilebilirim açık olmalı.',
+    'Size bir davet bağlantısı geldiyse ona dokunun; Folio açılır ve kod '
+        'hazır gelir. Ya da ana sayfada Canlı belge’ye basıp kodu yazın. '
+        'Paylaşan onaylayınca belge açılır.',
     'Düzenleme izniniz varsa Düzenlemek iste’ye basın; paylaşan kalemi '
         'verince yazdıklarınız onun belgesine işlenir.',
     'İş bitince Kalemi bırak’a, ayrılmak için İzlemeyi bırak’a basın.',
@@ -63,8 +72,10 @@ abstract final class Help {
         'vekiliyle aynı anda düzenlersiniz. Belge sizde kalır; paylaşım '
         'bitince karşı tarafta hiçbir şey kalmaz.',
     [_liveShare, _liveJoin],
-    'Canlı paylaşım yalnız aynı ağdaki cihazlar arasında, şifreli çalışır. '
-        'Belge hiçbir sunucuya gitmez.',
+    'Aynı ağda belge cihazdan cihaza, şifreli gider; hiçbir sunucuya '
+        'uğramaz. Uzaktan paylaşımda belge şifreli olarak '
+        'canli.lifeos.com.tr üzerinden geçer; şifreyi yalnız iki Folio bilir, '
+        'sunucu içeriği göremez ve hiçbir şey saklamaz.',
   );
   static const home = HelpTopic(
     'Ana sayfa',
@@ -143,7 +154,88 @@ abstract final class Help {
         'Evrakı seçip Paylaş ile büronuzdaki birine gönderebilir, Görevler '
             'sekmesinden bu dosya için görev verebilirsiniz.',
       ]),
+      HelpPart('Yapay zekâ sekmesi', [
+        'Yapay zekâ özellikleri açıksa görünür. Sohbetler’de bu dosyayla '
+            'yapılan bütün sohbetler listelenir; birine dokununca Yapay '
+            'zekâ sayfasında açılır.',
+        'Bu dosyayla yeni sohbet, Yapay zekâ sayfasını bu dosyaya bağlı '
+            'olarak açar.',
+        'Bulgular’da yapay zekânın önerip sizin kaydettiğiniz tespitler '
+            'türlerine göre durur. Yanlış olanı Yanlış işaretle ile '
+            'gerekçesini yazarak işaretlersiniz; silinmez, üstü çizili kalır.',
+        'Taslaklar’da yapay zekânın yazıp kaydettiğiniz dilekçe ve raporlar '
+            'durur; dokununca editörde açılır.',
+      ], numbered: false),
     ],
+  );
+
+  static const ai = HelpTopic(
+    'Yapay zekâ',
+    'Kendi API anahtarınızla Gemini, ChatGPT ya da Claude’la soru '
+        'sorarsınız; bilgisayarda Groq da seçilebilir. Linux’ta ayrıca '
+        'bilgisayarınızda kurulu Claude, Codex ya da Antigravity ile kendi '
+        'aboneliğinizle çalışırsınız. Folio araya sunucu koymaz; kanun '
+        'maddesini, yönetmeliği ve kararı resmî kaynaklardan okutur, '
+        'yanıttaki atıfları denetler.',
+    [
+      HelpPart('Soru sormak', [
+        'Yeni sohbet’e basın ve sorunuzu yazın.',
+        'Soru bir dosyayla ilgiliyse dosyayı esas numarasıyla, mahkemesiyle '
+            'ya da bir tarafın adıyla anın. Yapay zekâ dosyayı bulur ve '
+            'sohbetin üstünde dosyanın adı görünür. Yanlış dosyayı seçtiyse '
+            'Kaldır’a basın.',
+        'Birden fazla dosya uyuyorsa yapay zekâ hangisi olduğunu size sorar.',
+        'Sohbet seçilen dosyaya kaydedilir ve dosyanın Yapay zekâ '
+            'sekmesinde de görünür. Bir dahaki sohbette yapay zekâ dosyada '
+            'daha önce yapılanları hatırlar.',
+      ]),
+      HelpPart('Belge eklemek', [
+        'Soru kutusunun yanındaki artı düğmesiyle belge ekleyin: UDF, Word, '
+            'PDF, TIFF ya da resim.',
+        'Metni olan belgeler metniyle gider. Taranmış belge ve resim, Gemini, '
+            'ChatGPT ve Claude’a sayfa görüntüsü olarak gider; tablo, kaşe ve '
+            'silik yazıyı yapay zekâ kendisi okur.',
+        'Groq ve Antigravity görüntü almaz; onlara taramanın Folio’nun '
+            'okuduğu metni gider. Yan taranmış sayfaları Folio döndürüp okur.',
+        'Göndermeden önce geçerli TC kimlik numaraları gizlenir. Sayfa '
+            'görüntüsündeki numaralar gizlenemez.',
+      ]),
+      HelpPart('Bulgular, taslaklar ve evrak', [
+        'Yapay zekâ bir tespiti dosyaya kaydetmeyi önerirse yanıtın altında '
+            'bir kart çıkar. Kaydet’e basarsanız dosyanın bulgularına girer.',
+        'Bir taslak yazarsa Dosyaya kaydet ve aç ile dosyanın klasörüne '
+            'UDF olarak kaydedilir ve editörde açılır.',
+        'İnmemiş bir evrakı okuması gerekirse Folio UYAP’a bağlıysa '
+            'evrakı kendiliğinden indirir. İnmiş evrak yeniden '
+            'indirilmez.',
+        'Yönetmelik ve tebliğlerin ayrı ek dosyaları da okunur; örneğin '
+            'Avukatlık Asgari Ücret Tarifesi’nin tutar tabloları.',
+      ]),
+      HelpPart('Programı seçmek', [
+        'Sohbetin üstündeki listeden programı seçin. Seçiminiz kaydedilir; '
+            'tebligattan süre çıkarmak gibi diğer işler de aynı programla '
+            'yapılır.',
+        'Programı ve her düzeyin modelini Ayarlar › Yapay zekâ’dan da '
+            'değiştirebilirsiniz.',
+      ]),
+      HelpPart('Telefondan sormak', [
+        'Telefonda Yapay zekâ sayfasında ya da bir dosyanın Yapay zekâ '
+            'sekmesinde sorunuzu yazın.',
+        'Telefonda Gemini, ChatGPT ya da Claude API anahtarı varsa soru '
+            'telefondan doğrudan o hizmete gider. Bilgisayara girdiğiniz '
+            'anahtar Senkron ile telefonunuza da gelir; yeniden girmeniz '
+            'gerekmez.',
+        'Anahtar girmediyseniz soru Senkron ile bilgisayarınıza gider; '
+            'bilgisayarınızdaki Folio cevaplar. Bilgisayar kapalıysa '
+            'açılınca cevaplanır. Bu yolda gereken evrak bilgisayarınızdaki '
+            'UYAP bağlantısıyla indirilir.',
+      ]),
+    ],
+    'Yanıtlar yanlış ya da eksik olabilir. Yanıtın altındaki Dayanakları '
+        'bölümünde yanıtın dayandığı kanun maddeleri ve kararlar görünür; '
+        'birine tıklarsanız tam metni resmî kaynaktan açılır. Folio her '
+        'birinin resmî kaynakta olup olmadığını işaretler; kararı siz '
+        'verirsiniz.',
   );
 
   static const uyapNotices = HelpTopic(
@@ -168,12 +260,29 @@ abstract final class Help {
     [
       HelpPart('Kullanmak', [
         'UETS’ye bağlan’a basın ve kendi girişinizle girin.',
-        'Tebligata dokunun; içeriğini okursunuz ve Folio süreyi gösterir.',
+        'Tebligata dokunun; içindeki belgeleri okursunuz ve Folio süreyi '
+            'kanuna göre hesaplayıp gösterir.',
         'Süreyi onaylarsanız ajandaya yazılır ve yaklaşınca hatırlatılır.',
       ]),
+      HelpPart('Kimi temsil ettiğiniz', [
+        'Sürenin size mi karşı tarafa mı ait olduğunu Folio, dosyada kimin '
+            'vekili olduğunuza göre belirler.',
+        'Bunu UYAP’taki taraf listesinden ya da tebligattaki belgenin '
+            'başlığından (“DAVALILAR … VEKİLİ: Av. …”) kendisi okur. '
+            'Okuyamazsa bir kez sorar; cevabınız o dosyanın bütün '
+            'tebligatlarında geçerlidir. Değiştir ile düzeltebilirsiniz.',
+      ]),
+      HelpPart('Yapay zekâyla çıkar', [
+        'Yapay zekâ özellikleri açıksa tebligatın altındaki Yapay zekâyla '
+            'çıkar düğmesi, belgedeki süreleri ve yapılacak işleri '
+            'dayanak maddesiyle ve belgedeki cümlesiyle önerir.',
+        'Son günü yapay zekâ değil, Folio’nun süre motoru hesaplar. '
+            'Önerilen hiçbir şey siz onaylamadan ajandaya girmez.',
+      ]),
     ],
-    'Folio süreyi önerir; son kararı siz verirsiniz. Ajandaya ancak sizin '
-        'onayınızla yazılır.',
+    'Folio süreyi önerir; son kararı siz verirsiniz. Kesin olduğu yazılan '
+        'bir karar için kanun yolu süresi önerilmez; bölge adliye '
+        'mahkemesinin kararı için istinaf süresi gösterilmez.',
   );
 
   static const agenda = HelpTopic(
@@ -185,6 +294,9 @@ abstract final class Help {
             'ağından kendiliğinden gelir.',
         'Yeni ile kendiniz de duruşma, süre ya da hatırlatma ekleyebilirsiniz.',
         'Bir kayda dokununca ayrıntısı ve dosyası açılır.',
+        'Yapay zekâ özellikleri açıksa bir kayda uzun basıp Süre ve iş '
+            'çıkar’ı seçin: kaydın metnindeki süreler ve yapılacak işler '
+            'önerilir, onayladıklarınız ajandaya eklenir.',
       ]),
     ],
     'Ajandanız kendi telefonunuz ve bilgisayarınız arasında Senkron ile '
@@ -353,8 +465,8 @@ abstract final class Help {
     'Senkron',
     'Senkron, sizin kendi cihazlarınızı, örneğin büro bilgisayarınızı, ev '
         'bilgisayarınızı ve telefonunuzu, birbirine bağlar. Bilgileriniz '
-        'hepsinde aynı olur. Yalnız aynı ağdaki kendi cihazlarınız arasında, '
-        'şifreli çalışır; başka kimse sizin cihazınızı göremez. Büro kurmanız '
+        'hepsinde aynı olur. Yalnız kendi cihazlarınız arasında, şifreli '
+        'çalışır; başka kimse sizin cihazınızı göremez. Büro kurmanız '
         'gerekmez.',
     [
       HelpPart('Cihaz eklemek', [
@@ -377,6 +489,31 @@ abstract final class Help {
             'Senkron çöpünde durur.',
         'Oturumlar: UYAP ve UETS girişinizi öbür cihazınıza geçirip orada '
             'yeniden e-imza atmadan devam edersiniz.',
+      ], numbered: false),
+      HelpPart('Cihazlar farklı ağdayken', [
+        'Uzaktan eşitleme açıksa (Senkron sayfası) telefonunuz mobil '
+            'verideyken de büro bilgisayarınızla eşitlenir. İki cihazda da '
+            'Folio açık olmalı.',
+        'Ajanda, kayıtlar, ayarlar, oturumlar ve müvekkil dosyaları gider. '
+            'Bir belgeyi “Kendi cihazıma gönder” ile 10 MB’a kadar '
+            'gönderebilirsiniz.',
+        'UYAP evrakının tamamı ve eşitlenen klasörler uzaktan gitmez; '
+            'cihazlar aynı ağa gelince tamamlanır.',
+        'Günde 50 MB, ayda 500 MB uzaktan aktarılabilir. Veri şifrelidir; '
+            'aktarma sunucusu içeriği göremez ve saklamaz.',
+      ], numbered: false),
+      HelpPart('Uzaktaki cihazımı ekle', [
+        'Cihazlar hiç aynı ağda olmadıysa (ev ve büro bilgisayarı gibi) '
+            'birinde Senkron’da “Uzaktaki cihazımı ekle”ye basın. Çıkan 12 '
+            'harflik kodu not edin.',
+        'Diğer cihazda Senkron’da “Kod gir”e basıp kodu yazın. Kod yalnız '
+            'bir cihaz için ve 24 saat geçerlidir; kodu veren cihazda Folio '
+            'açık olmalı.',
+        'Eşleşince cihazlar birbirini tanır. Telefonunuzu ve tabletinizi '
+            'ayrıca eklemeniz gerekmez; cihazlar tanıdıkları kendi '
+            'cihazlarınızı birbirine bildirir.',
+        'Kodu kimseyle paylaşmayın: kodu yazan cihaz sizin cihazınız olur '
+            've bütün verilerinize erişir.',
       ], numbered: false),
     ],
     'UYAP Web aynı anda tek işlem kabul eder; iki cihazdan birlikte '
@@ -404,8 +541,10 @@ abstract final class Help {
       _liveShare,
       _liveJoin,
     ],
-    'Canlı paylaşım yalnız aynı ağdaki cihazlar arasında, şifreli çalışır. '
-        'Belge hiçbir sunucuya gitmez.',
+    'Aynı ağda belge cihazdan cihaza, şifreli gider; hiçbir sunucuya '
+        'uğramaz. Uzaktan paylaşımda belge şifreli olarak '
+        'canli.lifeos.com.tr üzerinden geçer; şifreyi yalnız iki Folio bilir, '
+        'sunucu içeriği göremez ve hiçbir şey saklamaz.',
   );
 
   static const library = HelpTopic(
@@ -433,6 +572,10 @@ abstract final class Help {
         'Profil: adınız, baronuz ve sicil numaranız dilekçelere hazır gelir.',
         'Bağlantılar: UYAP, UETS ve UYAP’ın kendiliğinden okunması.',
         'Arşiv klasörleri: Folio’nun arayacağı klasörler.',
+        'Yapay zekâ: özellikleri açıp kapatırsınız, programı ve modelleri '
+            'seçersiniz, API anahtarlarınızı girersiniz; bu ayki kullanımı '
+            'görür, isterseniz aylık sınır koyarsınız. Kullanım onayınız da '
+            'burada görünür.',
         'Tüm verileri temizle: Folio’yu ilk kurulduğu hâline döndürür. '
             'Kendi klasörlerinizdeki belgeler silinmez.',
       ], numbered: false),

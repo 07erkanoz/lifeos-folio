@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../services/office/office_network.dart';
+import '../../services/office/office_transfer.dart';
 import '../agenda/agenda_page.dart' show AgendaColors;
+import '../widgets/notice.dart';
 
 /// "Gönder" beside a document: the office's people and this person's own
 /// devices, one tap each. Not there at all while there is no one to send to.
@@ -38,6 +40,54 @@ class SendToOfficeButton extends StatelessWidget {
             ),
     );
   }
+}
+
+/// Just after a scan: when one of the person's own devices is on the
+/// network now, one tap sends the scan to it; when there are others to
+/// send to, one tap opens the list. Nothing is offered when there is no
+/// one: a device not on Folio's network, or not known as the person's own,
+/// is never sent to.
+void offerSendAfterScan(
+  BuildContext context,
+  String path, {
+  OfficeNetwork? network,
+}) {
+  final net = network ?? OfficeNetwork.instance;
+  final targets = net.sendTargets;
+  if (targets.isEmpty) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final own = [
+    for (final t in targets)
+      if (!t.member && t.online) t,
+  ];
+  if (own.length == 1) {
+    final to = own.single;
+    showNotice(
+      context,
+      'Tarama kaydedildi',
+      detail: '${to.detail} ağda; tek dokunuşla ona gönderebilirsiniz.',
+      actionLabel: 'Gönder',
+      duration: const Duration(seconds: 12),
+      onAction: () async {
+        final error = await net.sendTo(to, [path]);
+        messenger?.showSnackBar(
+          SnackBar(content: Text(error ?? 'Gönderildi · ${to.detail}')),
+        );
+      },
+    );
+    return;
+  }
+  showNotice(
+    context,
+    'Tarama kaydedildi',
+    actionLabel: 'Gönder',
+    duration: const Duration(seconds: 12),
+    onAction: () {
+      if (context.mounted) {
+        unawaited(showSendToOffice(context, [path], network: net));
+      }
+    },
+  );
 }
 
 Future<void> showSendToOffice(
@@ -87,16 +137,42 @@ Future<void> showSendToOffice(
     paths,
     text: [words, text].where((s) => s.isNotEmpty).join('\n'),
   );
+  final remote = error == null && !to.online && !to.member;
+  // Over the relay: told again once it came, or why it did not.
+  final going =
+      remote && net.transfers.isNotEmpty && net.transfers.first.outgoing
+      ? net.transfers.first
+      : null;
   messenger?.showSnackBar(
     SnackBar(
       content: Text(
         error ??
             (to.online
                 ? 'Gönderildi · Alıcı: ${to.name}'
-                : 'Sıraya alındı · Alıcı: ${to.name}. Ağa gelince gider.'),
+                : to.member
+                ? 'Sıraya alındı · Alıcı: ${to.name}. Ağa gelince gider.'
+                : 'Uzaktan gönderiliyor · ${to.detail}'),
       ),
     ),
   );
+  if (going == null || going.finished) return;
+  void ended() {
+    if (!going.finished) return;
+    going.removeListener(ended);
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          going.state == TransferState.done
+              ? 'Ulaştı · ${to.detail}'
+              : going.state == TransferState.declined
+              ? 'Diğer cihaz almadı · ${to.detail}'
+              : 'Gönderilemedi · ${going.reason ?? 'bağlantı kesildi'}',
+        ),
+      ),
+    );
+  }
+
+  going.addListener(ended);
 }
 
 class _Targets extends StatelessWidget {
@@ -153,12 +229,16 @@ class _Targets extends StatelessWidget {
                     [
                       if (t.detail.isNotEmpty) t.detail,
                       if (!t.online)
-                        t.member ? 'ağda değil, gelince gider' : 'ağda değil',
+                        t.member
+                            ? 'ağda değil, gelince gider'
+                            : t.remote
+                            ? 'ağda değil · uzaktan, 10 MB’a kadar'
+                            : 'ağda değil',
                     ].join(' · '),
                     style: TextStyle(fontSize: 12, color: AgendaColors.muted),
                   ),
-                  // An own device away cannot take it now.
-                  enabled: t.member || t.online,
+                  // An own device away: over the relay, when it may be.
+                  enabled: t.reachable,
                   onTap: () => onPick(t),
                 ),
             ],

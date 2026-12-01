@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../platform/app_directories.dart';
@@ -11,12 +10,19 @@ import 'bedesten_legislation.dart';
 import 'citation.dart';
 import 'html_text.dart';
 import 'rich_text.dart';
+import 'verified_articles.dart';
 import '../../models/json_shape.dart';
+import '../platform/folio_assets.dart';
 
 /// Where an article's text came from, named so a reader can weigh it.
 enum ArticleSource {
   bedesten('UYAP/Bedesten · resmî metin'),
-  mevzuatGov('mevzuat.gov.tr · resmî metin');
+  mevzuatGov('mevzuat.gov.tr · resmî metin'),
+
+  /// Cut from the official text where Bedesten is behind it
+  /// (VerifiedArticles).
+  verified('mevzuat.gov.tr · resmî metinden kesim'),
+  verifiedCopy('Resmî metnin kopyasından kesim');
 
   const ArticleSource(this.label);
 
@@ -208,6 +214,32 @@ class Legislation {
 
   /// The article a citation points at, and if there is none, why.
   Future<ArticleLookup> lookup(Citation citation) async {
+    // An article Bedesten is known to have behind the law: from the
+    // official text, and never from Bedesten instead.
+    final key = keyOf(citation);
+    if (VerifiedArticles.isTarget(citation.law.number, key)) {
+      final verified = await VerifiedArticles.load();
+      final one = verified?.of(citation.law.number, key);
+      final url = one?.url.isNotEmpty == true ? one!.url : pageOf(citation.law);
+      if (one == null) {
+        return ArticleLookup(ArticleOutcome.unreachable, url: url);
+      }
+      return ArticleLookup(
+        ArticleOutcome.found,
+        article: Article(
+          law: citation.law,
+          number: citation.article,
+          text: one.text,
+          place: citation.place,
+          headings: [if (one.heading.isNotEmpty) one.heading],
+          source: one.official
+              ? ArticleSource.verified
+              : ArticleSource.verifiedCopy,
+          url: url,
+        ),
+        url: url,
+      );
+    }
     var reached = false;
     final bank = _bedesten;
     if (bank != null) {
@@ -416,10 +448,6 @@ class Legislation {
   Future<Map<String, String>?> _articles(Law law) async {
     final held = _inMemory[law.number];
     if (held != null) return held;
-    // A law the table does not carry has no known place in the Düstur, so
-    // its page cannot be asked for.
-    if (!law.isKnown) return null;
-
     final kept = await _read(law);
     if (kept != null) {
       _inMemory[law.number] = kept;
@@ -428,7 +456,9 @@ class Legislation {
 
     final String raw;
     try {
-      raw = await (_download ?? _fetch)(law);
+      raw = law.isKnown
+          ? await (_download ?? _fetch)(law)
+          : await _unknownPage(law);
     } on Object {
       // No network, a refused connection, a certificate that has run out:
       // none of it is something the reader should be stopped by. An older
@@ -442,16 +472,54 @@ class Legislation {
     return split;
   }
 
+  /// The page of a law the table does not carry: its place in the Düstur
+  /// is not known, so the fifth (the laws since 1981, every new one among
+  /// them) is asked first, then the older ones. A page is taken only when
+  /// it says it is this law's ("Kanun Numarası : 7596"): the older laws'
+  /// numbers ran up to 7500 too, so a number alone may name two laws.
+  Future<String> _unknownPage(Law law) async {
+    Object? failed;
+    for (final tertip in const [5, 3, 4]) {
+      final placed = Law(number: law.number, tertip: tertip, name: law.name);
+      try {
+        final raw = await (_download ?? _fetch)(placed);
+        if (saysItIs(plainTextOf(raw), law.number)) return raw;
+      } on Object catch (e) {
+        failed = e;
+      }
+    }
+    throw failed ?? StateError('${law.number} mevzuat.gov.tr’de bulunamadı');
+  }
+
+  /// Whether a law's page [text] says it is law [number].
+  @visibleForTesting
+  static bool saysItIs(String text, int number) => RegExp(
+    'Kanun\\s+Numarası\\s*:\\s*$number(?!\\d)',
+    caseSensitive: false,
+  ).hasMatch(text);
+
   static Future<SecurityContext> _context() async {
     // mevzuat.gov.tr does not send its intermediate certificate, and Dart,
     // unlike a browser, will not go and fetch the missing one. It is carried
     // with the app instead; see assets/mevzuat/README.md.
-    final pem = await rootBundle.load(_asset);
+    final pem = await loadAsset(_asset);
     return SecurityContext(withTrustedRoots: true)
       ..setTrustedCertificatesBytes(pem.buffer.asUint8List());
   }
 
   static Future<String> _fetch(Law law) async {
+    // A connection the line cut is tried again before giving up.
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await _fetchOnce(law);
+      } on IOException {
+        if (attempt >= 3) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+      }
+    }
+  }
+
+  static Future<String> _fetchOnce(Law law) async {
     final client = HttpClient(context: await _context())
       ..connectionTimeout = const Duration(seconds: 20);
     try {

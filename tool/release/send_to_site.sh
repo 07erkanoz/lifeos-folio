@@ -19,21 +19,37 @@ work="${RUNNER_TEMP:-$(mktemp -d)}"
 install -m 600 /dev/null "$work/deploy_key"
 printf '%s\n' "$DEPLOY_KEY" > "$work/deploy_key"
 printf '%s\n' "$KNOWN_HOSTS" > "$work/known_hosts"
-ssh="ssh -i $work/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$work/known_hosts"
-rsync -rt -e "$ssh" "$folder/" folio-release@sbyazilim.info:
+ssh="ssh -i $work/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$work/known_hosts -o ConnectTimeout=20"
+
+# Tried again a few times: while bots knock on the server's SSH by the
+# dozen, sshd turns away new connections past MaxStartups, ours with them
+# (kex_exchange_identification: Connection reset, 26 Ekim 2026).
+send() {
+  for attempt in 1 2 3 4 5 6; do
+    rsync "$@" && return 0
+    echo "Sunucuya gönderilemedi ($attempt. deneme); biraz sonra yeniden."
+    sleep $((attempt * 20))
+  done
+  return 1
+}
+send -rt -e "$ssh" "$folder/" folio-release@sbyazilim.info:
 touch "$work/READY"
-rsync -t -e "$ssh" "$work/READY" folio-release@sbyazilim.info:READY
+send -t -e "$ssh" "$work/READY" folio-release@sbyazilim.info:READY
 rm -f "$work/deploy_key"
 
 for platform in "$@"; do
+  # This release's own manifest, by its package's SHA: a build of the same
+  # version (1.8.6.40 after 1.8.6) has the version of the one before, and
+  # the site's old manifest passed for the new one (15 Kasım 2026).
+  want="$(jq -r .sha256 "$folder/$platform.json")"
   seen=''
   for attempt in $(seq 1 30); do
-    seen="$(curl -fsS -H 'Cache-Control: no-cache' "https://lifeos.com.tr/surum/stable/$platform.json" | jq -r .version || true)"
-    [ "$seen" = "$version" ] && break
+    seen="$(curl -fsS -H 'Cache-Control: no-cache' "https://lifeos.com.tr/surum/stable/$platform.json" | jq -r .sha256 || true)"
+    [ "$seen" = "$want" ] && break
     sleep 10
   done
-  if [ "$seen" != "$version" ]; then
-    echo "::error::lifeos.com.tr $platform için $version göstermiyor (${seen:-yok})."
+  if [ "$seen" != "$want" ]; then
+    echo "::error::lifeos.com.tr $platform için bu sürümün paketini göstermiyor ($version)."
     exit 1
   fi
   manifest="$(curl -fsS -H 'Cache-Control: no-cache' "https://lifeos.com.tr/surum/stable/$platform.json")"

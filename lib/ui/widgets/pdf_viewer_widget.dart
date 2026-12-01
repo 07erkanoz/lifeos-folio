@@ -24,6 +24,9 @@ import 'ocr_text_panel.dart';
 import 'swipe_pages.dart';
 import 'page_jump.dart';
 import 'page_zoom.dart';
+import 'pdf_tools_dialogs.dart';
+import '../../services/platform/editor_window.dart';
+import 'viewer_bar.dart';
 import 'viewer_shortcuts.dart';
 import 'pdf_context_menu.dart';
 import 'article_panel.dart';
@@ -31,6 +34,7 @@ import 'citation_list_panel.dart';
 import 'editor_citations.dart';
 import 'notice.dart';
 import 'folio_select.dart';
+import '../../services/platform/app_language.dart';
 
 enum _PageFit { reading, page, width, manual }
 
@@ -327,6 +331,7 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
       ?..removeListener(_searched)
       ..dispose();
     _searchField.dispose();
+    _thumbnailScroll.dispose();
     _searchFocus.dispose();
     // A reading still under way answers into nothing.
     _ocr.dispose();
@@ -398,7 +403,7 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
         if (!mounted) return;
         showNotice(
           context,
-          'Vurgu kaydedilemedi',
+          context.l.viewHighlightSaveFailed,
           detail: '$error',
           kind: NoticeKind.error,
         );
@@ -439,12 +444,19 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Text(mark.color == color ? 'Bu renk' : 'Rengi değiştir'),
+                Text(
+                  mark.color == color
+                      ? context.l.viewThisColor
+                      : context.l.viewChangeColor,
+                ),
               ],
             ),
           ),
         const PopupMenuDivider(),
-        const PopupMenuItem(value: 'delete', child: Text('Vurguyu sil')),
+        PopupMenuItem(
+          value: 'delete',
+          child: Text(context.l.viewDeleteHighlight),
+        ),
       ],
     );
     if (choice == null || !mounted) return;
@@ -644,10 +656,10 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                 focusNode: _searchFocus,
                 autofocus: true,
                 style: const TextStyle(fontSize: 13),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
                   border: InputBorder.none,
-                  hintText: 'Belgede bul',
+                  hintText: context.l.viewFindInDocument,
                 ),
                 onChanged: (value) => value.isEmpty
                     ? search.resetTextSearch()
@@ -659,45 +671,172 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
             _searchField.text.isEmpty
                 ? ''
                 : found == 0
-                ? (search.isSearching ? 'aranıyor…' : 'bulunamadı')
+                ? (search.isSearching
+                      ? context.l.viewSearching
+                      : context.l.viewNotFound)
                 : '${(at ?? 0) + 1} / $found',
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
           _button(
-            'Önceki · Shift+Enter',
+            context.l.viewPreviousMatch,
             Icons.keyboard_arrow_up_rounded,
             found == 0 ? null : () => search.goToPrevMatch(),
           ),
           _button(
-            'Sonraki · Enter',
+            context.l.viewNextMatch,
             Icons.keyboard_arrow_down_rounded,
             found == 0 ? null : () => search.goToNextMatch(),
           ),
-          _button('Kapat · Esc', Icons.close_rounded, _closeSearch),
+          _button(context.l.viewCloseEsc, Icons.close_rounded, _closeSearch),
         ],
       ),
     );
   }
 
-  /// Buttons that belong together, on a grey pill of their own.
-  Widget _pill(List<Widget> children) => Container(
-    height: 34,
-    padding: const EdgeInsets.symmetric(horizontal: 2),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Row(mainAxisSize: MainAxisSize.min, children: children),
+  Widget _pill(List<Widget> children) => ViewerPill(children: children);
+
+  Widget _button(
+    String tooltip,
+    IconData icon,
+    VoidCallback? action, {
+    bool selected = false,
+    Key? key,
+  }) => ViewerButton(
+    key: key,
+    tooltip: tooltip,
+    icon: icon,
+    onPressed: action,
+    selected: selected,
   );
 
-  Widget _button(String tooltip, IconData icon, VoidCallback? action) =>
-      IconButton(
-        tooltip: tooltip,
-        icon: Icon(icon, size: 19),
-        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-        padding: EdgeInsets.zero,
-        onPressed: action,
+  /// Whether the pages are listed as small pictures beside the one read.
+  bool _thumbnails = false;
+  final _thumbnailScroll = ScrollController();
+
+  /// [pages] with the list of small pages at its left when it is open: the
+  /// page read is marked, and a press goes to the page pressed.
+  Widget _besideThumbnails(Widget pages) {
+    if (!_thumbnails || !_controller.isReady || _pageCount < 2) return pages;
+    final scheme = Theme.of(context).colorScheme;
+    final document = _controller.document;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const ValueKey('pdf-thumbnail-panel'),
+          width: 148,
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            border: Border(right: BorderSide(color: scheme.outlineVariant)),
+          ),
+          child: ListView.builder(
+            controller: _thumbnailScroll,
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            itemCount: _pageCount,
+            itemBuilder: (context, i) {
+              final number = i + 1;
+              final on = number == _currentPage;
+              final page = document.pages[i];
+              return InkWell(
+                key: ValueKey('pdf-thumbnail-$number'),
+                onTap: () => _goToPage(number),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                  child: Column(
+                    children: [
+                      AspectRatio(
+                        aspectRatio: page.width / page.height,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            border: Border.all(
+                              color: on
+                                  ? scheme.primary
+                                  : scheme.outlineVariant,
+                              width: on ? 2.5 : 1,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2.5),
+                            child: PdfPageView(
+                              document: document,
+                              pageNumber: number,
+                              backgroundColor: Colors.white,
+                              decoration: const BoxDecoration(
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '$number',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: on ? FontWeight.w700 : FontWeight.w400,
+                          color: on ? scheme.primary : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        Expanded(child: pages),
+      ],
+    );
+  }
+
+  /// Chosen pages of this PDF as a PDF of their own.
+  Future<void> _splitPages() async {
+    final saved = await PdfPagesDialog.show(context, widget.filePath!);
+    if (saved != null && mounted) pdfMade(context, saved);
+  }
+
+  /// A PDF made of this one and what is added to it.
+  Future<void> _buildPdf() async {
+    final saved = await PdfBuilderDialog.show(
+      context,
+      initial: [widget.filePath!],
+    );
+    if (saved != null && mounted) pdfMade(context, saved);
+  }
+
+  /// The page read, the sheet's size and the file's, and how large it is
+  /// shown.
+  Widget _status() => ListenableBuilder(
+    listenable: _controller,
+    builder: (context, _) {
+      String? sheet, weight, zoom;
+      if (_controller.isReady) {
+        final pages = _controller.document.pages;
+        if (_currentPage >= 1 && _currentPage <= pages.length) {
+          final page = pages[_currentPage - 1];
+          sheet = viewerSheetSize(page.width, page.height);
+        }
+        // %100 is the sheet as it prints, at 96 dots an inch; the viewer
+        // counts in the PDF's points, 72 an inch.
+        zoom = '%${(_controller.currentZoom * 72 / 96 * 100).round()}';
+      }
+      final path = widget.filePath;
+      if (path != null) {
+        try {
+          weight = viewerFileSize(File(path).lengthSync());
+        } catch (_) {}
+      }
+      return ViewerStatusBar(
+        items: [
+          if (_pageCount > 0) context.l.viewPageOf(_currentPage, _pageCount),
+          sheet,
+          weight,
+        ],
+        trailing: zoom,
       );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -725,12 +864,24 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                 children: [
                   _pill([
                     _button(
-                      'İlk Sayfa',
+                      context.l.viewThumbnails,
+                      Icons.view_sidebar_outlined,
+                      ready && _pageCount > 1
+                          ? () => setState(() => _thumbnails = !_thumbnails)
+                          : null,
+                      selected: _thumbnails,
+                      key: const ValueKey('pdf-thumbnails'),
+                    ),
+                  ]),
+                  const SizedBox(width: 10),
+                  _pill([
+                    _button(
+                      context.l.viewFirstPage,
                       Icons.first_page_rounded,
                       _currentPage > 1 ? () => _goToPage(1) : null,
                     ),
                     _button(
-                      'Önceki Sayfa',
+                      context.l.viewPreviousPage,
                       Icons.chevron_left_rounded,
                       _currentPage > 1
                           ? () => _goToPage(_currentPage - 1)
@@ -744,14 +895,14 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                       onGo: _goToPage,
                     ),
                     _button(
-                      'Sonraki Sayfa',
+                      context.l.viewNextPage,
                       Icons.chevron_right_rounded,
                       _currentPage < _pageCount
                           ? () => _goToPage(_currentPage + 1)
                           : null,
                     ),
                     _button(
-                      'Son Sayfa',
+                      context.l.viewLastPage,
                       Icons.last_page_rounded,
                       _currentPage < _pageCount
                           ? () => _goToPage(_pageCount)
@@ -761,7 +912,7 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                   const SizedBox(width: 10),
                   _pill([
                     _button(
-                      'Uzaklaştır',
+                      context.l.viewZoomOut,
                       Icons.remove_rounded,
                       ready
                           ? () {
@@ -771,7 +922,7 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                           : null,
                     ),
                     _button(
-                      'Yakınlaştır',
+                      context.l.viewZoomIn,
                       Icons.add_rounded,
                       ready
                           ? () {
@@ -790,22 +941,22 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                           fontSize: 12,
                           color: scheme.onSurface,
                         ),
-                        items: const [
-                          DropdownMenuItem(
+                        items: [
+                          const DropdownMenuItem(
                             value: _PageFit.reading,
                             child: Text('%120'),
                           ),
                           DropdownMenuItem(
                             value: _PageFit.page,
-                            child: Text('Sayfaya sığdır'),
+                            child: Text(context.l.viewFitPage),
                           ),
                           DropdownMenuItem(
                             value: _PageFit.width,
-                            child: Text('Genişliğe sığdır'),
+                            child: Text(context.l.viewFitWidth),
                           ),
                           DropdownMenuItem(
                             value: _PageFit.manual,
-                            child: Text('Serbest yakınlaştırma'),
+                            child: Text(context.l.viewFreeZoom),
                           ),
                         ],
                         onChanged: ready
@@ -821,16 +972,43 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                   const SizedBox(width: 10),
                   _pill([
                     _button(
-                      'Sola 90° döndür',
+                      context.l.viewRotateLeft,
                       Icons.rotate_left_rounded,
                       ready ? () => _rotate(false) : null,
                     ),
                     _button(
-                      'Sağa 90° döndür',
+                      context.l.viewRotateRight,
                       Icons.rotate_right_rounded,
                       ready ? () => _rotate(true) : null,
                     ),
                   ]),
+                  const SizedBox(width: 10),
+                  _pill([
+                    _button(
+                      context.l.viewFindKey,
+                      Icons.search_rounded,
+                      ready ? (_searching ? _closeSearch : _openSearch) : null,
+                      selected: _searching,
+                      key: const ValueKey('pdf-find'),
+                    ),
+                  ]),
+                  if (widget.filePath != null && EditorWindow.available) ...[
+                    const SizedBox(width: 10),
+                    _pill([
+                      _button(
+                        context.l.pdfSplitTool,
+                        Icons.call_split_rounded,
+                        ready ? _splitPages : null,
+                        key: const ValueKey('pdf-split'),
+                      ),
+                      _button(
+                        context.l.pdfBuildTool,
+                        Icons.library_add_outlined,
+                        _buildPdf,
+                        key: const ValueKey('pdf-build'),
+                      ),
+                    ]),
+                  ],
                   const SizedBox(width: 8),
                   OcrTextButton(
                     ocr: _ocr,
@@ -841,7 +1019,7 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                   if (_allCited.isNotEmpty) ...[
                     const SizedBox(width: 8),
                     _button(
-                      'Dayanaklar · madde ve kararlar',
+                      context.l.viewCitations,
                       Icons.format_list_bulleted_rounded,
                       () => setState(
                         () => _citationListOpen = !_citationListOpen,
@@ -852,8 +1030,8 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
                     const SizedBox(width: 8),
                     _button(
                       _hasSelection
-                          ? 'Seçimi vurgula'
-                          : 'Vurgulamak için metin seçin',
+                          ? context.l.viewHighlightSelection
+                          : context.l.viewSelectToHighlight,
                       Icons.border_color_rounded,
                       _hasSelection ? _addHighlight : null,
                     ),
@@ -873,189 +1051,196 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
           Expanded(child: OcrTextPanel(text: _ocr.text!))
         else
           Expanded(
-            child: ClipRect(
-              child: ViewerShortcuts(
-                onFind: _openSearch,
-                onPrevious: () => _swipe(false),
-                onNext: () => _swipe(true),
-                onFirst: () => _goToPage(1),
-                onLast: () => _goToPage(_pageCount),
-                onZoomIn: () {
-                  if (!_controller.isReady) return;
-                  setState(() => _fit = _PageFit.manual);
-                  _controller.zoomUp();
-                },
-                onZoomOut: () {
-                  if (!_controller.isReady) return;
-                  setState(() => _fit = _PageFit.manual);
-                  _controller.zoomDown();
-                },
-                onFit: () {
-                  setState(() => _fit = _PageFit.width);
-                  _applyFit();
-                },
-                onRotate: () => _rotate(true),
-                child: SwipePages(
-                  enabled: () => _canSwipe,
-                  onSwipe: _swipe,
-                  child: PdfViewer(
-                    _documentRef,
-                    controller: _controller,
-                    fontManager: previewFontManager,
-                    params: PdfViewerParams(
-                      errorBannerBuilder:
-                          (context, error, stackTrace, documentRef) => Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: SelectableText(
-                                'Önizleme açılamadı: $error',
+            child: _besideThumbnails(
+              ClipRect(
+                child: ViewerShortcuts(
+                  onFind: _openSearch,
+                  onPrevious: () => _swipe(false),
+                  onNext: () => _swipe(true),
+                  onFirst: () => _goToPage(1),
+                  onLast: () => _goToPage(_pageCount),
+                  onZoomIn: () {
+                    if (!_controller.isReady) return;
+                    setState(() => _fit = _PageFit.manual);
+                    _controller.zoomUp();
+                  },
+                  onZoomOut: () {
+                    if (!_controller.isReady) return;
+                    setState(() => _fit = _PageFit.manual);
+                    _controller.zoomDown();
+                  },
+                  onFit: () {
+                    setState(() => _fit = _PageFit.width);
+                    _applyFit();
+                  },
+                  onRotate: () => _rotate(true),
+                  child: SwipePages(
+                    enabled: () => _canSwipe,
+                    onSwipe: _swipe,
+                    child: PdfViewer(
+                      _documentRef,
+                      controller: _controller,
+                      fontManager: previewFontManager,
+                      params: PdfViewerParams(
+                        errorBannerBuilder:
+                            (context, error, stackTrace, documentRef) => Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: SelectableText(
+                                  context.l.viewPreviewFailed('$error'),
+                                ),
                               ),
                             ),
-                          ),
-                      buildContextMenu: buildPreviewContextMenu,
-                      onGeneralTap: widget.onEditAt == null
-                          ? null
-                          : _onGeneralTap,
-                      textSelectionParams: PdfTextSelectionParams(
-                        onTextSelectionChange: (selection) {
-                          _selection = selection;
-                          final has = selection.hasSelectedText;
-                          if (has != _hasSelection && mounted) {
-                            setState(() => _hasSelection = has);
+                        buildContextMenu: buildPreviewContextMenu,
+                        onGeneralTap: widget.onEditAt == null
+                            ? null
+                            : _onGeneralTap,
+                        textSelectionParams: PdfTextSelectionParams(
+                          onTextSelectionChange: (selection) {
+                            _selection = selection;
+                            final has = selection.hasSelectedText;
+                            if (has != _hasSelection && mounted) {
+                              setState(() => _hasSelection = has);
+                            }
+                          },
+                        ),
+                        pageOverlaysBuilder: (context, pageRect, page) {
+                          // Reading a page is put off until it is looked at: a
+                          // filing of two hundred pages should show its first
+                          // one without being read through.
+                          _readCitations(page);
+                          final marks = _canHighlight
+                              ? _highlights
+                                    .where((h) => h.page == page.pageNumber)
+                                    .toList()
+                              : const <PdfHighlight>[];
+                          final cited = LegalSettings.instance.articles
+                              ? _citations?.found(page.pageNumber) ??
+                                    const <PdfCitation>[]
+                              : const <PdfCitation>[];
+                          return [
+                            // Under the citations, so a law inside a highlight
+                            // is still the thing a press reaches.
+                            if (marks.isNotEmpty)
+                              Positioned.fill(
+                                child: _HighlightLayer(
+                                  marks: marks,
+                                  quarterTurns: _quarterTurns,
+                                  onTap: _onHighlightTap,
+                                  onWheel: _controller.handlePointerSignalEvent,
+                                ),
+                              ),
+                            if (cited.isNotEmpty)
+                              Positioned.fill(
+                                child: PdfCitationLayer(
+                                  marks: cited,
+                                  quarterTurns: _quarterTurns,
+                                  colour: citationInk,
+                                  onTap: _onCitationTap,
+                                  onWheel: _controller.handlePointerSignalEvent,
+                                ),
+                              ),
+                          ];
+                        },
+                        // The package default (0.2) discards 80% of desktop wheel movement.
+                        // Keep OS wheel/trackpad distance and direction, without queued easing.
+                        scrollByMouseWheel: 1.0,
+                        interactionDelegateProvider:
+                            const PdfViewerScrollInteractionDelegateProviderInstant(),
+                        margin: 16,
+                        backgroundColor:
+                            Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF151719)
+                            : const Color(0xFFE9ECEF),
+                        pageDropShadow: const BoxShadow(
+                          color: Color(0x26000000),
+                          blurRadius: 8,
+                          offset: Offset(0, 2),
+                        ),
+                        sizeDelegateProvider:
+                            const PdfViewerSizeDelegateProviderSmart(),
+                        onViewSizeChanged: (size, oldSize, controller) {
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => _applyFit(animate: false),
+                          );
+                        },
+                        pagePaintCallbacks: [
+                          (canvas, pageRect, page) =>
+                              _search?.pageTextMatchPaintCallback(
+                                canvas,
+                                pageRect,
+                                page,
+                              ),
+                        ],
+                        onViewerReady: (document, controller) {
+                          if (!mounted) return;
+                          setState(() => _pageCount = document.pages.length);
+                          widget.onTextLoaderChanged?.call(_loadCopyableText);
+                          // The searcher reads the document as it is built, so
+                          // it cannot exist before there is one.
+                          _search ??= PdfTextSearcher(_controller)
+                            ..addListener(_searched);
+                          _applyFit(animate: false);
+                          // Where the reading stopped last time, once there is
+                          // a document to count the pages of.
+                          final page = widget.initialPage;
+                          if (page != null && page > 1 && page <= _pageCount) {
+                            _goToPage(page);
                           }
                         },
+                        onPageChanged: (page) {
+                          if (mounted && page != null && _currentPage != page) {
+                            setState(() => _currentPage = page);
+                            widget.onPageChanged?.call(page);
+                          }
+                        },
+                        viewerOverlayBuilder: (context, size, handleLinkTap) =>
+                            [
+                              PdfViewerScrollThumb(
+                                controller: _controller,
+                                thumbSize: const Size(24, 52),
+                                margin: 4,
+                                thumbBuilder:
+                                    (context, size, page, controller) =>
+                                        Container(
+                                          decoration: BoxDecoration(
+                                            color: scheme.onSurfaceVariant
+                                                .withValues(alpha: .8),
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                          ),
+                                          child: Center(
+                                            child: Text(
+                                              '$page',
+                                              style: TextStyle(
+                                                color: scheme.surface,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                              ),
+                              PdfViewerScrollThumb(
+                                controller: _controller,
+                                orientation: ScrollbarOrientation.bottom,
+                                thumbSize: const Size(52, 10),
+                                margin: 4,
+                                thumbBuilder:
+                                    (context, size, page, controller) =>
+                                        DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: scheme.onSurfaceVariant
+                                                .withValues(alpha: .6),
+                                            borderRadius: BorderRadius.circular(
+                                              5,
+                                            ),
+                                          ),
+                                        ),
+                              ),
+                            ],
                       ),
-                      pageOverlaysBuilder: (context, pageRect, page) {
-                        // Reading a page is put off until it is looked at: a
-                        // filing of two hundred pages should show its first
-                        // one without being read through.
-                        _readCitations(page);
-                        final marks = _canHighlight
-                            ? _highlights
-                                  .where((h) => h.page == page.pageNumber)
-                                  .toList()
-                            : const <PdfHighlight>[];
-                        final cited = LegalSettings.instance.articles
-                            ? _citations?.found(page.pageNumber) ??
-                                  const <PdfCitation>[]
-                            : const <PdfCitation>[];
-                        return [
-                          // Under the citations, so a law inside a highlight
-                          // is still the thing a press reaches.
-                          if (marks.isNotEmpty)
-                            Positioned.fill(
-                              child: _HighlightLayer(
-                                marks: marks,
-                                quarterTurns: _quarterTurns,
-                                onTap: _onHighlightTap,
-                                onWheel: _controller.handlePointerSignalEvent,
-                              ),
-                            ),
-                          if (cited.isNotEmpty)
-                            Positioned.fill(
-                              child: PdfCitationLayer(
-                                marks: cited,
-                                quarterTurns: _quarterTurns,
-                                colour: citationInk,
-                                onTap: _onCitationTap,
-                                onWheel: _controller.handlePointerSignalEvent,
-                              ),
-                            ),
-                        ];
-                      },
-                      // The package default (0.2) discards 80% of desktop wheel movement.
-                      // Keep OS wheel/trackpad distance and direction, without queued easing.
-                      scrollByMouseWheel: 1.0,
-                      interactionDelegateProvider:
-                          const PdfViewerScrollInteractionDelegateProviderInstant(),
-                      margin: 16,
-                      backgroundColor:
-                          Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xFF151719)
-                          : const Color(0xFFE9ECEF),
-                      pageDropShadow: const BoxShadow(
-                        color: Color(0x26000000),
-                        blurRadius: 8,
-                        offset: Offset(0, 2),
-                      ),
-                      sizeDelegateProvider:
-                          const PdfViewerSizeDelegateProviderSmart(),
-                      onViewSizeChanged: (size, oldSize, controller) {
-                        WidgetsBinding.instance.addPostFrameCallback(
-                          (_) => _applyFit(animate: false),
-                        );
-                      },
-                      pagePaintCallbacks: [
-                        (canvas, pageRect, page) =>
-                            _search?.pageTextMatchPaintCallback(
-                              canvas,
-                              pageRect,
-                              page,
-                            ),
-                      ],
-                      onViewerReady: (document, controller) {
-                        if (!mounted) return;
-                        setState(() => _pageCount = document.pages.length);
-                        widget.onTextLoaderChanged?.call(_loadCopyableText);
-                        // The searcher reads the document as it is built, so
-                        // it cannot exist before there is one.
-                        _search ??= PdfTextSearcher(_controller)
-                          ..addListener(_searched);
-                        _applyFit(animate: false);
-                        // Where the reading stopped last time, once there is
-                        // a document to count the pages of.
-                        final page = widget.initialPage;
-                        if (page != null && page > 1 && page <= _pageCount) {
-                          _goToPage(page);
-                        }
-                      },
-                      onPageChanged: (page) {
-                        if (mounted && page != null && _currentPage != page) {
-                          setState(() => _currentPage = page);
-                          widget.onPageChanged?.call(page);
-                        }
-                      },
-                      viewerOverlayBuilder: (context, size, handleLinkTap) => [
-                        PdfViewerScrollThumb(
-                          controller: _controller,
-                          thumbSize: const Size(24, 52),
-                          margin: 4,
-                          thumbBuilder: (context, size, page, controller) =>
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: scheme.onSurfaceVariant.withValues(
-                                    alpha: .8,
-                                  ),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Center(
-                                  child: Text(
-                                    '$page',
-                                    style: TextStyle(
-                                      color: scheme.surface,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                        ),
-                        PdfViewerScrollThumb(
-                          controller: _controller,
-                          orientation: ScrollbarOrientation.bottom,
-                          thumbSize: const Size(52, 10),
-                          margin: 4,
-                          thumbBuilder: (context, size, page, controller) =>
-                              DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: scheme.onSurfaceVariant.withValues(
-                                    alpha: .6,
-                                  ),
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                              ),
-                        ),
-                      ],
                     ),
                   ),
                 ),
@@ -1087,6 +1272,7 @@ class _PdfViewerWidgetState extends State<PdfViewerWidget> {
               onClose: () => setState(() => _citationListOpen = false),
             ),
           ),
+        if (widget.chrome) _status(),
       ],
     );
   }
@@ -1312,7 +1498,7 @@ class _ColorDot extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Tooltip(
-      message: 'Vurgu rengi',
+      message: context.l.viewHighlightColor,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(14),

@@ -8,9 +8,11 @@ import '../services/office/office_inbox.dart';
 import '../services/editor/profile_autofill.dart' show profileTc;
 import '../services/security/app_lock.dart';
 import '../services/sync/folder_sync.dart';
+import '../services/sync/own_remote.dart';
 import '../services/sync/own_sync.dart';
 import '../services/office/office_network.dart';
 import '../services/office/office_notices.dart';
+import '../services/platform/app_edition.dart';
 import '../services/platform/system_notices.dart';
 import '../services/portal/background_notices.dart';
 import '../services/portal/uyap_notice_alerts.dart';
@@ -29,6 +31,14 @@ import '../services/uyap/uyap_case_store.dart';
 import '../services/uyap/uyap_library.dart';
 import '../services/speech/speech_session.dart';
 import '../services/platform/document_intents.dart';
+import '../services/ai/ai_assistant.dart';
+import 'ai/ai_panel.dart';
+import 'ai/ai_page.dart';
+import '../services/ai/ai_relay.dart';
+import '../services/ai/ai_external.dart';
+import '../services/voice/ajan_bridge.dart';
+import '../services/platform/agenda_launch.dart';
+import '../services/platform/lifeos_profile.dart';
 import '../services/platform/document_launch.dart';
 import '../services/platform/platform_capabilities.dart';
 import '../services/editor/document_lock.dart';
@@ -77,11 +87,15 @@ import 'office/office_pairing_dialog.dart';
 import 'office/messages_page.dart';
 import '../services/uyap/uyap_web_service.dart' show UyapWebService;
 import '../services/portal/agenda_reminders.dart';
+import '../services/portal/lifeos_agenda.dart';
 import '../services/platform/folder_zip.dart';
 import 'cash/cash_page.dart';
 import 'live/live_document_page.dart';
 import 'live/live_invite_dialogs.dart';
+import 'live/live_remote_dialogs.dart';
+import 'live/live_hub.dart';
 import '../services/live/live_share.dart';
+import '../services/live/live_links.dart';
 import 'clients/clients_page.dart';
 import 'office/tasks_page.dart';
 import 'widgets/share_as.dart';
@@ -135,6 +149,9 @@ import 'theme/folio_palette.dart';
 class HomePage extends StatefulWidget {
   final List<String> initialPaths;
   final bool initialEdit;
+
+  /// Started with `--ajanda`: the agenda, at its record if it names one.
+  final AgendaLaunch? initialAgenda;
   final Stream<List<String>>? desktopLaunches;
   final LibraryController? library;
   final ThemeController appearance;
@@ -144,6 +161,7 @@ class HomePage extends StatefulWidget {
     super.key,
     this.initialPaths = const [],
     this.initialEdit = false,
+    this.initialAgenda,
     this.desktopLaunches,
     this.library,
     required this.appearance,
@@ -204,12 +222,15 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await _addFiles([file.path], index: false, external: true, edit: edit);
   }
 
-  /// Camera to PDF: the saved scan opens at once, and joins Son açılanlar.
+  /// Camera to PDF: the saved scan opens at once, and joins Son açılanlar;
+  /// then it is offered to the person's computer ([offerSendAfterScan]).
   Future<void> _scanToPdf() async {
     try {
       final path = await DocumentScan.toPdf();
       if (path == null || !mounted) return;
       await _addFiles([path], index: false, external: true);
+      // Straight on to the computer, when it is on Folio's network.
+      if (mounted) offerSendAfterScan(context, path);
     } catch (e) {
       if (mounted) {
         showNotice(
@@ -292,6 +313,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _galleryFromHome = true;
     },
     onScan: DocumentScan.available ? () => unawaited(_scanToPdf()) : null,
+    onLive: () => unawaited(_liveHub()),
     onRecovery: _openRecovery,
     recoveryCount: _recoveryCount,
     onRecent: _openRecent,
@@ -824,6 +846,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (pinned != null) return !pinned;
         return _foldsPanel ||
             (_group == 'kasa' && width < 1400) ||
+            // A conversation wants the room: the menu folds to its icons.
+            _group == 'yapayzeka' ||
             width < 1200;
     }
   }
@@ -967,6 +991,13 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    AiSettings.on.addListener(_aiSwitched);
+    AiAssistant.phoneKey.addListener(_aiSwitched);
+    // A phone reads the switch too: the cases' AI tab follows it.
+    if (!AppEdition.isOfis) {
+      unawaited(AiSettings.load());
+      unawaited(AiAssistant.lookForPhoneKey());
+    }
     UpdateCheck.instance.available.addListener(_updateAvailable);
     UpdateCheck.instance.start();
     _recentDocuments.load().then((_) {
@@ -990,7 +1021,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       unawaited(searchUyapFolder(_library).catchError((Object _) => false));
       unawaited(_countAgenda());
-      unawaited(_loadLawyerName());
+      unawaited(_fillFromLifeos());
       // The office's network, if this Folio had joined it.
       unawaited(OfficeNetwork.instance.resume());
       OfficeNetwork.instance.incoming.addListener(_pairingAsked);
@@ -999,17 +1030,30 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // Documents shared live with this device from the person's others.
       LiveShare.instance.listen(OfficeNetwork.instance);
       LiveShare.instance.incoming.addListener(_liveCame);
+      // An invitation's link that opened Folio, or comes while it runs.
+      LiveLinks.came.addListener(_linkCame);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _linkCame());
       OfficeNetwork.instance.liveInvite.addListener(_guestInvited);
       tellOffice(OfficeNetwork.instance);
       // The agenda's alarms: deadlines' last days, hearings (B23).
       AgendaReminders.start(private: () => AppLock.instance.locked);
+      // LifeOS's notification centre shows the agenda from a file of its
+      // own (lifeOSArch docs/folio-ajanda.md), kept current here.
+      LifeosAgendaWriter.start(lawyer: () => _lawyerName);
       OfficeNetwork.instance.addListener(_officeCounted);
       // Each UYAP channel syncs when it connects, the agenda open or not.
       PortalSync.instance.addListener(_portalSynced);
       PortalSync.instance.noticesVersion.addListener(_portalSynced);
       // The agenda and the sessions kept alike with the person's own
       // devices, once the portals' sessions are started.
-      unawaited(OwnSync.instance.start());
+      unawaited(
+        OwnSync.instance.start().then((_) {
+          // On different networks, over the relay (canli.lifeos.com.tr).
+          if (OwnSync.instance.isOn(OwnSync.remote)) {
+            OwnRemote.instance.start();
+          }
+        }),
+      );
       FolderSync.instance.onAdded = (path) =>
           unawaited(_library.addPaths([path]));
       unawaited(FolderSync.instance.start());
@@ -1080,6 +1124,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
           const Duration(milliseconds: 750),
           () => _library.refresh(),
         );
+      });
+    }
+    if (widget.initialAgenda case final agenda?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(openAgenda(agenda.uid));
       });
     }
     if (widget.initialPaths.isNotEmpty) {
@@ -1263,6 +1312,68 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _liveTold.removeWhere((s) => s.ended);
   }
 
+  /// A document shared live from another office, joined by the code its
+  /// sharer sent (live_remote.dart): at once when [start], the person
+  /// having said Katıl already; else [code] shown to join with.
+  Future<void> _joinRemote({String? code, bool start = false}) async {
+    final session = await RemoteJoinDialog.show(
+      context,
+      code: code,
+      start: start,
+    );
+    if (session != null && mounted && !session.ended) {
+      await LiveDocumentPage.open(context, session);
+    }
+  }
+
+  /// The last invitation link taken (LiveLinks.came), not taken twice.
+  int _linkTaken = 0;
+
+  /// An invitation's link opened Folio: asked to join, its code in place.
+  void _linkCame() {
+    final came = LiveLinks.came.value;
+    if (came == null || came.n == _linkTaken || !mounted) return;
+    _linkTaken = came.n;
+    unawaited(_joinRemote(code: came.code));
+  }
+
+  /// Canlı belge (approved mockup, 26 Ekim 2026): a code to join with, or
+  /// a document to share, without going into the editor first.
+  Future<void> _liveHub({bool join = true}) => LiveHub.show(
+    context,
+    recent: _recentDocuments.files,
+    join: join,
+    onJoin: (code) => unawaited(_joinRemote(code: code, start: true)),
+    onShare: (file) => unawaited(_shareLive(file)),
+    onPick: () => unawaited(_pickToShareLive()),
+  );
+
+  /// How many times each document was asked to be shared live as it
+  /// opens: its editor shares it once for each (EditorWidget.liveAsk).
+  final _liveAsk = <String, int>{};
+
+  /// [file] opened in the editor here and shared live with another
+  /// office, its code made at once.
+  Future<void> _shareLive(EvrakFile file) async {
+    if (!LiveHub.shareable(file.format)) return;
+    setState(() => _liveAsk[file.path] = (_liveAsk[file.path] ?? 0) + 1);
+    await _openRecent(file, edit: true);
+  }
+
+  Future<void> _pickToShareLive() async {
+    final result = await FilePicker.pickFiles(
+      dialogTitle: 'Canlı paylaşılacak belge',
+      type: FileType.custom,
+      allowedExtensions: [
+        for (final f in EvrakFormat.values)
+          if (LiveHub.shareable(f)) f.defaultExtension,
+      ],
+    );
+    final path = result?.files.single.path;
+    if (!mounted || path == null) return;
+    await _shareLive(EvrakFile.fromPath(path));
+  }
+
   /// A Folio of no office's inviting this one to its live document.
   void _guestInvited() {
     final invite = OfficeNetwork.instance.liveInvite.value;
@@ -1320,11 +1431,14 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    AiSettings.on.removeListener(_aiSwitched);
+    AiAssistant.phoneKey.removeListener(_aiSwitched);
     PortalSync.newCaseNotice.removeListener(_newCaseTold);
     PortalSync.setupOffer.removeListener(_offerSetup);
     _keptSearch?.dispose();
     OfficeNetwork.instance.incoming.removeListener(_pairingAsked);
     LiveShare.instance.incoming.removeListener(_liveCame);
+    LiveLinks.came.removeListener(_linkCame);
     OfficeNetwork.instance.liveInvite.removeListener(_guestInvited);
     OfficeNetwork.instance.removeListener(_officeCounted);
     OfficeNetwork.instance.incomingOffer.removeListener(_offerCame);
@@ -1568,6 +1682,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         value == 'gorevler' ||
         value == 'muvekkiller' ||
         value == 'kasa' ||
+        value == 'yapayzeka' ||
         value == 'mesajlar' ||
         value == 'ayarlar' ||
         _isUyapGroup(value)) {
@@ -1597,6 +1712,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       group == 'gorevler' ||
       group == 'muvekkiller' ||
       group == 'kasa' ||
+      group == 'yapayzeka' ||
       group == 'mesajlar' ||
       group == 'ayarlar';
 
@@ -1612,6 +1728,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       group == 'gorevler' ||
       group == 'muvekkiller' ||
       group == 'kasa' ||
+      group == 'yapayzeka' ||
       group == 'mesajlar' ||
       group == 'ayarlar';
 
@@ -1656,6 +1773,35 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// "Av. Deniz Yılmaz": the profile's lawyer, else the UYAP Mobil user.
   String _lawyerName = '';
 
+  /// The AI panel beside the preview (AiPanel).
+  bool _aiOpen = false;
+
+  /// The Yapay zekâ page as last asked for from a case's page.
+  String? _aiChat;
+  UyapCaseRecord? _aiCase;
+  int _aiVersion = 0;
+
+  /// The AI features turned on or off in the settings: off, their button
+  /// and panel go.
+  void _aiSwitched() {
+    // What the phone asks is answered here while the features are on.
+    if (AiAssistant.shown) {
+      AiRelay.instance.start();
+      // The programs on this computer, while the lawyer lets them.
+      if (Platform.isLinux) ExternalHost.instance.start();
+      // Folio Ajan, its own program, asks through its folder.
+      if (Platform.isLinux) AjanBridge.host.start();
+    } else {
+      AiRelay.instance.stop();
+      ExternalHost.instance.stop();
+      AjanBridge.host.stop();
+    }
+    if (!mounted) return;
+    setState(() {
+      if (!AiSettings.on.value) _aiOpen = false;
+    });
+  }
+
   /// Told by the portals' syncs, often while one runs: counted again once
   /// they have been quiet a moment, not each time, which froze the window.
   void _portalSynced() {
@@ -1669,6 +1815,20 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Timer? _countSoon;
+
+  /// On Linux, a profile with no lawyer takes what LifeOS's installer
+  /// asked, once (LifeosProfile.fillAtStart), and says so; then the name.
+  Future<void> _fillFromLifeos() async {
+    if (Platform.isLinux && await LifeosProfile.fillAtStart() && mounted) {
+      showNotice(
+        context,
+        'LifeOS kurulumunda verdiğiniz bilgiler profilinize eklendi',
+        detail: 'Ayarlar › Profil’den değiştirebilirsiniz.',
+        kind: NoticeKind.success,
+      );
+    }
+    await _loadLawyerName();
+  }
 
   Future<void> _loadLawyerName() async {
     var name = '';
@@ -2001,6 +2161,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     onNotices: () => unawaited(_selectGroup('bildirim')),
     onNewDocument: () => unawaited(_newDocument()),
     onOpenToEdit: () => unawaited(_pickFiles(edit: true)),
+    onJoinLive: () => unawaited(_joinRemote()),
+    onShareLive: () => unawaited(_liveHub(join: false)),
+    onShareLiveFile: (file) => unawaited(_shareLive(file)),
   );
 
   Widget _agendaPage() => AgendaPage(
@@ -2016,6 +2179,29 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       unawaited(_selectGroup('uets'));
     },
   );
+
+  /// The agenda at the record [uid] names (LifeosAgenda.uidOf): a hearing
+  /// chosen, a deadline's or a task's day; the agenda alone when [uid] is
+  /// null or names nothing kept. `--ajanda` and the agenda's notifications
+  /// both come here.
+  Future<void> openAgenda(String? uid) async {
+    ({DateTime day, String? hearing})? found;
+    if (uid != null) {
+      try {
+        found = LifeosAgenda.find(
+          await PortalDatabase.shared(),
+          uid,
+          DateTime.now(),
+          // A hearing moved since LifeOS was given its uid.
+          ids: await LifeosAgendaIds.read(await LifeosAgendaIds.file()),
+        );
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    _agendaDay = found?.day;
+    _agendaHearing = found?.hearing;
+    await _selectGroup('agenda', asked: found != null);
+  }
 
   /// The notice the UETS page opens on, when a deadline led there.
   String? _uetsFocus;
@@ -2037,12 +2223,16 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         await windowManager.focus();
       } catch (_) {}
     }
+    // The agenda's alarms: as `--ajanda <uid>` opens it.
+    if (payload.startsWith('ajanda:')) {
+      await openAgenda(payload.substring(7));
+      return;
+    }
     // The office's words: their pages.
     for (final (prefix, group) in const [
       ('mesaj:', 'mesajlar'),
       ('gorev:', 'gorevler'),
       ('muvekkil:', 'muvekkiller'),
-      ('ajanda:', 'agenda'),
       ('buro:', 'buro'),
     ]) {
       if (payload.startsWith(prefix)) {
@@ -2125,7 +2315,20 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       onSaved: (_) =>
           unawaited(searchUyapFolder(_library).catchError((Object _) => false)),
       onNewPetition: (link) => unawaited(_newDocument(forCase: link)),
+      onAiChat: AiAssistant.shown
+          ? (chatId, record) => _openAi(chat: chatId, kase: record)
+          : null,
     );
+  }
+
+  /// The Yapay zekâ page, at [chat], or at a new conversation of [kase].
+  void _openAi({String? chat, UyapCaseRecord? kase}) {
+    setState(() {
+      _aiChat = chat;
+      _aiCase = chat == null ? kase : null;
+      _aiVersion++;
+    });
+    unawaited(_selectGroup('yapayzeka'));
   }
 
   void _openConvertDialog({List<EvrakFile>? specificFiles}) {
@@ -2663,6 +2866,23 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                     )
                                                   : _group == 'gorevler'
                                                   ? const TasksPage()
+                                                  : _group == 'yapayzeka'
+                                                  ? AiPage(
+                                                      key: ValueKey(
+                                                        'ai-$_aiVersion',
+                                                      ),
+                                                      openChat: _aiChat,
+                                                      startCase: _aiCase,
+                                                      onOpenPath: (path) =>
+                                                          unawaited(
+                                                            _openRecent(
+                                                              EvrakFile.fromPath(
+                                                                path,
+                                                              ),
+                                                              edit: true,
+                                                            ),
+                                                          ),
+                                                    )
                                                   : _group == 'kasa' &&
                                                         !OfficeNetwork
                                                             .instance
@@ -2810,6 +3030,27 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                                               FontWeight.w700,
                                                                         ),
                                                                       ),
+                                                                      // The editor's ribbon tabs, after the name: the
+                                                                      // editor is told they are here (hostTabs).
+                                                                      if (MediaQuery.sizeOf(
+                                                                                context,
+                                                                              ).width >=
+                                                                              700 &&
+                                                                          _newRecovery?.format !=
+                                                                              'spreadsheet-draft' &&
+                                                                          _newRecovery?.format !=
+                                                                              'xlsx' &&
+                                                                          _newRecovery?.format !=
+                                                                              'text-draft') ...[
+                                                                        const SizedBox(
+                                                                          width:
+                                                                              18,
+                                                                        ),
+                                                                        const EditorRibbonTabs(
+                                                                          height:
+                                                                              36,
+                                                                        ),
+                                                                      ],
                                                                       const Spacer(),
                                                                       if (!mobile)
                                                                         _editorPanelButton(),
@@ -4165,6 +4406,18 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             );
                           },
                         ),
+                      // The lawyer's own AI program, beside the document.
+                      if (!phone && !_isEditorMode && AiAssistant.shown)
+                        IconButton(
+                          key: const ValueKey('preview-ai'),
+                          tooltip: 'Yapay zekâ',
+                          isSelected: _aiOpen,
+                          icon: const Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 20,
+                          ),
+                          onPressed: () => setState(() => _aiOpen = !_aiOpen),
+                        ),
                       if (!phone && !_isEditorMode && canPrint(file))
                         IconButton(
                           key: const ValueKey('preview-print'),
@@ -4248,99 +4501,111 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           ),
         Expanded(
-          child: ChromeScrollWatcher(
-            enabled: phone,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                TransitionPane(
-                  visible: !_isEditorMode,
-                  child: _previewBody(file),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _documentArea(file, phone)),
+              if (_aiOpen && !_isEditorMode && !phone && AiAssistant.shown)
+                AiPanel(
+                  path: file.path,
+                  onClose: () => setState(() => _aiOpen = false),
+                  onOpen: (path) => unawaited(_addFiles([path], edit: true)),
                 ),
-                if (speechAvailable && !_isEditorMode)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 18,
-                    child: Center(child: SpeechBar(owner: previewSpeech)),
-                  ),
-                // The way back out, floating over the document rather than
-                // taking a strip of it. A tap on the page itself belongs to the
-                // document — that is how text is selected and highlighted.
-                if (_fullScreen)
-                  Positioned(
-                    top: MediaQuery.paddingOf(context).top + 6,
-                    right: 8,
-                    child: Material(
-                      color: Colors.black.withValues(alpha: .55),
-                      shape: const CircleBorder(),
-                      child: IconButton(
-                        key: const ValueKey('preview-exit-fullscreen'),
-                        tooltip: 'Tam ekrandan çık',
-                        icon: const Icon(
-                          Icons.fullscreen_exit_rounded,
-                          size: 22,
-                          color: Colors.white,
-                        ),
-                        onPressed: () => _setFullScreen(false),
-                      ),
-                    ),
-                  ),
-                for (final opened in _files.where(
-                  (f) => _openedEditors.contains(f.path),
-                ))
-                  TransitionPane(
-                    key: ValueKey(
-                      'draft_${opened.path}_${_editorGenerations[opened.path] ?? 0}',
-                    ),
-                    visible: _isEditorMode && opened.path == file.path,
-                    child: TickerMode(
-                      enabled:
-                          !_showLibrary &&
-                          !_isNewDocument &&
-                          _isEditorMode &&
-                          opened.path == file.path,
-                      child: opened.format == EvrakFormat.spreadsheet
-                          ? SpreadsheetEditor(
-                              path: opened.path,
-                              draft: _fileDraft(opened),
-                              onSaved: _saved,
-                            )
-                          : opened.format.usesPlainTextEditor
-                          ? PlainTextEditor(
-                              path: opened.path,
-                              draft: _fileDraft(opened),
-                              onSaved: _saved,
-                            )
-                          : EditorWidget(
-                              hostTabs: MediaQuery.sizeOf(context).width >= 700,
-                              fileHost: _editorFileHost,
-                              draft: _fileDraft(opened),
-                              library: _library,
-                              onSaved: _saved,
-                              onSigned: _signed,
-                              initialFilePath: opened.path,
-                              initialFormat: opened.format,
-                              initialPdfTextLoader:
-                                  opened.format == EvrakFormat.pdf
-                                  ? () => _loadViewerPdfText(opened.path)
-                                  : null,
-                              reveal: _revealAt[opened.path],
-                              isActive:
-                                  !_showLibrary &&
-                                  !_isNewDocument &&
-                                  _isEditorMode &&
-                                  opened.path == file.path,
-                            ),
-                    ),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
       ],
     );
   }
+
+  /// The document itself: the preview, its open editors and what floats
+  /// over them.
+  Widget _documentArea(EvrakFile file, bool phone) => ChromeScrollWatcher(
+    enabled: phone,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        TransitionPane(visible: !_isEditorMode, child: _previewBody(file)),
+        if (speechAvailable && !_isEditorMode)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 18,
+            child: Center(child: SpeechBar(owner: previewSpeech)),
+          ),
+        // The way back out, floating over the document rather than
+        // taking a strip of it. A tap on the page itself belongs to the
+        // document — that is how text is selected and highlighted.
+        if (_fullScreen)
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 6,
+            right: 8,
+            child: Material(
+              color: Colors.black.withValues(alpha: .55),
+              shape: const CircleBorder(),
+              child: IconButton(
+                key: const ValueKey('preview-exit-fullscreen'),
+                tooltip: 'Tam ekrandan çık',
+                icon: const Icon(
+                  Icons.fullscreen_exit_rounded,
+                  size: 22,
+                  color: Colors.white,
+                ),
+                onPressed: () => _setFullScreen(false),
+              ),
+            ),
+          ),
+        for (final opened in _files.where(
+          (f) => _openedEditors.contains(f.path),
+        ))
+          TransitionPane(
+            key: ValueKey(
+              'draft_${opened.path}_${_editorGenerations[opened.path] ?? 0}',
+            ),
+            visible: _isEditorMode && opened.path == file.path,
+            child: TickerMode(
+              enabled:
+                  !_showLibrary &&
+                  !_isNewDocument &&
+                  _isEditorMode &&
+                  opened.path == file.path,
+              child: opened.format == EvrakFormat.spreadsheet
+                  ? SpreadsheetEditor(
+                      path: opened.path,
+                      draft: _fileDraft(opened),
+                      onSaved: _saved,
+                    )
+                  : opened.format.usesPlainTextEditor
+                  ? PlainTextEditor(
+                      path: opened.path,
+                      draft: _fileDraft(opened),
+                      onSaved: _saved,
+                    )
+                  : EditorWidget(
+                      hostTabs: MediaQuery.sizeOf(context).width >= 700,
+                      fileHost: _editorFileHost,
+                      draft: _fileDraft(opened),
+                      library: _library,
+                      onSaved: _saved,
+                      onSigned: _signed,
+                      initialFilePath: opened.path,
+                      initialFormat: opened.format,
+                      initialPdfTextLoader: opened.format == EvrakFormat.pdf
+                          ? () => _loadViewerPdfText(opened.path)
+                          : null,
+                      reveal: _revealAt[opened.path],
+                      liveAsk: _liveAsk[opened.path] ?? 0,
+                      isActive:
+                          !_showLibrary &&
+                          !_isNewDocument &&
+                          _isEditorMode &&
+                          opened.path == file.path,
+                    ),
+            ),
+          ),
+      ],
+    ),
+  );
 
   static const _readableFormats = {
     EvrakFormat.pdf,

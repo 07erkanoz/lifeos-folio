@@ -7,6 +7,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../services/preview/svg_source.dart';
 
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../../services/search/library_controller.dart';
 import '../../models/evrak_file.dart';
@@ -17,7 +18,13 @@ import 'image_crop_overlay.dart';
 import 'notice.dart';
 import 'ocr_text_panel.dart';
 import 'swipe_pages.dart';
+import '../mobile/photo_editor.dart';
+import 'pdf_tools_dialogs.dart';
+import '../../services/pdf/pdf_tools.dart';
+import '../../services/platform/editor_window.dart';
+import 'viewer_bar.dart';
 import 'viewer_shortcuts.dart';
+import '../../services/platform/app_language.dart';
 
 class ImageViewerWidget extends StatefulWidget {
   final String filePath;
@@ -120,10 +127,7 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
     }
     if (!HeifImages.supported) {
       if (mounted) {
-        setState(
-          () => _sourceError =
-              'iPhone fotoğrafları (HEIC) şimdilik yalnız Android’de açılıyor.',
-        );
+        setState(() => _sourceError = context.l.viewHeicAndroidOnly);
       }
       return;
     }
@@ -131,7 +135,7 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
     if (!mounted || widget.filePath != path) return;
     setState(() {
       _source = decoded;
-      _sourceError = decoded == null ? 'Fotoğraf çözülemedi.' : null;
+      _sourceError = decoded == null ? context.l.viewPhotoDecodeFailed : null;
     });
     if (decoded != null) await _measure(decoded, path);
   }
@@ -280,7 +284,11 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
       messenger
         ?..clearSnackBars()
         ..showSnackBar(
-          noticeBar('Kırpılamadı', detail: '$trouble', kind: NoticeKind.error),
+          noticeBar(
+            context.l.viewCropFailed,
+            detail: '$trouble',
+            kind: NoticeKind.error,
+          ),
         );
     }
   }
@@ -326,69 +334,137 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
             ),
           ),
         ),
+      if (widget.chrome) _status(),
     ],
   );
 
-  Widget _tools() => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      children: [
-        IconButton(
-          tooltip: 'Sola 90° döndür',
-          icon: const Icon(Icons.rotate_left_rounded),
-          onPressed: _cropping
-              ? null
-              : () => setState(() => _turns = (_turns + 3) % 4),
-        ),
-        IconButton(
-          tooltip: 'Sağa 90° döndür (R)',
-          icon: const Icon(Icons.rotate_right_rounded),
-          onPressed: _cropping
-              ? null
-              : () => setState(() => _turns = (_turns + 1) % 4),
-        ),
-        IconButton(
-          tooltip: 'Uzaklaştır (−)',
-          icon: const Icon(Icons.zoom_out_rounded),
-          onPressed: _cropping ? null : () => _zoom(.8),
-        ),
-        IconButton(
-          tooltip: 'Yakınlaştır (+)',
-          icon: const Icon(Icons.zoom_in_rounded),
-          onPressed: _cropping ? null : () => _zoom(1.25),
-        ),
-        IconButton(
-          tooltip: 'Sığdır (0)',
-          icon: const Icon(Icons.fit_screen_rounded),
-          onPressed: _cropping ? null : _fit,
-        ),
-        if (_svg == null)
-          IconButton(
-            key: const ValueKey('image-crop'),
-            tooltip: _intrinsic == null
-                ? 'Bu görsel ölçülemedi, kırpılamıyor'
-                : 'Kırp',
-            isSelected: _cropping,
-            icon: const Icon(Icons.crop_rounded),
-            onPressed: _intrinsic == null ? null : _toggleCrop,
+  Widget _tools() => ViewerToolbar(
+    children: [
+      ViewerPill(
+        children: [
+          ViewerButton(
+            tooltip: context.l.viewRotateLeft,
+            icon: Icons.rotate_left_rounded,
+            onPressed: _cropping
+                ? null
+                : () => setState(() => _turns = (_turns + 3) % 4),
           ),
-        if (widget.onFullScreen != null)
-          IconButton(
-            key: const ValueKey('image-fullscreen'),
-            tooltip: 'Tam ekran (F, ya da çift tık)',
-            icon: const Icon(Icons.fullscreen_rounded),
-            onPressed: widget.onFullScreen,
+          ViewerButton(
+            tooltip: context.l.viewRotateRightKey,
+            icon: Icons.rotate_right_rounded,
+            onPressed: _cropping
+                ? null
+                : () => setState(() => _turns = (_turns + 1) % 4),
           ),
-        const VerticalDivider(width: 16, indent: 10, endIndent: 10),
-        OcrTextButton(
-          ocr: _ocr,
-          format: _format,
-          showing: _showText,
-          onToggle: (v) => setState(() => _showText = v),
+        ],
+      ),
+      ViewerPill(
+        children: [
+          ViewerButton(
+            tooltip: context.l.viewZoomOutKey,
+            icon: Icons.remove_rounded,
+            onPressed: _cropping ? null : () => _zoom(.8),
+          ),
+          ViewerButton(
+            tooltip: context.l.viewZoomInKey,
+            icon: Icons.add_rounded,
+            onPressed: _cropping ? null : () => _zoom(1.25),
+          ),
+          ViewerButton(
+            tooltip: context.l.viewFitKey,
+            icon: Icons.fit_screen_rounded,
+            onPressed: _cropping ? null : _fit,
+          ),
+        ],
+      ),
+      if (_svg == null || widget.onFullScreen != null)
+        ViewerPill(
+          children: [
+            if (_svg == null)
+              ViewerButton(
+                key: const ValueKey('image-crop'),
+                tooltip: _intrinsic == null
+                    ? context.l.viewCropUnmeasured
+                    : context.l.viewCrop,
+                selected: _cropping,
+                icon: Icons.crop_rounded,
+                onPressed: _intrinsic == null ? null : _toggleCrop,
+              ),
+            if (_svg == null)
+              ViewerButton(
+                key: const ValueKey('image-edit'),
+                tooltip: context.l.viewEditPicture,
+                icon: Icons.tune_rounded,
+                onPressed: _cropping ? null : _editPicture,
+              ),
+            if (widget.onFullScreen != null)
+              ViewerButton(
+                key: const ValueKey('image-fullscreen'),
+                tooltip: context.l.viewFullScreenKey,
+                icon: Icons.fullscreen_rounded,
+                onPressed: widget.onFullScreen,
+              ),
+          ],
         ),
-      ],
-    ),
+      if (_svg == null &&
+          EditorWindow.available &&
+          PdfPart.supports(widget.filePath))
+        ViewerPill(
+          children: [
+            ViewerButton(
+              key: const ValueKey('image-to-pdf'),
+              tooltip: context.l.pdfBuildTool,
+              icon: Icons.picture_as_pdf_outlined,
+              onPressed: _cropping
+                  ? null
+                  : () async {
+                      final saved = await PdfBuilderDialog.show(
+                        context,
+                        initial: [widget.filePath],
+                      );
+                      if (saved != null && mounted) pdfMade(context, saved);
+                    },
+            ),
+          ],
+        ),
+      OcrTextButton(
+        ocr: _ocr,
+        format: _format,
+        showing: _showText,
+        onToggle: (v) => setState(() => _showText = v),
+      ),
+    ],
   );
+
+  /// The picture straightened, adjusted, redacted or marked up, and kept
+  /// as a copy beside it: the picture itself is never written over.
+  Future<void> _editPicture() async {
+    final saved = await PhotoEditorPage.open(context, widget.filePath);
+    if (saved == null || !mounted) return;
+    if (widget.onCropped case final told?) {
+      told(saved);
+    } else {
+      pdfMade(context, saved);
+    }
+  }
+
+  /// The picture's size in pixels, its kind and the file's size.
+  Widget _status() {
+    final size = _intrinsic;
+    String? weight;
+    try {
+      weight = viewerFileSize(File(widget.filePath).lengthSync());
+    } catch (_) {}
+    final kind = p.extension(widget.filePath).replaceFirst('.', '');
+    return ViewerStatusBar(
+      items: [
+        if (size != null)
+          context.l.viewPixels(size.width.round(), size.height.round()),
+        kind.toUpperCase(),
+        weight,
+      ],
+    );
+  }
 
   Widget _arrow({required bool forward}) => Positioned(
     left: forward ? null : 10,
@@ -398,7 +474,9 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
     child: Center(
       child: _EdgeButton(
         buttonKey: ValueKey(forward ? 'image-next' : 'image-previous'),
-        tooltip: forward ? 'Sonraki fotoğraf (→)' : 'Önceki fotoğraf (←)',
+        tooltip: forward
+            ? context.l.viewNextPhoto
+            : context.l.viewPreviousPhoto,
         icon: forward
             ? Icons.chevron_right_rounded
             : Icons.chevron_left_rounded,
@@ -465,8 +543,8 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
               children: [
                 Text(
                   _crop == null
-                      ? 'Saklamak istediğiniz yeri sürükleyin'
-                      : 'Aslı olduğu gibi kalır, kırpılan yanına kaydedilir',
+                      ? context.l.viewCropDrag
+                      : context.l.viewCropKeepsOriginal,
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
@@ -476,9 +554,9 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
                   children: [
                     TextButton(
                       onPressed: _saving ? null : _toggleCrop,
-                      child: const Text(
-                        'Vazgeç',
-                        style: TextStyle(color: Colors.white),
+                      child: Text(
+                        context.l.viewCancel,
+                        style: const TextStyle(color: Colors.white),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -492,7 +570,7 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.check_rounded, size: 18),
-                      label: const Text('Kırp'),
+                      label: Text(context.l.viewCrop),
                     ),
                   ],
                 ),
@@ -532,7 +610,9 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
                       future: _svg,
                       builder: (context, snapshot) {
                         if (snapshot.hasError) {
-                          return Text('SVG açılamadı: ${snapshot.error}');
+                          return Text(
+                            context.l.viewSvgOpenFailed('${snapshot.error}'),
+                          );
                         }
                         if (!snapshot.hasData) {
                           return const CircularProgressIndicator();
@@ -561,7 +641,7 @@ class _ImageViewerWidgetState extends State<ImageViewerWidget> {
                       gaplessPlayback: true,
                       filterQuality: FilterQuality.medium,
                       errorBuilder: (_, error, stack) =>
-                          const Text('Görsel açılamadı.'),
+                          Text(context.l.viewImageOpenFailed),
                     ),
             ),
           ),

@@ -5,14 +5,37 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'app_edition.dart';
 import 'store_package.dart';
+
+/// Folio's folder where path_provider cannot be asked: an isolate of its
+/// own (Folio Ajan's tools) is given the window's.
+Directory? folioSupportGiven;
 
 /// Windows path_provider uses ProductName. Keep the established data location
 /// when the visible brand changes, including the index, theme and signing setup.
 Future<Directory> folioSupportDirectory() async {
+  if (folioSupportGiven case final given?) return given;
   final current = await getApplicationSupportDirectory();
-  if (Platform.isMacOS) return macDataFolder(current);
+  // Folio Ajan, a program of its own beside Folio (lifeos_ajan): Folio's
+  // folder, not the one its own application id names.
+  if (Platform.isLinux &&
+      p.basename(Platform.resolvedExecutable) == 'lifeos_ajan') {
+    return Directory(p.join(current.parent.path, 'com.erkanoz.evrak_convert'));
+  }
+  // LifeOS Ofis keeps a folder of its own on every system: never Folio's,
+  // whose records and identity on the network it must not share.
+  if (Platform.isMacOS) {
+    return AppEdition.isOfis ? current : macDataFolder(current);
+  }
   if (!Platform.isWindows) return current;
+  // LifeOS Ofis is a program of its own, named so in its executable: the
+  // folder Windows gives it is its own, never Folio's (whose identity on
+  // the network and whose records it must not share).
+  if (AppEdition.isOfis) {
+    await current.create(recursive: true);
+    return current;
+  }
   if (runsFromStorePackage) {
     final store = Directory(storeDataFolder(_userProfile()));
     await store.create(recursive: true);

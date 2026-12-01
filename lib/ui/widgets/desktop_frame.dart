@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../services/platform/app_language.dart';
+
 /// Application chrome stays outside the Navigator, including on license pages.
 class DesktopFrame extends StatefulWidget {
   /// Whether the window's own bar is Folio's, with its name and mark: the
@@ -25,12 +27,20 @@ class DesktopFrame extends StatefulWidget {
   final List<Widget> leading;
 
   /// The icon's tooltip, naming the program now that the bar may not.
-  final String iconTooltip;
+  final String? iconTooltip;
 
   /// Shown before and after [title]: the standalone editor's document icon
   /// and its unsaved-changes dot.
   final IconData? titleIcon;
   final Widget? titleTrailing;
+
+  /// Before the bar's own buttons: Folio Ajan's voice button.
+  final List<Widget> trailing;
+
+  /// Above the pages, under the bar, at the right: Folio Ajan's small
+  /// voice window. Outside the Navigator, so moving between pages leaves
+  /// it be.
+  final Widget? floating;
   const DesktopFrame({
     super.key,
     required this.child,
@@ -39,9 +49,11 @@ class DesktopFrame extends StatefulWidget {
     this.title = 'LifeOS Folio',
     this.icon = 'assets/branding/lifeos_folio.png',
     this.leading = const [],
-    this.iconTooltip = 'LifeOS Folio hakkında',
+    this.iconTooltip,
     this.titleIcon,
     this.titleTrailing,
+    this.trailing = const [],
+    this.floating,
   });
   @override
   State<DesktopFrame> createState() => _DesktopFrameState();
@@ -80,7 +92,9 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
         _maximized = maximized;
         _fullScreen = fullscreen;
       });
-      windowFullScreen.value = fullscreen;
+      // A Mac's full screen (its green button) is the window filling
+      // the screen with all it shows: the caption and the ribbon stay.
+      windowFullScreen.value = fullscreen && !_mac;
     }
   }
 
@@ -89,7 +103,7 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
       await action();
       await _sync();
     } catch (_) {
-      if (mounted) setState(() => _error = 'Pencere işlemi tamamlanamadı');
+      if (mounted) setState(() => _error = context.l.viewWindowActionFailed);
     }
   }
 
@@ -220,7 +234,7 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.f11): _toggleFullScreen,
-          if (_fullScreen)
+          if (_fullScreen && !_mac)
             const SingleActivator(LogicalKeyboardKey.escape): () =>
                 _run(() => windowManager.setFullScreen(false)),
         },
@@ -232,8 +246,8 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
               Column(
                 children: [
                   // Full screen is the page alone; Esc or F11 brings the
-                  // bar back.
-                  if (!_fullScreen)
+                  // bar back. Not on a Mac; see [_sync].
+                  if (!_fullScreen || _mac)
                     RepaintBoundary(
                       child: Material(
                         key: const ValueKey('folio-titlebar'),
@@ -254,7 +268,11 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
                                 onTap: widget.onAbout,
                                 borderRadius: BorderRadius.circular(6),
                                 child: Tooltip(
-                                  message: widget.iconTooltip,
+                                  message:
+                                      widget.iconTooltip ??
+                                      context.l.viewAboutProduct(
+                                        'LifeOS Folio',
+                                      ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(5),
                                     child: Image.asset(
@@ -337,15 +355,15 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
                                   ),
                                 ),
                               ),
+                              ...widget.trailing,
                               _control(
-                                'Hakkında',
+                                context.l.viewAbout,
                                 Icons.info_outline_rounded,
                                 widget.onAbout,
                               ),
                               _control(
-                                _fullScreen
-                                    ? 'Tam ekrandan çık (F11)'
-                                    : 'Tam ekran (F11)',
+                                '${_fullScreen ? context.l.viewExitFullScreen : context.l.viewFullScreen}'
+                                ' (${_mac ? '⌃⌘F' : 'F11'})',
                                 _fullScreen
                                     ? Icons.fullscreen_exit_rounded
                                     : Icons.fullscreen_rounded,
@@ -358,12 +376,14 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
                                   width: 1,
                                 ),
                                 _control(
-                                  'Simge durumuna küçült',
+                                  context.l.viewMinimize,
                                   Icons.remove_rounded,
                                   () => _run(windowManager.minimize),
                                 ),
                                 _control(
-                                  _maximized ? 'Önceki boyut' : 'Ekranı kapla',
+                                  _maximized
+                                      ? context.l.viewRestoreSize
+                                      : context.l.viewMaximize,
                                   _maximized
                                       ? Icons.filter_none_rounded
                                       : Icons.crop_square_rounded,
@@ -371,8 +391,8 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
                                 ),
                                 _control(
                                   widget.closeToTray
-                                      ? 'Tepsiye gizle'
-                                      : 'Uygulamayı kapat',
+                                      ? context.l.viewHideToTray
+                                      : context.l.viewCloseApp,
                                   Icons.close_rounded,
                                   () => _run(windowManager.close),
                                   close: true,
@@ -387,6 +407,12 @@ class _DesktopFrameState extends State<DesktopFrame> with WindowListener {
                   Expanded(child: widget.child),
                 ],
               ),
+              if (widget.floating != null)
+                Positioned(
+                  top: (!_fullScreen || _mac) ? 46 : 8,
+                  right: 16,
+                  child: widget.floating!,
+                ),
               // Only these narrow edge rectangles participate in hit testing.
               // No full-window overlay sits above the caption or document.
               if (!_mac && !_maximized && !_fullScreen) ...[

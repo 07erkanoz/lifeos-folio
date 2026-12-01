@@ -4,6 +4,10 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import 'services/desktop/window_session.dart' show showMaximizedOnLinux;
+import 'services/platform/app_language.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/flutter_quill.dart';
@@ -48,6 +52,16 @@ Future<void> runEditorApp(List<String> arguments) async {
         (path) => opensInEditor(EvrakFormat.fromExtension(p.extension(path))),
       )
       .firstOrNull;
+  // Given only a document it does not write (a Markdown file opened with
+  // LifeOS Editör): Folio's own window edits it, not a blank page here.
+  if (path == null) {
+    final other = launch.paths.where(FileSystemEntity.isFileSync).firstOrNull;
+    final folio = EditorWindow.folioExecutable(Platform.resolvedExecutable);
+    if (other != null && File(folio).existsSync()) {
+      await EditorWindow.inFolio(other);
+      exit(0);
+    }
+  }
   var chrome = false;
   WindowOptions? options;
   if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
@@ -58,9 +72,11 @@ Future<void> runEditorApp(List<String> arguments) async {
       options = WindowOptions(
         titleBarStyle: TitleBarStyle.hidden,
         windowButtonVisibility: Platform.isMacOS,
-        size: const Size(1150, 820),
+        // Linux: maximized by GTK before it is shown (linux/runner); a size
+        // or centring here would take that back.
+        size: Platform.isLinux ? null : const Size(1150, 820),
         minimumSize: const Size(720, 520),
-        center: true,
+        center: !Platform.isLinux,
         title: editorTitle(path),
       );
       await windowManager.setPreventClose(true);
@@ -82,16 +98,19 @@ Future<void> runEditorApp(List<String> arguments) async {
     unawaited(preloadPdfFonts());
     Timer(const Duration(milliseconds: 1500), PortalSync.begin);
   });
-  if (options != null) {
+  if (options != null && Platform.isLinux) {
+    await showMaximizedOnLinux(options);
+  } else if (options != null) {
     await windowManager.waitUntilReadyToShow(options, () async {
       // A document is written across the whole screen: the editor always
       // opens maximized, its size above only what un-maximizing returns to.
       if (Platform.isWindows) {
         await showMaximized();
-      } else {
+      } else if (!Platform.isLinux) {
         await windowManager.maximize();
         await windowManager.show();
       }
+      // Linux: maximized by GTK before it was ever shown (linux/runner).
       await windowManager.focus();
     });
   }
@@ -99,10 +118,7 @@ Future<void> runEditorApp(List<String> arguments) async {
 
 /// Whether the standalone editor opens [format]: the formats Folio edits in
 /// its text editor.
-bool opensInEditor(EvrakFormat format) =>
-    format.canEdit &&
-    !format.usesPlainTextEditor &&
-    format != EvrakFormat.spreadsheet;
+bool opensInEditor(EvrakFormat format) => opensInStandaloneEditor(format);
 
 /// "dilekce.udf — LifeOS Editör", or the program alone for a new document:
 /// the window's title, which the task bar and Alt+Tab show.
@@ -357,10 +373,14 @@ class _EditorAppState extends State<EditorApp> with WindowListener {
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
+        AppLocalizations.delegate,
         FlutterQuillLocalizations.delegate,
       ],
-      supportedLocales: const [Locale('tr', 'TR'), Locale('en', 'US')],
-      locale: const Locale('tr', 'TR'),
+      // Ofis's language (the system's or the one chosen); Turkish in
+      // Folio.
+      supportedLocales: AppLanguage.supported,
+      locale: AppLanguage.instance.locale,
+      localeResolutionCallback: AppLanguage.resolve,
       builder: (context, child) => widget.desktopChrome
           ? DesktopFrame(
               title: _documentName,
@@ -368,7 +388,7 @@ class _EditorAppState extends State<EditorApp> with WindowListener {
               titleTrailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _EditedDot(_draft.edited),
+                  EditedDot(_draft.edited),
                   const SizedBox(width: 16),
                   const EditorRibbonTabs(height: 38),
                 ],
@@ -376,14 +396,14 @@ class _EditorAppState extends State<EditorApp> with WindowListener {
               icon: 'assets/branding/lifeos_editor.png',
               iconTooltip: 'LifeOS Editör hakkında',
               leading: [
-                _FrameButton(
+                FrameButton(
                   key: const ValueKey('editor-new'),
                   icon: Icons.note_add_rounded,
                   label: 'Yeni',
                   tooltip: 'Yeni boş UDF · Ctrl+N',
                   onPressed: _new,
                 ),
-                _FrameButton(
+                FrameButton(
                   key: const ValueKey('editor-open'),
                   icon: Icons.folder_open_rounded,
                   label: 'Aç',
@@ -442,8 +462,8 @@ class _EditorAppState extends State<EditorApp> with WindowListener {
 
 /// An icon in the title bar, beside the editor's own: tinted with the
 /// theme's colour, filled softly under the pointer, named by its tooltip.
-class _FrameButton extends StatelessWidget {
-  const _FrameButton({
+class FrameButton extends StatelessWidget {
+  const FrameButton({
     super.key,
     required this.icon,
     required this.label,
@@ -480,8 +500,8 @@ class _FrameButton extends StatelessWidget {
 }
 
 /// The dot after the document's name while it has unsaved edits.
-class _EditedDot extends StatelessWidget {
-  const _EditedDot(this.edited);
+class EditedDot extends StatelessWidget {
+  const EditedDot(this.edited, {super.key});
 
   final ValueListenable<bool> edited;
 

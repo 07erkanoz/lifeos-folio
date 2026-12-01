@@ -13,6 +13,7 @@ project(runner LANGUAGES CXX)
 function(folio_runner TARGET APP_ID)
   add_executable(${TARGET}
     "main.cc"
+    "egl_config_fix.cc"
     "my_application.cc"
     "file_actions.cc"
     "quick_search.cc"
@@ -42,3 +43,7 @@ pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 folio_runner(${BINARY_NAME} "${APPLICATION_ID}")
 folio_runner(${EDITOR_BINARY_NAME} "${EDITOR_APPLICATION_ID}")
 target_compile_definitions(${EDITOR_BINARY_NAME} PRIVATE FOLIO_EDITOR)
+folio_runner(${OFIS_BINARY_NAME} "${OFIS_APPLICATION_ID}")
+target_compile_definitions(${OFIS_BINARY_NAME} PRIVATE FOLIO_OFIS)
+folio_runner(${AJAN_BINARY_NAME} "${AJAN_APPLICATION_ID}")
+target_compile_definitions(${AJAN_BINARY_NAME} PRIVATE FOLIO_AJAN)

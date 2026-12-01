@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../../services/platform/app_directories.dart';
+import '../../services/platform/app_language.dart';
 import '../../services/platform/heif_images.dart';
 import '../../services/preview/photo_edit.dart';
 
@@ -91,7 +92,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       _edit = const PhotoEdit(corners: _defaultCorners);
       await _render();
     } catch (e) {
-      if (mounted) setState(() => _error = 'Resim açılamadı: $e');
+      if (mounted) setState(() => _error = AppLanguage.t.photoOpenFailed('$e'));
     }
   }
 
@@ -100,6 +101,42 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
     _Tool.crop => PhotoStage.uncropped,
     _ => PhotoStage.finished,
   };
+
+  /// Each look as a small picture of this photograph, so that what is
+  /// chosen is seen before it is; made again when its shape changes.
+  final _looks = <PhotoFilter, Uint8List>{};
+  String? _looksOf;
+  int _lookRenders = 0;
+
+  Future<void> _renderLooks() async {
+    final work = _work;
+    if (work == null) return;
+    final e = _edit;
+    final shape =
+        '${e.corners}|${e.turns}|${e.flipH}|${e.flipV}|${e.tilt}|${e.crop}';
+    if (shape == _looksOf) return;
+    _looksOf = shape;
+    final token = ++_lookRenders;
+    for (final filter in PhotoFilter.values) {
+      final made = await compute(PhotoEditing.render, (
+        bytes: work,
+        edit: PhotoEdit(
+          corners: e.corners,
+          turns: e.turns,
+          flipH: e.flipH,
+          flipV: e.flipV,
+          tilt: e.tilt,
+          crop: e.crop,
+          filter: filter,
+        ),
+        stage: PhotoStage.finished,
+        maxSide: 0,
+        jpeg: true,
+      ));
+      if (!mounted || token != _lookRenders) return;
+      setState(() => _looks[filter] = made.bytes);
+    }
+  }
 
   Future<void> _render() async {
     final work = _work;
@@ -113,6 +150,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       jpeg: false,
     ));
     if (mounted && token == _renders) setState(() => _shown = made);
+    if (mounted) unawaited(_renderLooks());
   }
 
   void _renderSoon() {
@@ -136,9 +174,6 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
   }
 
   void _choose(_Tool tool) {
-    if (tool == _Tool.rotate) {
-      _change(_edit.copyWith(turns: (_edit.turns + 1) % 4));
-    }
     setState(() {
       _tool = tool;
       _drawText = false;
@@ -164,7 +199,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = 'Kaydedilemedi: $e';
+          _error = AppLanguage.t.photoSaveFailed('$e');
         });
       }
     }
@@ -201,13 +236,13 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
               child: Row(
                 children: [
                   IconButton(
-                    tooltip: 'Vazgeç',
+                    tooltip: context.l.tbCancel,
                     onPressed: () => Navigator.pop(context),
                     icon: const Icon(Icons.close_rounded, color: Colors.white),
                   ),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Düzenle',
+                      context.l.photoTitle,
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 15,
@@ -217,7 +252,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                   ),
                   IconButton(
                     key: const ValueKey('photo-undo'),
-                    tooltip: 'Geri al',
+                    tooltip: context.l.photoUndo,
                     onPressed: _history.isEmpty ? null : _undo,
                     icon: const Icon(Icons.undo_rounded),
                     color: Colors.white,
@@ -243,7 +278,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                                 color: Colors.white,
                               ),
                             )
-                          : const Text('Kopya kaydet'),
+                          : Text(context.l.photoSaveCopy),
                     ),
                   ),
                 ],
@@ -273,8 +308,24 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                       ),
                     ),
             ),
-            _panel(scheme),
-            _tools(scheme),
+            // On a computer's wide window the looks and the tools keep a
+            // phone's width, in the middle: stretched across it, each look
+            // was a bar and the tools a hand's breadth apart.
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: _panel(scheme),
+              ),
+            ),
+            ColoredBox(
+              color: _toolsColor,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: _tools(scheme),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -379,21 +430,21 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
     final text = await showDialog<String>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Not'),
+        title: Text(context.l.photoNote),
         content: TextFormField(
           onChanged: (v) => typed = v,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'Yazın'),
+          decoration: InputDecoration(hintText: context.l.photoNoteHint),
           onFieldSubmitted: (v) => Navigator.pop(dialog, v),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog),
-            child: const Text('Vazgeç'),
+            child: Text(context.l.tbCancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, typed),
-            child: const Text('Ekle'),
+            child: Text(context.l.photoAdd),
           ),
         ],
       ),
@@ -547,22 +598,104 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             slider(
-              'Parlaklık',
+              context.l.photoBrightness,
               _edit.brightness,
               -1,
               (v) => _edit.copyWith(brightness: v),
             ),
             slider(
-              'Kontrast',
+              context.l.photoContrast,
               _edit.contrast,
               -1,
               (v) => _edit.copyWith(contrast: v),
             ),
             slider(
-              'Netlik',
+              context.l.photoSharpness,
               _edit.sharpness,
               0,
               (v) => _edit.copyWith(sharpness: v),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_tool == _Tool.rotate) {
+      Widget action(Key key, IconData icon, String label, VoidCallback run) =>
+          TextButton.icon(
+            key: key,
+            onPressed: run,
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            icon: Icon(icon, size: 18),
+            label: Text(label, style: const TextStyle(fontSize: 12)),
+          );
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 78,
+                  child: Text(
+                    context.l.photoTilt,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ),
+                Expanded(
+                  child: Slider(
+                    key: const ValueKey('photo-tilt'),
+                    value: _edit.tilt.clamp(-15, 15),
+                    min: -15,
+                    max: 15,
+                    divisions: 120,
+                    onChangeStart: (_) => _history.add(_edit),
+                    onChanged: (v) {
+                      setState(() => _edit = _edit.copyWith(tilt: v));
+                      _renderSoon();
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 46,
+                  child: Text(
+                    '${_edit.tilt.toStringAsFixed(1).replaceFirst('.', ',')}°',
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 4,
+              children: [
+                action(
+                  const ValueKey('photo-turn'),
+                  Icons.rotate_right_rounded,
+                  context.l.photoTurn,
+                  () => _change(_edit.copyWith(turns: (_edit.turns + 1) % 4)),
+                ),
+                action(
+                  const ValueKey('photo-flip-h'),
+                  Icons.swap_horiz_rounded,
+                  context.l.photoFlipH,
+                  () => _change(_edit.copyWith(flipH: !_edit.flipH)),
+                ),
+                action(
+                  const ValueKey('photo-flip-v'),
+                  Icons.swap_vert_rounded,
+                  context.l.photoFlipV,
+                  () => _change(_edit.copyWith(flipV: !_edit.flipV)),
+                ),
+                if (_edit.tilt != 0)
+                  action(
+                    const ValueKey('photo-tilt-reset'),
+                    Icons.restart_alt_rounded,
+                    context.l.photoTiltReset,
+                    () => _change(_edit.copyWith(tilt: 0)),
+                  ),
+              ],
             ),
           ],
         ),
@@ -581,16 +714,16 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
                   foregroundColor: WidgetStatePropertyAll(Colors.white),
                   visualDensity: VisualDensity.compact,
                 ),
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: false,
                     icon: Icon(Icons.edit_rounded, size: 16),
-                    label: Text('Kalem'),
+                    label: Text(context.l.photoPen),
                   ),
                   ButtonSegment(
                     value: true,
                     icon: Icon(Icons.text_fields_rounded, size: 16),
-                    label: Text('Metin'),
+                    label: Text(context.l.photoText),
                   ),
                 ],
                 selected: {_drawText},
@@ -599,11 +732,10 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
             const SizedBox(height: 6),
             Text(
               _tool == _Tool.redact
-                  ? 'Kapatmak istediğiniz yeri parmağınızla çizin. Kayıtta '
-                        'resmin içine işlenir, kaldırılamaz.'
+                  ? context.l.photoRedactHint
                   : _drawText
-                  ? 'Notun yerine dokunun.'
-                  : 'Parmağınızla çizin.',
+                  ? context.l.photoTextHint
+                  : context.l.photoDrawHint,
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white60, fontSize: 12),
             ),
@@ -624,14 +756,28 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
               children: [
                 Container(
                   height: 54,
+                  clipBehavior: Clip.antiAlias,
+                  foregroundDecoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: on
+                        ? Border.all(color: scheme.primary, width: 3)
+                        : null,
+                  ),
                   decoration: swatch is BoxDecoration
-                      ? swatch.copyWith(
-                          borderRadius: BorderRadius.circular(8),
-                          border: on
-                              ? Border.all(color: scheme.primary, width: 3)
-                              : null,
-                        )
+                      ? swatch.copyWith(borderRadius: BorderRadius.circular(8))
                       : swatch,
+                  // The photograph itself in this look, once it is made;
+                  // the look's colour until then.
+                  child: _looks[filter] == null
+                      ? null
+                      : Image.memory(
+                          _looks[filter]!,
+                          key: ValueKey('photo-look-${filter.name}'),
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.topCenter,
+                          gaplessPlayback: true,
+                        ),
                 ),
                 const SizedBox(height: 5),
                 Text(
@@ -655,7 +801,7 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
         children: [
           look(
             PhotoFilter.original,
-            'Orijinal',
+            context.l.photoLookOriginal,
             const BoxDecoration(
               gradient: LinearGradient(
                 colors: [Color(0xFFE8DCC7), Color(0xFFB79E74)],
@@ -664,23 +810,25 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
           ),
           look(
             PhotoFilter.document,
-            'Belge',
+            context.l.photoLookDocument,
             const BoxDecoration(color: Colors.white),
           ),
           look(
             PhotoFilter.gray,
-            'Gri',
+            context.l.photoLookGray,
             const BoxDecoration(color: Color(0xFFD9D9D9)),
           ),
           look(
             PhotoFilter.colorDocument,
-            'Renkli belge',
+            context.l.photoLookColorDocument,
             const BoxDecoration(color: Color(0xFFFFF6E2)),
           ),
         ],
       ),
     );
   }
+
+  static const _toolsColor = Color(0xFF14171C);
 
   Widget _tools(ColorScheme scheme) {
     Widget tool(_Tool t, IconData icon, String label) {
@@ -715,16 +863,28 @@ class _PhotoEditorPageState extends State<PhotoEditorPage> {
     }
 
     return Container(
-      color: const Color(0xFF14171C),
+      color: _toolsColor,
       padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
       child: Row(
         children: [
-          tool(_Tool.corners, Icons.crop_free_rounded, 'Belge düzelt'),
-          tool(_Tool.crop, Icons.crop_rounded, 'Kırp'),
-          tool(_Tool.rotate, Icons.rotate_right_rounded, 'Döndür'),
-          tool(_Tool.adjust, Icons.tonality_rounded, 'Ayarla'),
-          tool(_Tool.redact, Icons.rectangle_rounded, 'Karart'),
-          tool(_Tool.draw, Icons.draw_outlined, 'İşaretle'),
+          tool(
+            _Tool.corners,
+            Icons.crop_free_rounded,
+            context.l.photoToolCorners,
+          ),
+          tool(_Tool.crop, Icons.crop_rounded, context.l.photoToolCrop),
+          tool(
+            _Tool.rotate,
+            Icons.rotate_right_rounded,
+            context.l.photoToolRotate,
+          ),
+          tool(_Tool.adjust, Icons.tonality_rounded, context.l.photoToolAdjust),
+          tool(
+            _Tool.redact,
+            Icons.rectangle_rounded,
+            context.l.photoToolRedact,
+          ),
+          tool(_Tool.draw, Icons.draw_outlined, context.l.photoToolDraw),
         ],
       ),
     );

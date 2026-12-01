@@ -205,7 +205,7 @@ class MainActivity : FlutterActivity() {
         )
         for (intent in asked) {
             try {
-                startActivityForResult(intent, 4110)
+                startActivityForResult(intent, 4112)
                 return true
             } catch (_: Exception) { /* The next one, if any. */ }
         }
@@ -272,6 +272,15 @@ class MainActivity : FlutterActivity() {
     }
     private fun accept(received: Intent?) {
         val intent = received ?: return
+        // A live document's invitation, not a document: its link to Dart.
+        val link = intent.data
+        if (intent.action == Intent.ACTION_VIEW && link != null &&
+            ((link.scheme == "https" && link.host == "canli.lifeos.com.tr") ||
+                link.scheme == "lifeos-folio")
+        ) {
+            emit("liveLink", link.toString())
+            return
+        }
         val uris: List<Uri> = when (intent.action) {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data)
             Intent.ACTION_SEND -> listOfNotNull(intent.data ?: streamOf(intent))
@@ -334,8 +343,8 @@ class MainActivity : FlutterActivity() {
         if (defaultViewerSetup?.onActivityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
         // Back from the all-files settings, which say nothing of what was
-        // chosen there: the permission itself is asked.
-        if (requestCode == 4110) {
+        // chosen there: the permission itself is asked. 4110 is SaveFolder's.
+        if (requestCode == 4112) {
             val asked = downloadsResult ?: return
             downloadsResult = null
             asked.success(if (hasAllFilesAccess()) downloadsPath() else null)

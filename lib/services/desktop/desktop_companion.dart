@@ -11,13 +11,33 @@ import 'package:window_manager/window_manager.dart';
 
 import '../platform/app_directories.dart';
 import '../platform/atomic_file.dart';
+import '../voice/ajan_bridge.dart';
 import 'global_shortcut.dart';
+import 'kwin_palette_rule.dart';
+import 'linux_tray.dart';
 
 class DesktopCompanion extends ChangeNotifier
     with WindowListener, TrayListener {
   bool enabled = false;
   bool busy = false;
   bool quick = false;
+
+  /// The quick window draws nothing: set before it hides, so that the next
+  /// time it is shown its last frame is not the palette (it flashed before
+  /// Folio Ajan, 22 Kasım 2026).
+  bool blank = false;
+
+  /// A frame drawn before the window changes, at most a tenth of a second.
+  Future<void> _drawn() async {
+    // Tests draw no frames unless pumped: there it would wait for ever.
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      await WidgetsBinding.instance.endOfFrame.timeout(
+        const Duration(milliseconds: 100),
+      );
+    } catch (_) {}
+  }
+
   bool shortcutReady = false;
   bool trayReady = false;
   bool _disposed = false;
@@ -29,6 +49,11 @@ class DesktopCompanion extends ChangeNotifier
   String? error;
   String shortcutLabel = const FolioShortcut().label;
   FolioShortcut shortcut = const FolioShortcut();
+
+  /// Folio Ajan's full screen at a key of its own (KDE / Wayland, by the
+  /// desktop's shortcut portal): Ctrl + Alt + J unless changed there.
+  FolioShortcut ajanShortcut = const FolioShortcut(key: 'j');
+  String ajanShortcutLabel = '';
   late final GlobalShortcut _global;
   final launches = StreamController<List<String>>();
   final VoidCallback? onQuit;
@@ -36,6 +61,100 @@ class DesktopCompanion extends ChangeNotifier
   final Future<bool> Function()? beforeClose;
   bool _closing = false;
   final WindowSession? windowSession;
+
+  /// Linux's tray, Folio's own: a left click opens the quick search.
+  late final LinuxTray _linuxTray = LinuxTray(
+    onActivate: toggleQuick,
+    onMenu: _menu,
+  );
+  bool _ownTray = false;
+
+  /// Folio Ajan's "Ajan açıl" as the tray shows it: whether it listens;
+  /// null while Folio Ajan cannot be used. Folio Ajan has no icon of its
+  /// own: Folio's is the one place it is seen and stopped (22 Kasım 2026).
+  bool? _ajanWake;
+
+  /// "Ajan açıl" turned on or off from the tray.
+  VoidCallback? onAjanWake;
+
+  /// What Folio lets go of before it ends (Folio Ajan told to end).
+  Future<void> Function()? beforeQuit;
+
+  List<LinuxTrayItem> get _menuItems => [
+    const LinuxTrayItem('search', 'Hızlı arama'),
+    const LinuxTrayItem('jarvis', 'Folio Ajan'),
+    if (_ajanWake case final wake?)
+      LinuxTrayItem(
+        'ajan-dinle',
+        wake
+            ? 'Folio Ajan “Ajan açıl”ı dinliyor · kapat'
+            : 'Folio Ajan “Ajan açıl”ı dinlesin',
+      ),
+    const LinuxTrayItem('open', 'LifeOS Folio’yu aç'),
+    const LinuxTrayItem.separator(),
+    const LinuxTrayItem('quit', 'Tamamen çık'),
+  ];
+
+  String get _tooltip => _ajanWake == true
+      ? 'Folio Ajan “Ajan açıl”ı dinliyor · sağ tık: menü'
+      : 'Hızlı arama · sağ tık: menü';
+
+  Menu get _trayMenu => Menu(
+    items: [
+      for (final i in _menuItems)
+        i.key == null
+            ? MenuItem.separator()
+            : MenuItem(key: i.key, label: i.label),
+    ],
+  );
+
+  /// The tray's line for "Ajan açıl" made to say [wake].
+  Future<void> showAjanWake(bool? wake) async {
+    if (_ajanWake == wake) return;
+    _ajanWake = wake;
+    await _showAjanWake();
+  }
+
+  /// [wake] said by the tray whether or not it said it already.
+  Future<void> refreshAjanWake(bool? wake) async {
+    _ajanWake = wake;
+    await _showAjanWake();
+  }
+
+  /// The tray made to say [_ajanWake]: Folio's own one as soon as it is
+  /// shown (before [trayReady] is set: the word came between, and the line
+  /// was missing), appindicator's once ready.
+  Future<void> _showAjanWake() async {
+    if (_disposed || _quitting || (!_ownTray && !trayReady)) return;
+    try {
+      if (_ownTray) {
+        await _linuxTray.show(
+          asset: 'assets/branding/lifeos_folio.png',
+          tooltip: _tooltip,
+          items: _menuItems,
+          dot: _ajanWake == true,
+        );
+      } else {
+        await trayManager.setContextMenu(_trayMenu);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _letGo() async {
+    try {
+      await beforeQuit?.call().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+  }
+
+  Future<void> _destroyTray() async {
+    if (_ownTray) {
+      _ownTray = false;
+      await _linuxTray.hide();
+    } else {
+      await trayManager.destroy();
+    }
+  }
+
   DesktopCompanion({
     this.onQuit,
     this.beforeClose,
@@ -45,6 +164,11 @@ class DesktopCompanion extends ChangeNotifier
     _global = GlobalShortcut((token) => toggleQuick(activationToken: token));
     _global.onDescription = (label) {
       shortcutLabel = label;
+      _notify();
+    };
+    _global.onAjan = (token) => showJarvis(activationToken: token);
+    _global.onAjanDescription = (label) {
+      ajanShortcutLabel = label;
       _notify();
     };
     windowManager.addListener(this);
@@ -93,6 +217,12 @@ class DesktopCompanion extends ChangeNotifier
         shortcut = FolioShortcut(key: key, modifiers: mods & 15);
         shortcutLabel = shortcut.label;
       }
+      final ajanKey = data['ajan_key'] as String? ?? 'j';
+      final ajanMods = data['ajan_modifiers'] as int? ?? 3;
+      if (RegExp(r'^(space|[a-z0-9]|F([1-9]|1[0-2]))$').hasMatch(ajanKey) &&
+          ajanMods & 11 != 0) {
+        ajanShortcut = FolioShortcut(key: ajanKey, modifiers: ajanMods & 15);
+      }
       if (data['enabled'] == true) await configure(true, persist: false);
     } on FileSystemException {
       /* Optional until explicitly enabled. */
@@ -140,7 +270,23 @@ class DesktopCompanion extends ChangeNotifier
       shortcutLabel = shortcut.label;
       await _global.unregister();
       shortcutReady = false;
-      if (value) {
+      var own = false;
+      if (value && Platform.isLinux && !_ownTray) {
+        try {
+          await _linuxTray.show(
+            asset: 'assets/branding/lifeos_folio.png',
+            tooltip: _tooltip,
+            items: _menuItems,
+            dot: _ajanWake == true,
+          );
+          own = _ownTray = true;
+        } catch (_) {
+          // No StatusNotifierWatcher: appindicator's tray below.
+        }
+      } else if (value && _ownTray) {
+        own = true;
+      }
+      if (value && !own) {
         await trayManager.setIcon(
           Platform.isWindows
               ? 'assets/branding/folio_tray.ico'
@@ -149,19 +295,12 @@ class DesktopCompanion extends ChangeNotifier
         if (!Platform.isLinux) {
           await trayManager.setToolTip('LifeOS Folio · Hızlı arama');
         }
-        await trayManager.setContextMenu(
-          Menu(
-            items: [
-              MenuItem(key: 'search', label: 'Hızlı arama'),
-              MenuItem(key: 'open', label: 'LifeOS Folio’yu aç'),
-              MenuItem.separator(),
-              MenuItem(key: 'quit', label: 'Tamamen çık'),
-            ],
-          ),
-        );
+        await trayManager.setContextMenu(_trayMenu);
+      }
+      if (value) {
         trayReady = await _trayHostAvailable();
         try {
-          shortcutLabel = await _global.register(shortcut);
+          shortcutLabel = await _global.register(shortcut, ajan: ajanShortcut);
           shortcutReady = true;
         } catch (e) {
           error = _global.wayland
@@ -173,7 +312,7 @@ class DesktopCompanion extends ChangeNotifier
               '${error == null ? '' : '$error\n'}Bu oturumda sistem tepsisi görünmüyor. GNOME’da AppIndicator desteği gerekir.';
         }
       } else {
-        await trayManager.destroy();
+        await _destroyTray();
         trayReady = false;
       }
       // Native close always passes through the unsaved-document guard. Only
@@ -182,7 +321,14 @@ class DesktopCompanion extends ChangeNotifier
       if (persist) {
         await replaceFileIfChanged(
           await _settings,
-          utf8.encode(jsonEncode({'enabled': enabled, ...shortcut.toMap()})),
+          utf8.encode(
+            jsonEncode({
+              'enabled': enabled,
+              ...shortcut.toMap(),
+              'ajan_key': ajanShortcut.key,
+              'ajan_modifiers': ajanShortcut.modifiers,
+            }),
+          ),
         );
       }
     } catch (e) {
@@ -190,7 +336,7 @@ class DesktopCompanion extends ChangeNotifier
       enabled = false;
       await _global.unregister();
       try {
-        await trayManager.destroy();
+        await _destroyTray();
         await windowManager.setPreventClose(true);
       } catch (_) {}
     } finally {
@@ -215,12 +361,24 @@ class DesktopCompanion extends ChangeNotifier
     } catch (_) {}
   }
 
+  /// The palette's window: its card edge to edge. A margin for a shadow
+  /// showed as a band around it (22 Kasım 2026).
+  static const paletteWindow = Size(720, 540);
+
+  /// Its title while it is the palette: KWin centres it by this.
+  static const paletteTitle = 'Folio hızlı arama';
+
   Future<void> toggleQuick({String? activationToken}) async {
     if (_switching || _disposed || _quitting) return;
     if (quick && await windowManager.isVisible()) {
       await dismiss();
       return;
     }
+    await _openQuick(activationToken);
+  }
+
+  /// The quick window from the main window or from hidden: the palette.
+  Future<void> _openQuick(String? activationToken) async {
     _switching = true;
     try {
       _returnToMain = !quick && await windowManager.isVisible();
@@ -251,15 +409,31 @@ class DesktopCompanion extends ChangeNotifier
       }
       if (await windowManager.isMaximized()) await windowManager.unmaximize();
       await windowManager.setMinimumSize(const Size(560, 420));
-      await windowManager.setSize(const Size(740, 580));
       await windowManager.setSkipTaskbar(true);
+      await windowManager.setSize(paletteWindow);
+      await KwinPaletteRule.ensure(paletteTitle);
+      await windowManager.setTitle(paletteTitle);
       await windowManager.center();
       quick = true;
+      blank = false;
       _notify();
       // A hidden GTK window does not produce frames. Present before waiting
       // for any paint; awaiting endOfFrame here would leave the app hidden.
       await _present(activationToken);
-      await windowManager.setSize(const Size(740, 580));
+      // Centred by KWin as soon as it has the palette's size.
+      unawaited(KwinPaletteRule.center(paletteTitle, size: paletteWindow));
+      // Started cold, the runner's maximize (or a full screen left by the
+      // last session) lands only once shown: undone here, or the palette
+      // fills the screen (21 Kasım 2026).
+      if (await windowManager.isFullScreen()) {
+        await windowManager.setFullScreen(false);
+        await _settled(() async => !await windowManager.isFullScreen());
+      }
+      if (await windowManager.isMaximized()) {
+        await windowManager.unmaximize();
+        await _settled(() async => !await windowManager.isMaximized());
+      }
+      await windowManager.setSize(paletteWindow);
       await windowManager.center();
     } catch (e) {
       error = 'Hızlı arama açılamadı: $e';
@@ -281,6 +455,13 @@ class DesktopCompanion extends ChangeNotifier
     _switching = true;
     try {
       if (quick) {
+        await windowManager.setTitle('LifeOS Folio');
+        // Out of the palette's full screen while still shown: a hidden
+        // window's is not changed on Wayland (KWin).
+        if (await windowManager.isFullScreen()) {
+          await windowManager.setFullScreen(false);
+          await _settled(() async => !await windowManager.isFullScreen());
+        }
         await windowManager.hide();
         quick = false;
         _notify();
@@ -302,8 +483,22 @@ class DesktopCompanion extends ChangeNotifier
     }
   }
 
+  /// Folio Ajan: from the tray, its shortcut or the palette's button. It
+  /// is a program of its own (lifeos_ajan, 22 Kasım 2026); the palette
+  /// goes as it opens.
+  Future<void> showJarvis({String? activationToken}) async {
+    if (_disposed || _quitting) return;
+    if (quick && await windowManager.isVisible()) await dismiss();
+    await AjanBridge.openAjan(token: activationToken);
+  }
+
   Future<void> dismiss() async {
     if (_switching) return;
+    // Nothing drawn from here on: neither the palette while full screen
+    // ends, nor, next time the window is shown, as its last frame.
+    blank = true;
+    _notify();
+    await _drawn();
     if (_returnToMain) {
       await showMain(showHome: false);
       return;
@@ -323,7 +518,8 @@ class DesktopCompanion extends ChangeNotifier
       }
       _quitting = true;
       await _global.unregister();
-      await trayManager.destroy();
+      await _destroyTray();
+      await _letGo();
       onQuit?.call();
       await windowManager.setPreventClose(false);
       await windowManager.destroy();
@@ -350,7 +546,8 @@ class DesktopCompanion extends ChangeNotifier
       await windowSession?.save();
       _quitting = true;
       await _global.unregister();
-      await trayManager.destroy();
+      await _destroyTray();
+      await _letGo();
       onQuit?.call();
       return true;
     } finally {
@@ -372,10 +569,16 @@ class DesktopCompanion extends ChangeNotifier
   @override
   void onTrayIconRightMouseDown() => trayManager.popUpContextMenu();
   @override
-  void onTrayMenuItemClick(MenuItem menuItem) {
-    switch (menuItem.key) {
+  void onTrayMenuItemClick(MenuItem menuItem) => _menu(menuItem.key ?? '');
+
+  void _menu(String key) {
+    switch (key) {
       case 'search':
         toggleQuick();
+      case 'jarvis':
+        showJarvis();
+      case 'ajan-dinle':
+        onAjanWake?.call();
       case 'open':
         showMain();
       case 'quit':

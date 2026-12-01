@@ -65,6 +65,7 @@ abstract final class DocModelJson {
     if (b.hanging != 0) 'hanging': b.hanging,
     if (b.spacingBefore != 0) 'before': b.spacingBefore,
     if (b.spacingAfter != 0) 'after': b.spacingAfter,
+    if (b.pageBreakBefore) 'break': true,
     'style': ?b.styleName,
     'tabs': ?b.tabSet,
     'line': ?b.lineSpacing,
@@ -92,6 +93,7 @@ abstract final class DocModelJson {
     'size': ?s.fontSize,
     'color': ?s.color,
     'background': ?s.background,
+    'link': ?s.link,
   };
 
   static Map<String, Object?> _table(DocTable t) => {
@@ -145,6 +147,7 @@ abstract final class DocModelJson {
       hanging: _number(json['hanging']) ?? 0,
       spacingBefore: _number(json['before']) ?? 0,
       spacingAfter: _number(json['after']) ?? 0,
+      pageBreakBefore: json['break'] == true,
       styleName: _string(json['style']),
       tabSet: _string(json['tabs']),
       lineSpacing: _number(json['line']),
@@ -179,6 +182,7 @@ abstract final class DocModelJson {
       fontSize: _number(json['size']),
       color: _color(json['color']),
       background: _color(json['background']),
+      link: _string(json['link']),
     );
   }
 

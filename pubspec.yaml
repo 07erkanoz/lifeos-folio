@@ -2,7 +2,7 @@ name: evrak_convert
 description: "LifeOS Folio — belge ve görsel önizleme, dönüştürme ve arşivleme"
 publish_to: 'none'
 
-version: 1.7.4+17
+version: 1.8.6+46
 
 environment:
   sdk: ^3.13.2
@@ -43,6 +43,7 @@ dependencies:
   sqlite3_flutter_libs: 0.5.42
   watcher: ^1.2.1
   window_manager: ^0.5.1
+  screen_retriever: ^0.2.0
   tray_manager: 0.5.3
   dbus: ^0.7.15
   url_launcher: ^6.3.2
@@ -62,6 +63,7 @@ dependencies:
   bonsoir: ^7.1.5
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.4.2
+  flutter_webrtc: ^1.6.3
 
 # flutter_quill has no way to give one paragraph its own indents and spacing,
 # which every Word and UYAP document does. The patched copy adds exactly that;
@@ -69,6 +71,9 @@ dependencies:
 dependency_overrides:
   flutter_quill:
     path: third_party/flutter_quill
+  # Windows: a failed mDNS registration took Folio down (third_party/bonsoir_windows/FOLIO.md).
+  bonsoir_windows:
+    path: third_party/bonsoir_windows
 
 hooks:
   user_defines:
@@ -89,6 +94,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # LifeOS Ofis's translations (l10n.yaml).
+  generate: true
   assets:
     - assets/legal/
     - assets/mevzuat/laws.json
@@ -96,8 +103,12 @@ flutter:
     - assets/mevzuat/courts.json
     - assets/mevzuat/karar_kaliplari.json
     - assets/mevzuat/faiz.json
+    - assets/mevzuat/rehber.json
+    - assets/mevzuat/ceza_tablosu.json
+    - assets/mevzuat/dogrulanmis.json
     - assets/sozluk/terms.json
     - assets/ses/okuma.json
+    - assets/ses/silero_vad.onnx
     - assets/buro/gorev_sablonlari.json
     - assets/mevzuat/mevzuat-chain.pem
     - fonts/pdf/
@@ -117,6 +128,12 @@ flutter:
           weight: 600
         - asset: fonts/ui/Inter-Bold.ttf
           weight: 700
+    # Folio Ajan's numbers and tool names (OFL, fonts/mono/JetBrainsMono-OFL.txt).
+    - family: JetBrainsMono
+      fonts:
+        - asset: fonts/mono/JetBrainsMono-Regular.ttf
+        - asset: fonts/mono/JetBrainsMono-Medium.ttf
+          weight: 500
     - family: LiberationSerif
       fonts:
         - asset: fonts/pdf/LiberationSerif-Regular.ttf

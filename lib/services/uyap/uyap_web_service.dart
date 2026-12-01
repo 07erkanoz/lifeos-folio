@@ -311,15 +311,31 @@ class UyapWebService {
     final cancel = Completer<void>();
     _loginCancel = cancel;
     try {
-      onProgress?.call('Adalet E-İmza güvenli oturumu hazırlanıyor');
-      await _loginWait(
-        TrayRecovery.prepare(),
-        cancel,
-        const Duration(seconds: 90),
-        'Adalet E-İmza hazırlığı',
-      );
-      onProgress?.call('Kart ve sertifika okunuyor');
-      var certificate = await _trayCertificate(cancel);
+      // The Adalet E-İmza already running is asked first; it is restarted
+      // only when it does not answer in time or reads no card, as on
+      // Windows: a login need not wait for a fresh one.
+      Map? certificate;
+      if (Platform.isLinux) {
+        onProgress?.call('Kart ve sertifika okunuyor');
+        try {
+          certificate = await _trayCertificate(cancel)
+              .timeout(const Duration(seconds: 12));
+        } on Object {
+          if (cancel.isCompleted) rethrow;
+          certificate = null;
+        }
+      }
+      if (certificate?['certificateId']?.toString().isNotEmpty != true) {
+        onProgress?.call('Adalet E-İmza güvenli oturumu hazırlanıyor');
+        await _loginWait(
+          TrayRecovery.prepare(),
+          cancel,
+          const Duration(seconds: 90),
+          'Adalet E-İmza hazırlığı',
+        );
+        onProgress?.call('Kart ve sertifika okunuyor');
+        certificate = await _trayCertificate(cancel);
+      }
       if (certificate == null && await TrayRecovery.restartOnWindows()) {
         onProgress?.call('Adalet E-İmza kart okuyucuları yeniden tarıyor');
         certificate = await _trayCertificate(cancel);
@@ -637,6 +653,61 @@ class UyapWebService {
     return info is Map ? int.tryParse('${info['level'] ?? ''}') ?? 0 : 0;
   }
 
+  /// Told when one request was answered oddly but the session is alive.
+  static const odd =
+      'UYAP bu isteğe beklenmeyen bir yanıt verdi; oturumunuz açık. Biraz '
+      'sonra yeniden deneyin.';
+
+  /// What the web session did, a line each (uyap-senkron.log).
+  static void Function(String line)? log;
+
+  /// A request answered by a redirect, a 401 or a page where JSON was
+  /// awaited: the session over, or UYAP stumbling on this one request
+  /// (busy, or an error page of its own). Asked of UYAP itself before the
+  /// session is let go of: one odd answer used to end it (16 Kasım 2026).
+  /// True when it is over, and then it is let go of.
+  Future<bool> _sessionEnded(String path, int status) async {
+    final what = status == 200 ? 'bir sayfa' : 'HTTP $status';
+    try {
+      final info = await _getJsonNow('/kullanici_bilgileri.uyap', {
+        'edevleturlparams': 'y',
+      });
+      final level = info is Map
+          ? int.tryParse('${info['level'] ?? ''}') ?? 0
+          : 0;
+      if (level >= 1) {
+        log?.call(
+          'UYAP Web: $path isteğine $what geldi; oturum açık, bağlantı '
+          'korunuyor',
+        );
+        return false;
+      }
+    } on SocketException {
+      log?.call(
+        'UYAP Web: $path isteğine $what geldi; UYAP’a ulaşılamadı, '
+        'bağlantı korunuyor',
+      );
+      return false;
+    } on TimeoutException {
+      log?.call(
+        'UYAP Web: $path isteğine $what geldi; UYAP cevap vermedi, '
+        'bağlantı korunuyor',
+      );
+      return false;
+    } on _PortalDown {
+      log?.call(
+        'UYAP Web: $path isteğine $what geldi; UYAP meşgul, '
+        'bağlantı korunuyor',
+      );
+      return false;
+    } catch (_) {
+      // Answered, and not with a session.
+    }
+    log?.call('UYAP Web: $path isteğine $what geldi; oturum kapanmış');
+    disconnect();
+    return true;
+  }
+
   /// A GET the portal answers in JSON (as text/json), in its turn
   /// ([UyapPace]).
   Future<dynamic> _getJson(String path, Map<String, String> query) => UyapPace
@@ -688,8 +759,10 @@ class UyapWebService {
     if (response.statusCode == 302 ||
         response.statusCode == 401 ||
         data.trimLeft().startsWith('<')) {
-      disconnect();
-      throw StateError('UYAP oturumu sona erdi. Yeniden bağlanın.');
+      if (await _sessionEnded(path, response.statusCode)) {
+        throw StateError('UYAP oturumu sona erdi. Yeniden bağlanın.');
+      }
+      throw StateError(odd);
     }
     if (response.statusCode != 200) {
       throw StateError(uyapStatus('UYAP Web', response.statusCode));
@@ -988,6 +1061,48 @@ class UyapWebService {
         ].toList();
       });
 
+  /// The document kinds UYAP takes a fee or stamp for on [target]
+  /// (`odeme_alinacak_evrak_listesi.ajx`): the portal's own client asks it
+  /// beside the kinds and moves to its payment form for these. Folio pays
+  /// nothing, so they are not sent from here (17 Kasım 2026; banaozel
+  /// 5d7f5e0e). Throws when UYAP does not say: no kind can then be taken
+  /// for free.
+  Future<Set<String>> paidDocumentCodes(UyapCase target) =>
+      _serial(() => _paidCodesNow(target));
+
+  Future<Set<String>> _paidCodesNow(UyapCase target) async {
+    final data = await _post('/odeme_alinacak_evrak_listesi.ajx', {
+      'dosyaId': target.id,
+    });
+    if (data is! List) {
+      throw StateError(
+        'UYAP’tan harç gerektiren evrak türleri okunamadı; gönderim '
+        'yapılmadı.',
+      );
+    }
+    return paidCodesOf(data);
+  }
+
+  /// The codes in UYAP's answer: a flat list of codes, as the portal's
+  /// client reads it (`odemeAlinacakEvrakListesi.includes(e.tur)`), a list
+  /// within it, or records with `turKodu` / `tur`.
+  static Set<String> paidCodesOf(Object? data) {
+    final codes = <String>{};
+    final pending = <Object?>[data];
+    while (pending.isNotEmpty) {
+      final item = pending.removeLast();
+      if (item is List) {
+        pending.addAll(item);
+      } else if (item is Map) {
+        final code = '${item['turKodu'] ?? item['tur'] ?? ''}'.trim();
+        if (code.isNotEmpty) codes.add(code);
+      } else if (item != null && '$item'.trim().isNotEmpty) {
+        codes.add('$item'.trim());
+      }
+    }
+    return codes;
+  }
+
   Future<List<UyapParty>> parties(UyapCase target) => _serial(() async {
     final data = await _post('/dosya_taraf_bilgileri_brd.ajx', {
       'dosyaId': target.id,
@@ -1247,8 +1362,10 @@ class UyapWebService {
     if (response.statusCode == 302 ||
         response.statusCode == 401 ||
         head.startsWith('<')) {
-      disconnect();
-      throw StateError('UYAP oturumu sona erdi. Yeniden bağlanın.');
+      if (await _sessionEnded(path, response.statusCode)) {
+        throw StateError('UYAP oturumu sona erdi. Yeniden bağlanın.');
+      }
+      throw StateError(odd);
     }
     if (head.startsWith('{') || head.startsWith('[')) {
       Object? parsed;
@@ -1283,6 +1400,18 @@ class UyapWebService {
   }) => _serial(() async {
     if (!connected) throw StateError('UYAP web oturumu açık değil.');
     if (files.isEmpty) throw StateError('Gönderilecek evrak yok.');
+    // A kind UYAP takes a fee for goes through its payment form, which
+    // Folio does not fill: sent from here it would arrive unpaid.
+    final paid = await _paidCodesNow(target);
+    for (final file in files) {
+      final kind = file.documentType ?? type;
+      if (paid.contains(kind.code)) {
+        throw StateError(
+          '“${kind.label}” harç ya da ödeme gerektiriyor; Folio ödeme '
+          'yapmadığı için gönderilmedi. Bu evrakı UYAP portalından gönderin.',
+        );
+      }
+    }
     if (files.length - 1 > type.attachmentMax) {
       throw StateError('Ek evrak sayısı UYAP sınırını aşıyor.');
     }
@@ -1402,9 +1531,14 @@ class UyapWebService {
     if (response.statusCode == 302 ||
         response.statusCode == 401 ||
         body.trimLeft().startsWith('<')) {
-      disconnect();
+      if (await _sessionEnded('gönderim', response.statusCode)) {
+        throw StateError(
+          'UYAP oturumu sona erdi; gönderim sonucunu portalda kontrol edin.',
+        );
+      }
       throw StateError(
-        'UYAP oturumu sona erdi; gönderim sonucunu portalda kontrol edin.',
+        'UYAP gönderime beklenmeyen bir yanıt verdi; oturum açık. Gönderim '
+        'sonucunu portalda kontrol edin.',
       );
     }
     if (response.statusCode != 200) {
