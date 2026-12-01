@@ -140,9 +140,79 @@ class KnownDevices {
     final gone = await _loadForgotten();
     // Not let back in by another own device's list (the directory).
     if (gone.add(deviceId)) await _saveForgotten(gone);
+    final at = await _loadPlaces();
+    if (at.remove(deviceId) != null) await _savePlaces(at);
     if (devices.remove(deviceId) == null) return;
     await _save(devices);
   }
+
+  /// Where each device was last reached on the network, by id: met there
+  /// again when the network's announcements do not carry (a router that
+  /// drops multicast, a phone whose discovery hears nothing).
+  Future<Map<String, ({String host, int port})>> places() async => {
+    ...await _loadPlaces(),
+  };
+
+  /// [deviceId] reached at [host]:[port]; kept only when it changed.
+  Future<void> place(String deviceId, String host, int port) async {
+    final at = await _loadPlaces();
+    final before = at[deviceId];
+    if (before?.host == host && before?.port == port) return;
+    at[deviceId] = (host: host, port: port);
+    await _savePlaces(at);
+  }
+
+  Map<String, ({String host, int port})>? _places;
+
+  Future<File> _placesFile() async {
+    final file = await _file();
+    return File('${file.path}.adres');
+  }
+
+  Future<Map<String, ({String host, int port})>> _loadPlaces() async {
+    final held = _places;
+    if (held != null) return held;
+    final at = <String, ({String host, int port})>{};
+    try {
+      final file = await _placesFile();
+      if (await file.exists()) {
+        final json = jsonDecode(await file.readAsString());
+        if (json is Map) {
+          for (final e in json.entries) {
+            final v = e.value;
+            if (e.key is String &&
+                v is Map &&
+                v['h'] is String &&
+                v['pt'] is int &&
+                (v['pt'] as int) > 0) {
+              at[e.key as String] = (
+                host: v['h'] as String,
+                port: v['pt'] as int,
+              );
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return _places = at;
+  }
+
+  Future<void> _savePlaces(Map<String, ({String host, int port})> at) =>
+      _saving = _saving
+          .then((_) async {
+            final file = await _placesFile();
+            await file.parent.create(recursive: true);
+            final part = File('${file.path}.part');
+            await part.writeAsString(
+              jsonEncode({
+                for (final e in at.entries)
+                  e.key: {'h': e.value.host, 'pt': e.value.port},
+              }),
+              flush: true,
+            );
+            await part.rename(file.path);
+          })
+          .catchError((Object _) {});
 
   /// Whether the user forgot [deviceId] here: another own device's list
   /// does not bring it back; only a code does.

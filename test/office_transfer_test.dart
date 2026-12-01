@@ -968,6 +968,41 @@ void main() {
     },
   );
 
+  test('paired by QR and never heard announced, Senkron still reaches the computer', () async {
+    final pc = await folio('Av. Deniz Yılmaz', 'masaustu-qr');
+    final phone = await folio('Av. Deniz Yılmaz', 'telefon-qr');
+    final invite = (await pc.inviteByQr(at: ['127.0.0.1']))!;
+    final pairing = (await phone.pairByQr(QrInvite.parse(invite.text)!))!;
+    await until(() => pairing.state == PairingState.done);
+    await until(() => pc.self!.userId == phone.self!.userId);
+    await until(() => phone.ownKnown.isNotEmpty && pc.ownKnown.isNotEmpty);
+    // Discovery (mDNS) heard nothing: neither is on the other's network.
+    expect(phone.ownOnline, isEmpty);
+    final pcDb = PortalDatabase.memory(), phoneDb = PortalDatabase.memory();
+    addTearDown(pcDb.dispose);
+    addTearDown(phoneDb.dispose);
+    for (final (net, db) in [(pc, pcDb), (phone, phoneDb)]) {
+      net.ownParts['ajanda'] = OwnPart(
+        export: () async => db.agendaExport(),
+        merge: (theirs) async => db.agendaMerge(theirs),
+      );
+    }
+    pcDb.saveAgenda(
+      AgendaItem(
+        id: 'q1',
+        kind: 'note',
+        title: 'Keşif tutanağı',
+        updated: DateTime(2026, 11, 2, 9),
+      ),
+    );
+    // "Masaüstümdeki Folio'dan al" and "Şimdi eşitle": at the address the
+    // QR gave, kept from the pairing.
+    await phone.syncOwn();
+    expect([for (final i in phoneDb.agenda()) i.title], ['Keşif tutanağı']);
+    expect(phone.ownOnline.single.deviceId, pc.self!.deviceId);
+    expect(phone.synced.containsKey(pc.self!.deviceId), isTrue);
+  });
+
   test('one person’s devices keep their agenda alike, by proof only', () async {
     final laptop = await folio('Av. Deniz Yılmaz', 'dizustu2');
     final phone = await folio('Av. Deniz Yılmaz', 'telefon2');

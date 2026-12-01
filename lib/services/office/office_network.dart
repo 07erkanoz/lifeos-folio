@@ -1474,10 +1474,112 @@ class OfficeNetwork extends ChangeNotifier {
     }
   }
 
-  /// "Şimdi eşitle": with each of the person's own devices on the network.
+  /// "Şimdi eşitle": with each of the person's own devices on the network,
+  /// those not heard announced tried first where they were last reached.
   Future<void> syncOwn() async {
+    await _reachOwn();
     for (final peer in ownOnline) {
       await _syncOwnWith(peer, now: true);
+    }
+  }
+
+  /// Own devices reached at their kept address rather than heard announced.
+  final _byAddress = <String>{};
+
+  /// Where each device was last reached (KnownDevices.places).
+  Map<String, ({String host, int port})> _places = {};
+
+  /// [deviceId], one of the person's own, reached at [host]:[port]: kept,
+  /// that it is met there again should the network not announce it.
+  Future<void> _rememberPlace(String deviceId, String host, int port) async {
+    // A link-local address is good only on the interface it was heard on.
+    if (port <= 0 || host.toLowerCase().startsWith('fe80')) return;
+    final before = _places[deviceId];
+    if (before?.host == host && before?.port == port) return;
+    _places[deviceId] = (host: host, port: port);
+    await _known.place(deviceId, host, port);
+  }
+
+  bool _reaching = false;
+
+  /// The person's own devices the network does not announce, tried where
+  /// they were last reached (_places): one that answers is taken as found,
+  /// and brought up to date as one heard; one reached so before and not
+  /// answering now is gone. Discovery (mDNS) alone left a phone and its
+  /// computer strangers wherever multicast does not carry, and Senkron did
+  /// nothing at all.
+  Future<void> _reachOwn() async {
+    if (!_joined || _identity == null || _reaching) return;
+    _reaching = true;
+    try {
+      for (final d in ownKnown) {
+        if (_forgotten.contains(d.deviceId)) continue;
+        final heard = _peers[d.deviceId];
+        final byAddress = _byAddress.contains(d.deviceId);
+        if (heard != null && heard.online && !byAddress) continue;
+        // Said gone by the network a moment ago: believed for a while.
+        final gone = heard?.lastSeen;
+        if (heard != null &&
+            !heard.online &&
+            gone != null &&
+            DateTime.now().difference(gone) < const Duration(minutes: 2)) {
+          continue;
+        }
+        final at = _places[d.deviceId];
+        if (at == null) continue;
+        if (await _answers(at.host, at.port)) {
+          if (byAddress && heard != null && heard.online) continue;
+          _byAddress.add(d.deviceId);
+          _found(
+            OfficePeer(
+              deviceId: d.deviceId,
+              userId: d.userId,
+              name: d.name,
+              device: d.device,
+              platform: d.platform,
+              host: at.host,
+              port: at.port,
+            ),
+          );
+        } else if (_byAddress.remove(d.deviceId)) {
+          _lost(d.deviceId);
+        }
+      }
+    } catch (_) {
+    } finally {
+      _reaching = false;
+    }
+  }
+
+  /// Whether something listens at [host]:[port], within a few seconds.
+  static Future<bool> _answers(String host, int port) async {
+    try {
+      final probe = await Socket.connect(
+        host,
+        port,
+        timeout: const Duration(seconds: 3),
+      );
+      probe.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Now and then, while Folio is open: own devices reached by address
+  /// are kept alike as a heard one is when it comes back, since no
+  /// announcement says when they do.
+  Future<void> _keepOwnByAddress() async {
+    await _reachOwn();
+    for (final id in _byAddress.toList()) {
+      final peer = _peers[id];
+      final last = _ownLast[id];
+      if (peer == null || !peer.online) continue;
+      if (last != null &&
+          DateTime.now().difference(last) < const Duration(minutes: 2)) {
+        continue;
+      }
+      await _syncOwnWith(peer);
     }
   }
 
@@ -1644,7 +1746,23 @@ class OfficeNetwork extends ChangeNotifier {
   /// it is: what a first sync shows as it goes.
   Stream<({String part, bool done})> get ownMerging => _ownMerging.stream;
 
-  Future<void> _syncOwnWith(OfficePeer peer, {bool now = false}) async {
+  /// The Senkron going on with each own device: one at a time with each,
+  /// another asked meanwhile waits for it rather than racing it.
+  final _owning = <String, Future<void>>{};
+
+  Future<void> _syncOwnWith(OfficePeer peer, {bool now = false}) {
+    final going = _owning[peer.deviceId];
+    if (going != null) return going;
+    late final Future<void> run;
+    run = _syncOwnOnce(peer, now: now).whenComplete(() {
+      if (identical(_owning[peer.deviceId], run)) {
+        _owning.remove(peer.deviceId);
+      }
+    });
+    return _owning[peer.deviceId] = run;
+  }
+
+  Future<void> _syncOwnOnce(OfficePeer peer, {bool now = false}) async {
     final identity = _identity, host = peer.host;
     if (identity == null || host == null || ownParts.isEmpty) return;
     // Seen again and again on the network: not every time.
@@ -2789,6 +2907,11 @@ class OfficeNetwork extends ChangeNotifier {
       final other = pairing.other;
       if (other == null) return;
       _ownConsent.add(other.deviceId);
+      // Where it was reached: met there again though never announced.
+      final host = other.host;
+      if (host != null && other.port > 0) {
+        unawaited(_rememberPlace(other.deviceId, host, other.port));
+      }
       // Over the relay the key goes over the pairing's own line.
       if (pairing.keepLink) return;
       unawaited(
@@ -3780,6 +3903,7 @@ class OfficeNetwork extends ChangeNotifier {
   Future<void> _loadKnown() async {
     _forgotten = await _known.forgottenIds();
     _knownDevices = {for (final d in await _known.all()) d.deviceId: d};
+    _places = await _known.places();
   }
 
   /// The one port Folio listens on, so that a firewall needs one rule
@@ -4098,6 +4222,10 @@ class OfficeNetwork extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Why this Folio could not announce itself or look for the others on
+  /// the network (mDNS) at its last joining; null when it could.
+  String? discoveryError;
+
   /// Announces this Folio and starts looking for the others.
   Future<void> join({bool remember = true}) {
     if (remember) _quiet = false;
@@ -4114,6 +4242,7 @@ class OfficeNetwork extends ChangeNotifier {
     }
     _starting = true;
     _error = null;
+    discoveryError = null;
     if (kDebugMode) debugPrint('Büro ağı: katılıyor');
     notifyListeners();
     try {
@@ -4130,14 +4259,29 @@ class OfficeNetwork extends ChangeNotifier {
       _server!.listen(_opened);
       _self = await _describe(_identity!, _server!.port);
       OfficeChannel.me = _about(_self!);
-      await _announce(_self!);
-      await _look();
+      // Announcing and looking (mDNS: avahi on Linux, NSD on Android) may
+      // fail where the system's service is off or the network drops
+      // multicast. Not the end of joining: the QR and the addresses kept
+      // reach one's own devices without them.
+      try {
+        await _announce(_self!).timeout(const Duration(seconds: 10));
+      } catch (e) {
+        discoveryError = '$e';
+        unawaited(RemoteLog.note('ağ duyurusu açılamadı: $e'));
+      }
+      try {
+        await _look().timeout(const Duration(seconds: 10));
+      } catch (e) {
+        discoveryError = '$e';
+        unawaited(RemoteLog.note('ağ taraması açılamadı: $e'));
+      }
       _joined = true;
       _retryTimer?.cancel();
-      _retryTimer = Timer.periodic(
-        const Duration(seconds: 45),
-        (_) => unawaited(_retryPending()),
-      );
+      _retryTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+        unawaited(_retryPending());
+        unawaited(_keepOwnByAddress());
+      });
+      unawaited(_keepOwnByAddress());
       if (remember || _rememberWhenJoined) {
         _quiet = false;
         await _remember(true);
@@ -4256,7 +4400,10 @@ class OfficeNetwork extends ChangeNotifier {
           host: service.hostAddresses.firstOrNull ?? service.hostname,
           port: service.port,
         );
-        if (heard != null) _found(heard);
+        if (heard != null) {
+          _byAddress.remove(heard.deviceId);
+          _found(heard);
+        }
       case BonsoirDiscoveryServiceLostEvent(:final service):
         _lost(
           service.attributes['id'] ?? service.name.replaceFirst('folio-', ''),
@@ -4299,6 +4446,7 @@ class OfficeNetwork extends ChangeNotifier {
       );
     }
     if (peer.host != null && peer.userId == _identity?.userId) {
+      unawaited(_rememberPlace(peer.deviceId, peer.host!, peer.port));
       unawaited(_syncOwnWith(peer));
     }
   }
@@ -4315,6 +4463,7 @@ class OfficeNetwork extends ChangeNotifier {
   Future<void> _close() async {
     _retryTimer?.cancel();
     _retryTimer = null;
+    _byAddress.clear();
     await _events?.cancel();
     _events = null;
     try {

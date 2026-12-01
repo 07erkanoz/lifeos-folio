@@ -18,6 +18,7 @@ import '../office/office_pairing_dialog.dart';
 import '../office/qr_pairing.dart';
 import '../office/remote_pairing.dart';
 import '../widgets/drop_zone.dart';
+import '../widgets/notice.dart';
 import '../portfolio/portfolio_rows.dart' show clockText, dayText;
 
 /// Senkron (docs/design, the approved mock): the person's own devices and
@@ -83,7 +84,21 @@ class _SyncPageState extends State<SyncPage> {
   Future<void> _now() async {
     setState(() => _syncing = true);
     await _net.syncOwn();
-    if (mounted) setState(() => _syncing = false);
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    // Nothing reached: said, rather than the button doing nothing.
+    if (_net.ownKnown.isNotEmpty &&
+        _net.ownOnline.isEmpty &&
+        !OwnRemote.instance.running) {
+      showNotice(
+        context,
+        'Cihazlarınıza ulaşılamadı',
+        detail:
+            'İki cihaz aynı Wi‑Fi ağında olmalı ve bilgisayarda Folio açık '
+            'kalmalı. Windows’ta güvenlik duvarı Folio’ya izin vermeli.',
+        kind: NoticeKind.error,
+      );
+    }
   }
 
   @override
