@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -276,6 +277,10 @@ void main() {
       expect(done(), isTrue);
     }
 
+    // Opened on its Bu ağda side, the dialog joins the network for the
+    // document; invitable, as it is unless turned off, Folio stays on it
+    // (OfficeNetwork.resume), its retries' timer with it: left at the end.
+    final net = network();
     final host = LiveShareHost(
       title: 'Kira sözleşmesi',
       snapshot: () => (
@@ -283,7 +288,7 @@ void main() {
         blocks: const [],
       ),
       blockCount: () => 0,
-      network: network(),
+      network: net,
       apply: (_) => true,
     );
     LiveSession? joined;
@@ -293,7 +298,9 @@ void main() {
           body: Builder(
             builder: (context) => Row(
               children: [
-                Expanded(child: LiveShareDialog(host: host)),
+                Expanded(
+                  child: LiveShareDialog(host: host, network: net),
+                ),
                 Expanded(
                   child: Center(
                     child: TextButton(
@@ -365,6 +372,9 @@ void main() {
     await tester.runAsync(host.close);
     await ready(() => joined!.ended);
     await tester.pumpWidget(const SizedBox());
+    var left = false;
+    unawaited(net.leave().then((_) => left = true));
+    await ready(() => left);
     // Their timers (answers waited for, beats) run out.
     await tester.pump(const Duration(minutes: 20));
   });
