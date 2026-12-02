@@ -145,7 +145,59 @@ class AiThought extends AiEvent {
 class AiWriting extends AiEvent {
   const AiWriting(this.text, {this.restart = false});
   final String text;
+
+  /// A new message of the program's begins: what follows is a paragraph
+  /// apart from what it wrote before.
   final bool restart;
+}
+
+/// All that a program writes to the lawyer in one turn, every step of it:
+/// what it writes between its tools is part of the answer, as it is in the
+/// program's own window, a paragraph apart. The program's result is only its
+/// last message; the analysis written before a closing tool (atif_dogrula,
+/// taslak_oner) would otherwise be lost to the lawyer.
+class AiSpoken {
+  final _text = StringBuffer();
+  var _apart = false;
+
+  bool get isEmpty => _text.isEmpty;
+  bool get isNotEmpty => _text.isNotEmpty;
+
+  void hear(AiWriting e) {
+    if (e.restart && _text.isNotEmpty) _apart = true;
+    if (e.text.isEmpty) return;
+    var text = e.text;
+    if (_apart) {
+      // The blank line only once new text comes: steps of tools alone
+      // leave no empty lines behind.
+      _apart = false;
+      final now = _text.toString();
+      final ends = RegExp(r'\n*$').stringMatch(now)!.length;
+      if (ends < 2) _text.write('\n' * (2 - ends));
+      text = text.replaceFirst(RegExp(r'^\n+'), '');
+    }
+    _text.write(text);
+  }
+
+  void clear() {
+    _text.clear();
+    _apart = false;
+  }
+
+  /// The answer: all it wrote, when that ends in [last], the program's own
+  /// final message; else [last] (it wrote some of it elsewhere).
+  String answer(String last) {
+    final whole = _text.toString().trim();
+    final end = last.trim();
+    if (end.isEmpty) return whole;
+    String same(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
+    return whole.length > end.length && same(whole).endsWith(same(end))
+        ? whole
+        : end;
+  }
+
+  @override
+  String toString() => _text.toString();
 }
 
 /// A program on the phone (Atölye) asks before it uses a tool of its own:
@@ -286,7 +338,13 @@ abstract final class AiEvents {
             done: true,
           ),
         ];
-      case ('item.completed', 'agent_message' || 'reasoning'):
+      case ('item.completed', 'agent_message'):
+        // Each of its messages part of the answer, the last one too.
+        final text = '${item['text'] ?? ''}'.trim();
+        return text.isEmpty
+            ? const []
+            : [const AiWriting('', restart: true), AiWriting(text)];
+      case ('item.completed', 'reasoning'):
         final text = '${item['text'] ?? ''}'.trim();
         return text.isEmpty ? const [] : [AiThought('$text\n\n')];
     }

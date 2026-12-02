@@ -31,6 +31,20 @@ export 'ai_prompts.dart';
 /// the lawyer's own subscription. Folio runs them itself, with no terminal:
 /// read-only, every tool turned off, in an empty folder, given only the text
 /// Folio took out of the document the lawyer chose.
+/// A tier's effort as each program takes it: the deep tier is the most
+/// each accepts (Claude max, Codex xhigh, the rest high).
+extension AiEffort on AiTier {
+  String effortFor(AiProvider provider) => this != AiTier.deep
+      ? effort
+      : switch (provider) {
+          AiProvider.claude ||
+          AiProvider.anthropic ||
+          AiProvider.atolyeClaude => 'max',
+          AiProvider.codex || AiProvider.atolyeCodex => 'xhigh',
+          _ => 'high',
+        };
+}
+
 enum AiProvider {
   claude(
     'claude',
@@ -153,6 +167,8 @@ enum AiProvider {
 
   /// The model each tier runs, unless the lawyer chose another.
   String defaultModel(AiTier tier) => switch ((this, tier)) {
+    // The strong tier's model, thinking longer.
+    (_, AiTier.deep) => defaultModel(AiTier.strong),
     (AiProvider.claude, AiTier.normal) => 'sonnet',
     (AiProvider.claude, AiTier.strong) => 'opus',
     (AiProvider.codex, AiTier.normal) => 'gpt-6-luna',
@@ -405,13 +421,24 @@ abstract final class AiAssistant {
       );
       env[key] = searchPath(env).join(';');
       env['NO_COLOR'] = '1';
+      env.addAll(_claude);
       return env;
     }
     env['PATH'] = searchPath(env).join(':');
     // No colours or progress for a reader that is not a terminal.
     env['NO_COLOR'] = '1';
+    env.addAll(_claude);
     return env;
   }
+
+  /// For Claude Code: Folio's tools all before it from the start, not
+  /// looked up one by one (with its own tools off, the search is not
+  /// there); and a long document or decision read whole rather than put
+  /// aside in a file it cannot open.
+  static const _claude = {
+    'ENABLE_TOOL_SEARCH': 'false',
+    'MAX_MCP_OUTPUT_TOKENS': '100000',
+  };
 
   /// LifeOS Mağaza, when this is LifeOS: a missing program is installed
   /// from it rather than its maker's page.
@@ -534,7 +561,7 @@ abstract final class AiAssistant {
       AiPrompts.core,
       if (model != null && model.isNotEmpty) ...['--model', model],
       // The strong tier thinks harder.
-      if (tier != null) ...['--effort', tier.effort],
+      if (tier != null) ...['--effort', tier.effortFor(AiProvider.claude)],
       // Folio's own tools, and no others.
       if (folio != null) ...[
         '--mcp-config',
@@ -615,7 +642,10 @@ abstract final class AiAssistant {
       '-c',
       'model_instructions_file=${jsonEncode(p.join(folder, 'talimat.md'))}',
       if (model != null && model.isNotEmpty) ...['-m', model],
-      if (tier != null) ...['-c', 'model_reasoning_effort="${tier.effort}"'],
+      if (tier != null) ...[
+        '-c',
+        'model_reasoning_effort="${tier.effortFor(AiProvider.codex)}"',
+      ],
       // Folio's own tools. Codex gives a tool's program none of its own
       // surroundings: the display and Folio's folders are passed on.
       if (folio != null) ...[
@@ -663,7 +693,7 @@ abstract final class AiAssistant {
       if (tier != null &&
           !RegExp(r'-(low|medium|high)$').hasMatch(model ?? '')) ...[
         '--effort',
-        tier.effort,
+        tier.effortFor(AiProvider.antigravity),
       ],
       if (model != null && model.isNotEmpty) ...['--model', model],
       if (resume != null) ...['--conversation', resume],
@@ -993,7 +1023,7 @@ abstract final class AiAssistant {
         model: model == null || model.isEmpty
             ? provider.defaultModel(tier ?? AiTier.strong)
             : model,
-        effort: tier?.effort,
+        effort: tier?.effortFor(provider),
         tools: withTools ? here.handle : null,
         onTools: (g) => given = g,
         onSession: (id) => thread?.ids[provider] =
@@ -1555,9 +1585,12 @@ class AiSettings {
   /// Models the lawyer chose, by `<program>.<tier>` (`codex.strong`).
   final Map<String, String> models;
 
-  /// The model [provider] runs for [tier].
-  String modelFor(AiProvider provider, AiTier tier) =>
-      models['${provider.name}.${tier.name}'] ?? provider.defaultModel(tier);
+  /// The model [provider] runs for [tier]; the deep tier's is the strong
+  /// tier's.
+  String modelFor(AiProvider provider, AiTier tier) {
+    final t = tier == AiTier.deep ? AiTier.strong : tier;
+    return models['${provider.name}.${t.name}'] ?? provider.defaultModel(t);
+  }
 
   bool get consented => consentVersion == currentConsent;
 

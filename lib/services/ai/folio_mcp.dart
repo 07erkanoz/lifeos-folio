@@ -82,8 +82,10 @@ class FolioMcp {
 
   static const protocol = '2025-06-18';
 
-  /// A decision's text is given in parts of about this many characters.
-  static const partSize = 7000;
+  /// A decision's text is given in parts of about this many characters:
+  /// most whole, for the program to read the reasoning rather than its
+  /// first page (under the 25k tokens Claude Code takes from a tool).
+  static const partSize = 20000;
 
   /// The command line flag.
   static const flag = '--mcp';

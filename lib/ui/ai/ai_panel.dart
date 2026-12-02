@@ -147,7 +147,7 @@ class _Turn {
   /// what it thought or remarked; the answer as it is being written.
   final steps = <String, AiStep>{};
   final thought = StringBuffer();
-  final live = StringBuffer();
+  final live = AiSpoken();
   final started = DateTime.now();
 
   /// The trace opened or folded by the lawyer; null to follow the work.
@@ -340,9 +340,11 @@ class _AiPanelState extends State<AiPanel> {
           _Turn(
               '${t['soru'] ?? ''}',
               '${t['yazan'] ?? ''}',
-              tier: '${t['yazan'] ?? ''}'.endsWith(AiTier.normal.label)
-                  ? AiTier.normal
-                  : AiTier.strong,
+              tier: switch ('${t['yazan'] ?? ''}') {
+                final by when by.endsWith(AiTier.normal.label) => AiTier.normal,
+                final by when by.endsWith(AiTier.deep.label) => AiTier.deep,
+                _ => AiTier.strong,
+              },
             )
             ..answer = '${t['cevap'] ?? ''}'
             ..seconds = (t['sure'] as num?)?.toInt()
@@ -647,6 +649,8 @@ class _AiPanelState extends State<AiPanel> {
         } else {
           answer = await asking(full: true);
         }
+        // Its result is only its last message: the answer is all it wrote.
+        answer = turn.live.answer(answer);
         // Folio's own check before the lawyer sees it (AnswerAudit): what
         // it finds is said to the program, which writes the answer again.
         if (tools && !cancel.isCompleted) {
@@ -683,7 +687,19 @@ class _AiPanelState extends State<AiPanel> {
               cancel: cancel.future,
               thread: thread,
             );
-            if (again.trim().isNotEmpty) answer = again;
+            final fixed = turn.live.answer(again);
+            if (!AnswerAudit.keeps(answer, fixed)) {
+              // Shorter by far: the first stays, what was found is said.
+              turn.notes.add(
+                [
+                  'Folio cevapta şunları buldu; düzeltilmiş cevap çok kısa '
+                      'kaldığı için ilk cevap gösteriliyor:',
+                  for (final f in audit.found) f,
+                ].join('\n'),
+              );
+              break;
+            }
+            answer = fixed;
             rounds++;
           }
           turn.auditing = false;
@@ -2238,15 +2254,9 @@ class _AiPanelState extends State<AiPanel> {
         turn.approvals.add(e);
       case AiApprovalClosed(:final id):
         turn.approvals.removeWhere((a) => a.id == id);
-      case AiWriting(:final text, :final restart):
-        if (restart) {
-          // What it said before calling a tool was a remark on the way.
-          if (turn.live.isNotEmpty) {
-            turn.thought.write('${turn.live}\n\n');
-          }
-          turn.live.clear();
-        }
-        turn.live.write(text);
+      case AiWriting():
+        // What it writes between its tools is part of the answer.
+        turn.live.hear(e);
     }
     if (_drawing) return;
     _drawing = true;
@@ -3519,7 +3529,7 @@ class _AiPanelState extends State<AiPanel> {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final tier in const [AiTier.strong, AiTier.normal])
+        for (final tier in const [AiTier.deep, AiTier.strong, AiTier.normal])
           Tooltip(
             message: tier.detail,
             child: InkWell(

@@ -83,6 +83,36 @@ void main() {
     expect(events, hasLength(6));
   });
 
+  group('AiSpoken: all it wrote in the turn is the answer', () {
+    test('remarks before its tools stay, a paragraph apart, once', () {
+      final s = AiSpoken()
+        ..hear(const AiWriting('', restart: true))
+        ..hear(const AiWriting('Olayı inceleyelim.'))
+        ..hear(const AiWriting(' Kira bedeli ödenmemiş.'))
+        // Steps of tools alone: no empty lines piled up.
+        ..hear(const AiWriting('', restart: true))
+        ..hear(const AiWriting('', restart: true))
+        ..hear(const AiWriting('\nSonuç: tahliye istenebilir.'));
+      expect(
+        s.toString(),
+        'Olayı inceleyelim. Kira bedeli ödenmemiş.\n\n'
+        'Sonuç: tahliye istenebilir.',
+      );
+      expect(
+        s.answer('Sonuç:  tahliye istenebilir.\n'),
+        'Olayı inceleyelim. Kira bedeli ödenmemiş.\n\n'
+        'Sonuç: tahliye istenebilir.',
+      );
+    });
+
+    test('its own result kept when what it wrote does not end in it', () {
+      final s = AiSpoken()..hear(const AiWriting('Başka bir metin.'));
+      expect(s.answer('Asıl cevap.'), 'Asıl cevap.');
+      expect(AiSpoken().answer(' Yalnız sonuç. '), 'Yalnız sonuç.');
+      expect(s.answer(''), 'Başka bir metin.');
+    });
+  });
+
   test('Codex and Antigravity: Folio\'s tools started and done, a remark '
       'on the way', () {
     final codex = [
@@ -116,9 +146,10 @@ void main() {
         }),
       ),
     ];
-    expect((codex[0] as AiThought).text, contains('Maddeyi arayacağım.'));
-    expect((codex[1] as AiStep).label, 'Ajanda okunuyor');
-    expect((codex[2] as AiStep).label, 'Ajanda okundu');
+    expect((codex[0] as AiWriting).restart, isTrue);
+    expect((codex[1] as AiWriting).text, 'Maddeyi arayacağım.');
+    expect((codex[2] as AiStep).label, 'Ajanda okunuyor');
+    expect((codex[3] as AiStep).label, 'Ajanda okundu');
 
     final agy = AiEvents.antigravity(
       line({

@@ -65,7 +65,7 @@ class FolioExternalTools {
   }
 
   /// A document's text is given in parts of about this many characters.
-  static const partSize = 7000;
+  static const partSize = 20000;
 
   static const _reads = {
     'readOnlyHint': true,

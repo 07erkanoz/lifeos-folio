@@ -118,7 +118,7 @@ abstract final class GroqChat {
   static const lastSteps = 2;
 
   /// A tool's answer is cut to this many characters.
-  static const toolText = 30000;
+  static const toolText = 50000;
 
   /// The conversation's earlier tool answers are shortened past this many
   /// characters all told (about 3.3 a token: well inside 131k tokens).
@@ -494,7 +494,9 @@ abstract final class GroqChat {
           'messages': last && functions.isNotEmpty
               ? writingOnly(messages)
               : messages,
-          'reasoning_effort': (tier ?? AiTier.normal).effort,
+          'reasoning_effort': (tier ?? AiTier.normal).effortFor(
+            service.provider,
+          ),
           // OpenAI's reasoning models take no temperature but their own.
           if (service != ApiService.openai) 'temperature': 1,
           // The same chat's requests share a prefix (rules, tools, what was
@@ -556,7 +558,10 @@ abstract final class GroqChat {
           'content': message['content'],
           'tool_calls': asked,
         });
-        if (content.trim().isNotEmpty) onEvent?.call(AiThought(content.trim()));
+        // What it writes before its tools is part of the answer.
+        if (content.trim().isNotEmpty) {
+          onEvent?.call(AiWriting(content.trim(), restart: true));
+        }
         for (final c in asked) {
           final fn = Map<String, Object?>.from(c['function'] as Map? ?? {});
           final callId = '${c['id'] ?? 'c${calls++}'}';

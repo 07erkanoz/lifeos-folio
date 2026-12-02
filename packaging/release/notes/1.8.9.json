@@ -1,0 +1,8 @@
+{
+  "tr": "Yapay zekâ asistanı daha derin ve eksiksiz cevap verir: araç kullanırken yazdığı değerlendirme artık “Düşünme”nin içinde kaybolmaz, cevabın parçası olarak görünür (Claude, Codex, API anahtarıyla bağlanan servisler ve Atölye). Uzun evrak ve kararlar parça parça değil, çok daha büyük bölümler halinde okunur. Folio'nun atıf denetimi cevabı kısaltamaz; düzeltilmiş cevap çok kısa kalırsa ilk cevap gösterilir ve bulunan sorunlar not olarak yazılır. Asistanın yöntemi genişletildi: strateji sorularında bütün yollar ve süreleri, kararın ya da raporun dosyanın diğer evraklarıyla karşılaştırılması, içtihat değişikliği ve evrak atıfları. Sohbette yeni “Derin” kademe: zor analiz ve stratejide model en uzun düşünür.",
+  "en": "The AI assistant answers more thoroughly: what it writes while using tools no longer disappears into “Thinking” but is part of the answer (Claude, Codex, services connected with an API key, and Atölye). Long documents and decisions are read in much larger parts. Folio's citation check can no longer shorten an answer; if the corrected answer comes back far shorter, the first one is shown with the problems found as a note. The assistant's method was extended: every route and its deadline in strategy questions, a decision or report weighed against the case's other documents, changes in case law, and document citations. A new “Deep” tier in the chat: the model thinks longest for hard analysis and strategy.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.9: yapay zekâ asistanı iyileştirmeleri.",
+    "en": "LifeOS Ofis 1.8.9: AI assistant improvements."
+  }
+}

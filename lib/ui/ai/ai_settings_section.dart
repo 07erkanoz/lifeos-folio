@@ -370,6 +370,7 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
       key: ValueKey('ai-model-${provider.name}-${tier.name}'),
       icon: switch (tier) {
         AiTier.strong => Icons.workspace_premium_outlined,
+        AiTier.deep => Icons.psychology_outlined,
         AiTier.normal => Icons.bolt_outlined,
         AiTier.light => Icons.speed_outlined,
       },
@@ -530,7 +531,9 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
     if (s.provider == AiProvider.antigravity && s.installed)
       _antigravityTools(),
     if (s.installed)
-      for (final tier in AiTier.values) _model(s.provider, tier),
+      // The deep tier runs the strong tier's model.
+      for (final tier in AiTier.values)
+        if (tier != AiTier.deep) _model(s.provider, tier),
   ];
 
   /// A part of the list's title, written in capitals (Dart's toUpperCase

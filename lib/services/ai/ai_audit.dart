@@ -6,7 +6,8 @@ import 'folio_mcp.dart';
 /// and decision the answer cites is looked up: one that does not exist, or
 /// is repealed, must go; a vote said wrong is put right; a sentence
 /// reckoned without Folio's engine is reckoned with it. What it finds is
-/// said to the program, which writes its answer again. An article cited
+/// said to the program, which writes its answer again, whole; a rewrite
+/// that comes back much shorter is not taken (see [keeps]). An article cited
 /// without being read is not sent back for that alone: the rule to read
 /// first is the program's.
 class AnswerAudit {
@@ -19,6 +20,9 @@ class AnswerAudit {
   /// wrong, a sentence reckoned without Folio's engine), not only articles
   /// it rested on unread. Only such a finding is worth a second round.
   bool serious = false;
+
+  /// What the last [feedback] found, as it was said to the program.
+  List<String> found = const [];
 
   /// The most articles Folio reads for one answer.
   static const mostRead = 4;
@@ -34,6 +38,7 @@ class AnswerAudit {
   }) async {
     final problems = <String>[];
     serious = false;
+    found = const [];
     // A sentence reckoned without Folio's engine.
     if (question != null &&
         LegalGuide.asksCrime(question) &&
@@ -84,11 +89,16 @@ class AnswerAudit {
     // lawyer a second and third answer to a simple question
     // (13.11.2026). What does not exist or is repealed is still sent back.
     serious = problems.isNotEmpty;
+    found = List.unmodifiable(problems);
     if (problems.isEmpty) return null;
     return [
       'Folio cevabını avukata göstermeden denetledi.',
       ...problems,
-      'Cevabını baştan, tam olarak yeniden yaz. Dayandığın her madde '
+      // The answer whole again, its depth kept: a rewrite told only "write
+      // it again" came back a third of the length (02.12.2026).
+      'Cevabını yeniden, eksiksiz yaz: ilk cevabının bütün içeriğini, '
+          'derinliğini, gerekçesini ve düzenini koru, kısaltma; yalnız '
+          'yukarıdaki hataları düzelt. Dayandığın her madde '
           'söylediğin şeyi gerçekten söylüyor mu, metne bakarak denetle; '
           'söylemiyorsa o atfı çıkar ve doğru maddeyi araçla bul '
           '(hukuk_rehber, mevzuat_icindekiler, mevzuat_madde). Okumadığın '
@@ -156,6 +166,13 @@ class AnswerAudit {
       'bulunamadı',
     ].any(near.contains);
   }
+
+  /// Whether [again], the answer written after [feedback], takes the place
+  /// of [first]: not when it lost much of it, the analysis cut to fix a
+  /// citation. The lawyer is then told what Folio found instead.
+  static bool keeps(String first, String again) =>
+      again.trim().isNotEmpty &&
+      again.trim().length >= first.trim().length * 0.6;
 
   /// [feedback]'s findings as one short line for the lawyer.
   static String summary(int rounds, int read) => [

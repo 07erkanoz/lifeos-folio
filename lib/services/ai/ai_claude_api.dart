@@ -25,7 +25,7 @@ import 'ai_usage.dart';
 abstract final class ClaudeApiChat {
   static const mostSteps = 16;
   static const lastSteps = 2;
-  static const toolText = 30000;
+  static const toolText = 100000;
 
   /// A test's own server in place of Anthropic's.
   @visibleForTesting
@@ -103,7 +103,12 @@ abstract final class ClaudeApiChat {
           'max_tokens': 16000,
           'system': AiPrompts.core,
           'messages': _merged(messages),
-          'output_config': {'effort': (tier ?? AiTier.normal).effort},
+          'output_config': {
+            'effort': (tier ?? AiTier.normal).effortFor(AiProvider.anthropic),
+          },
+          // Thinking as it adapts to the question; its summary shown under
+          // "Düşünme" (the blocks go back as they came, in the history).
+          'thinking': {'type': 'adaptive', 'display': 'summarized'},
           if (declared.isNotEmpty) 'tools': declared,
           // The tools stay declared (the history holds their calls); in the
           // last steps none may be called.
@@ -146,6 +151,13 @@ abstract final class ClaudeApiChat {
           for (final b in content)
             if (b['type'] == 'tool_use') b,
         ];
+        // Its thinking, summarized, for the lawyer to follow.
+        for (final b in content) {
+          final thought = '${b['thinking'] ?? ''}'.trim();
+          if (b['type'] == 'thinking' && thought.isNotEmpty) {
+            onEvent?.call(AiThought('$thought\n\n'));
+          }
+        }
         if (calls.isEmpty) {
           if (text.trim().isEmpty && empty < 2) {
             empty++;
@@ -167,7 +179,10 @@ abstract final class ClaudeApiChat {
         }
         // The turn as it came, thinking blocks and all.
         messages.add({'role': 'assistant', 'content': content});
-        if (text.trim().isNotEmpty) onEvent?.call(AiThought(text.trim()));
+        // What it writes before its tools is part of the answer.
+        if (text.trim().isNotEmpty) {
+          onEvent?.call(AiWriting(text.trim(), restart: true));
+        }
         final results = <Map<String, Object?>>[];
         for (final c in calls) {
           final callId = '${c['id']}';
