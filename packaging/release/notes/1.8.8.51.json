@@ -1,0 +1,8 @@
+{
+  "tr": "Telefondaki Claude ve Codex (Atölye) artık Folio'nun verilerini görür: “Bu hafta duruşmalarım neler?” gibi sorularda ajandaya, dosyalara, tebligatlara ve mevzuata bakabilir. Atölye'nin yeni sürümüyle araçları doğrudan kullanır; Atölye güncellenene kadar her soruya önümüzdeki 14 günün ajandası ve son 7 günün tebligatları eklenir. Ajan artık var olmayan bir sohbet ya da kip önermez.",
+  "en": "Claude and Codex on the phone (Atölye) now see Folio's data: for questions like “What are my hearings this week?” they can look at the agenda, cases, notices and legislation. With Atölye's next version they use Folio's tools directly; until then the next 14 days of the agenda and the last 7 days of notices are added to every question. The assistant no longer suggests a chat or mode that does not exist.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.8.51: telefondaki yapay zekâ asistanı düzeltmeleri.",
+    "en": "LifeOS Ofis 1.8.8.51: fixes for the AI assistant on the phone."
+  }
+}
