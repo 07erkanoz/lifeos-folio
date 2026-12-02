@@ -25,6 +25,14 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.read.outputs.version }}
+      # The packages' names carry the build too (1.8.8.52): a fix that raises
+      # the build alone otherwise wrote over the version's files at the same
+      # address, and Cloudflare kept the old one for hours (02.12.2026: the
+      # phone downloaded 1.8.8.49's APK against 1.8.8.51's manifest).
+      files: ${{ steps.read.outputs.files }}
+      # This build's notes where it has its own (1.8.8.51.json), else the
+      # version's.
+      notes: ${{ steps.read.outputs.notes }}
     steps:
       - uses: actions/checkout@v7.0.1
       - id: read
@@ -39,18 +47,22 @@ jobs:
             echo "::error::Etiket $GITHUB_REF_NAME, pubspec.yaml ise $version+$build diyor."
             exit 1
           fi
-          notes="packaging/release/notes/$version.json"
+          notes="packaging/release/notes/$version.$build.json"
+          [ -f "$notes" ] || notes="packaging/release/notes/$version.json"
           jq -e '(.tr | type == "string" and length > 0) and (.en | type == "string" and length > 0)' "$notes" >/dev/null || {
             echo "::error::$notes yok ya da tr/en notu eksik."
             exit 1
           }
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "files=$version.$build" >> "$GITHUB_OUTPUT"
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
       - name: Taslak sürümü aç
         # A draft left by an earlier, failed run of the same tag is replaced;
         # a release already published is never touched.
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.read.outputs.version }}
+          NOTES: ${{ steps.read.outputs.notes }}
         run: |
           draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)"
           if [ "$draft" = false ]; then
@@ -60,7 +72,7 @@ jobs:
           if [ "$draft" = true ]; then
             gh release delete "$GITHUB_REF_NAME" --yes
           fi
-          jq -r '"\(.tr)\n\n\(.en)"' "packaging/release/notes/$VERSION.json" > "$RUNNER_TEMP/notes.md"
+          jq -r '"\(.tr)\n\n\(.en)"' "$NOTES" > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "LifeOS Folio $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
@@ -100,10 +112,17 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          FILES: ${{ needs.version.outputs.files }}
         run: |
+          # Named with the build, as the site serves them (see version.files).
+          cp "build/windows/installer/LifeOS-Folio-$VERSION-Windows-x64-Setup.exe" \
+            "build/windows/installer/LifeOS-Folio-$FILES-Windows-x64-Setup.exe"
+          cp "build/windows/installer-ofis/LifeOS-Ofis-$VERSION-Windows-x64-Setup.exe" \
+            "build/windows/installer-ofis/LifeOS-Ofis-$FILES-Windows-x64-Setup.exe"
           gh release upload "$GITHUB_REF_NAME" \
-            "build/windows/installer/LifeOS-Folio-${{ needs.version.outputs.version }}-Windows-x64-Setup.exe" \
-            "build/windows/installer-ofis/LifeOS-Ofis-${{ needs.version.outputs.version }}-Windows-x64-Setup.exe" --clobber
+            "build/windows/installer/LifeOS-Folio-$FILES-Windows-x64-Setup.exe" \
+            "build/windows/installer-ofis/LifeOS-Ofis-$FILES-Windows-x64-Setup.exe" --clobber
 
   linux:
     needs: version
@@ -268,11 +287,11 @@ jobs:
         run: |
           mkdir -p artifacts
           cp build/app/outputs/flutter-apk/app-release.apk \
-            "artifacts/LifeOS-Folio-${{ needs.version.outputs.version }}-Android.apk"
+            "artifacts/LifeOS-Folio-${{ needs.version.outputs.files }}-Android.apk"
       - name: Taslak sürüme yükle
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "artifacts/LifeOS-Folio-${{ needs.version.outputs.version }}-Android.apk" --clobber
+        run: gh release upload "$GITHUB_REF_NAME" "artifacts/LifeOS-Folio-${{ needs.version.outputs.files }}-Android.apk" --clobber
 
   # LifeOS Ofis for Android: the same app built under its own name, icon
   # and identity (com.erkanoz.lifeos_ofis), a job of its own beside Folio's:
@@ -387,11 +406,11 @@ jobs:
         run: |
           mkdir -p artifacts
           cp build/app/outputs/flutter-apk/app-release.apk \
-            "artifacts/LifeOS-Ofis-${{ needs.version.outputs.version }}-Android.apk"
+            "artifacts/LifeOS-Ofis-${{ needs.version.outputs.files }}-Android.apk"
       - name: Taslak sürüme yükle
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" "artifacts/LifeOS-Ofis-${{ needs.version.outputs.version }}-Android.apk" --clobber
+        run: gh release upload "$GITHUB_REF_NAME" "artifacts/LifeOS-Ofis-${{ needs.version.outputs.files }}-Android.apk" --clobber
 
   publish:
     needs: [version, tests, windows, linux, android, android-ofis]
@@ -423,17 +442,19 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           VERSION: ${{ needs.version.outputs.version }}
+          FILES: ${{ needs.version.outputs.files }}
+          NOTES: ${{ needs.version.outputs.notes }}
         run: |
-          notes="packaging/release/notes/$VERSION.json"
+          notes="$NOTES"
           mkdir -p release
           sign() {
             dart run tool/release/sign_manifest.dart --platform "$1" --file "packages/$2" \
               --notes-tr "$(jq -r "$3.tr" "$notes")" --notes-en "$(jq -r "$3.en" "$notes")" \
               > "release/$1.json"
           }
-          sign windows-x64 "LifeOS-Folio-$VERSION-Windows-x64-Setup.exe" ''
+          sign windows-x64 "LifeOS-Folio-$FILES-Windows-x64-Setup.exe" ''
           sign linux-x64 "$(cd packages && ls LifeOS-Folio-"$VERSION".*-Linux-x64.tar.gz)" ''
-          sign android "LifeOS-Folio-$VERSION-Android.apk" ''
+          sign android "LifeOS-Folio-$FILES-Android.apk" ''
           # Ofis's notes are the file's "ofis" ones, or a line of its own
           # when there are none: Folio's are about lawyers' work.
           # (As `a || b && c` the last ran whenever the file had its own
@@ -445,8 +466,8 @@ jobs:
             notes="$RUNNER_TEMP/notes.json"
           fi
           sign ofis-linux-x64 "$(cd packages && ls LifeOS-Ofis-"$VERSION".*-Linux-x64.tar.gz)" .ofis
-          sign ofis-windows-x64 "LifeOS-Ofis-$VERSION-Windows-x64-Setup.exe" .ofis
-          sign ofis-android "LifeOS-Ofis-$VERSION-Android.apk" .ofis
+          sign ofis-windows-x64 "LifeOS-Ofis-$FILES-Windows-x64-Setup.exe" .ofis
+          sign ofis-android "LifeOS-Ofis-$FILES-Android.apk" .ofis
           (cd packages && sha256sum LifeOS-Folio-* LifeOS-Ofis-* > ../release/SHA256SUMS.txt)
           cat release/SHA256SUMS.txt
       - name: İmzalı sürüm bilgilerini taslağa ekle
@@ -516,6 +537,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          FILES: ${{ needs.version.outputs.files }}
         run: |
           gh release download "$GITHUB_REF_NAME" --pattern LifeOS-Folio-macOS.dmg \
             --pattern LifeOS-Ofis-macOS.dmg \
@@ -527,8 +549,8 @@ jobs:
           mkdir -p outgoing release
           mv release-sums.txt release/SHA256SUMS.txt
           cat release/SHA256SUMS.txt
-          mv "$RUNNER_TEMP/LifeOS-Folio-macOS.dmg" "outgoing/LifeOS-Folio-$VERSION-macOS.dmg"
-          mv "$RUNNER_TEMP/LifeOS-Ofis-macOS.dmg" "outgoing/LifeOS-Ofis-$VERSION-macOS.dmg"
+          mv "$RUNNER_TEMP/LifeOS-Folio-macOS.dmg" "outgoing/LifeOS-Folio-$FILES-macOS.dmg"
+          mv "$RUNNER_TEMP/LifeOS-Ofis-macOS.dmg" "outgoing/LifeOS-Ofis-$FILES-macOS.dmg"
       - name: Ses kitaplığı
         # dart run builds every package's native code first, the recorder's
         # included, and that links against ALSA.
@@ -541,10 +563,12 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           VERSION: ${{ needs.version.outputs.version }}
+          FILES: ${{ needs.version.outputs.files }}
+          NOTES: ${{ needs.version.outputs.notes }}
         run: |
-          notes="packaging/release/notes/$VERSION.json"
+          notes="$NOTES"
           dart run tool/release/sign_manifest.dart --platform macos-universal \
-            --file "outgoing/LifeOS-Folio-$VERSION-macOS.dmg" \
+            --file "outgoing/LifeOS-Folio-$FILES-macOS.dmg" \
             --notes-tr "$(jq -r .tr "$notes")" --notes-en "$(jq -r .en "$notes")" \
             > release/macos-universal.json
           # LifeOS Ofis's Mac package, with Ofis's own notes where the file
@@ -556,7 +580,7 @@ jobs:
             ofis_en="LifeOS Ofis $VERSION: fixes and improvements."
           fi
           dart run tool/release/sign_manifest.dart --platform ofis-macos-universal \
-            --file "outgoing/LifeOS-Ofis-$VERSION-macOS.dmg" \
+            --file "outgoing/LifeOS-Ofis-$FILES-macOS.dmg" \
             --notes-tr "$ofis_tr" --notes-en "$ofis_en" \
             > release/ofis-macos-universal.json
           cp release/macos-universal.json release/ofis-macos-universal.json outgoing/
