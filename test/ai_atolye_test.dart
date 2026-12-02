@@ -7,7 +7,6 @@ import 'package:evrak_convert/services/ai/ai_assistant.dart';
 import 'package:evrak_convert/services/ai/ai_atolye.dart';
 import 'package:evrak_convert/services/ai/ai_draft.dart';
 import 'package:evrak_convert/services/ai/ai_groq.dart';
-import 'package:evrak_convert/services/ai/ai_prompts.dart';
 import 'package:evrak_convert/services/security/secret_store.dart';
 
 /// The key kept in memory, as a phone's keystore would.
