@@ -87,3 +87,25 @@ Future<String> writeAiDraft(
   );
   return file.path;
 }
+
+/// The documents a program without Folio's tools (Atölye) wrote into its
+/// answer, each in a ```taslak block headed by its title, taken out of it
+/// for the documents panel: what is left of the answer, and the documents.
+/// An unclosed block (the answer cut) is left where it is.
+(String, List<({String title, String text})>) aiDraftsIn(String answer) {
+  final drafts = <({String title, String text})>[];
+  final rest = answer.replaceAllMapped(
+    RegExp(r'```taslak[ \t]*([^\n]*)\n([\s\S]*?)\n```[ \t]*(?=\n|$)'),
+    (m) {
+      final text = m[2]!.trim();
+      if (text.isEmpty) return '';
+      final title = m[1]!.trim();
+      drafts.add((title: title.isEmpty ? 'Belge' : title, text: text));
+      return '';
+    },
+  );
+  return (
+    drafts.isEmpty ? answer : rest.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim(),
+    drafts,
+  );
+}

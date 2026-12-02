@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/ai/ai_assistant.dart';
+import '../../services/ai/ai_atolye.dart';
 import '../../services/ai/ai_context.dart';
 import '../../services/ai/ai_external.dart';
 import '../../services/ai/ai_usage.dart';
@@ -46,6 +47,8 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
   }
 
   Future<void> _load() async {
+    // Atölye installed and linked, before the programs are listed.
+    await AiAtolye.look();
     final settings = await AiSettings.load();
     final found = await AiAssistant.statuses();
     final store = AiAssistant.hasStore;
@@ -87,7 +90,13 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
     if (s.provider.viaApi) {
       return _api(s, chosen);
     }
-    if (!s.installed) {
+    if (s.provider.viaAtolye && !s.installed) {
+      subtitle = 'Termux’ta kurulu değil ya da köprüye ulaşılamadı';
+      trailing = const SizedBox.shrink();
+    } else if (s.provider.viaAtolye && s.signedIn == false) {
+      subtitle = 'Termux’ta kurulu · oturumu Atölye’den açın';
+      trailing = const SizedBox.shrink();
+    } else if (!s.installed) {
       subtitle = 'Kurulu değil';
       trailing = OutlinedButton(
         onPressed: () => _store
@@ -473,6 +482,48 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
     ),
   );
 
+  /// Atölye not yet linked: its own screen asks the lawyer once.
+  Widget _atolyeConnect() => SettingsRow(
+    key: const ValueKey('ai-atolye-connect'),
+    icon: Icons.phone_android_outlined,
+    title: 'Atölye',
+    subtitle:
+        'Folio’yu Atölye’ye bağlayın; Atölye bir kez izin ister ve Folio’ya '
+        'yalnız kendi oturumlarını açabilen bir anahtar verir.',
+    status: Colors.grey,
+    trailing: FilledButton.tonal(
+      onPressed: () async {
+        final said = await AiAtolye.connect();
+        if (!mounted) return;
+        if (said != null) {
+          ScaffoldMessenger.maybeOf(context)
+              ?.showSnackBar(SnackBar(content: Text(said)));
+        }
+        await _load();
+      },
+      child: const Text('Bağla'),
+    ),
+  );
+
+  /// Atölye linked: the link may be taken off here too.
+  Widget _atolyeForget() => SettingsRow(
+    key: const ValueKey('ai-atolye-forget'),
+    icon: Icons.link_rounded,
+    title: 'Atölye bağlantısı',
+    subtitle:
+        'Bağlı. Atölye › Ayarlar › Bağlı uygulamalar’dan da kaldırılabilir.',
+    status: const Color(0xFF157A52),
+    trailing: TextButton(
+      onPressed: () async {
+        // A chosen Atölye program is no longer usable: the first usable
+        // one answers, as for any program signed out.
+        await AiAtolye.forget();
+        await _load();
+      },
+      child: const Text('Bağlantıyı kaldır'),
+    ),
+  );
+
   /// A provider's row, Antigravity's tools, and its models once usable.
   List<Widget> _provider(AiStatus s) => [
     _program(s),
@@ -532,15 +583,31 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
     else ...[
       // The programs and the keys apart: one list of both was hard to read
       // (21 Kasım 2026). Each one's models under it.
-      if (found.any((s) => !s.provider.viaApi)) ...[
+      if (found.any((s) => s.provider.isProgram)) ...[
         _heading(
           'BİLGİSAYARDAKİ PROGRAMLAR',
           'Kendi aboneliğinizle; kurulu programın oturumu kullanılır.',
         ),
         for (final s in found)
-          if (!s.provider.viaApi) ..._provider(s),
+          if (s.provider.isProgram) ..._provider(s),
         if (found.any((s) => s.provider == AiProvider.claude && s.installed))
           _ceiling(),
+      ],
+      // Only on a phone with Atölye: without it, nothing of it is shown.
+      if (AiAssistant.phone && AiAtolye.installed.value) ...[
+        _heading(
+          'TELEFONDAKİ PROGRAMLAR (TERMUX · ATÖLYE)',
+          'Claude Code ve Codex, Atölye’nin Termux’ta çalıştırdığı '
+              'kendi aboneliğinizle. Belgenin metni mesajla gider; Folio’nun '
+              'hukuk araçları bu programlara verilmez.',
+        ),
+        if (!AiAtolye.linked.value)
+          _atolyeConnect()
+        else ...[
+          for (final s in found)
+            if (s.provider.viaAtolye) ..._provider(s),
+          _atolyeForget(),
+        ],
       ],
       if (found.any((s) => s.provider.viaApi)) ...[
         _heading(

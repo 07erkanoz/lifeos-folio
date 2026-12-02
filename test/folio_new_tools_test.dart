@@ -64,6 +64,9 @@ void main() {
     }
     expect(AiPrompts.core, contains('sure_hesapla'));
     expect(AiPrompts.core, contains('mevzuat_belge_ara'));
+    // Documents go to the panel, not into the conversation.
+    expect(AiPrompts.core, contains('taslak_oner'));
+    expect(AiPrompts.core, contains('Belgeler paneline'));
   });
 
   group('sure_hesapla', () {

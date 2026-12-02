@@ -15,6 +15,8 @@ import '../../services/ai/ai_attachment.dart';
 import '../../services/ai/ai_audit.dart';
 import '../../services/ai/ai_case.dart';
 import '../../services/ai/ai_draft.dart';
+import '../../services/ai/ai_limits.dart';
+import 'ai_limit_meter.dart';
 import '../../services/ai/ai_guide.dart';
 import '../../services/ai/ai_memory.dart';
 import '../../services/ai/ai_refresh.dart';
@@ -156,6 +158,9 @@ class _Turn {
 
   /// The documents it wrote.
   final documents = <_Doc>[];
+
+  /// A program on the phone (Atölye) asking before a tool of its own.
+  final approvals = <AiApproval>[];
 }
 
 /// Findings or a draft the program offered, waiting for the lawyer or
@@ -265,7 +270,6 @@ class _AiPanelState extends State<AiPanel> {
   final _queue = <String>[];
 
   /// The allowance used, as the program last said.
-  AiQuota? _quota;
 
   /// Whether what is selected in the document goes with the question.
   bool _withSelection = true;
@@ -423,7 +427,8 @@ class _AiPanelState extends State<AiPanel> {
     AiProvider.groq => 'Groq’a',
     AiProvider.gemini => 'Google’a',
     AiProvider.openai => 'OpenAI’a',
-    AiProvider.anthropic => 'Anthropic’e',
+    AiProvider.anthropic || AiProvider.atolyeClaude => 'Anthropic’e',
+    AiProvider.atolyeCodex => 'OpenAI’a',
   };
 
   Future<void> _ask(AiTask task, [String question = '', AiTier? at]) async {
@@ -536,7 +541,8 @@ class _AiPanelState extends State<AiPanel> {
               '```belge ile başlayan bir kod bloğunun içinde, düz metin '
               'olarak ver; açıklamanı bloğun dışında yaz. Avukat bloğu tek '
               'tıkla belgeye ekler. Belgenin tamamını yeniden yazma; yalnız '
-              'isteneni ver.',
+              'isteneni ver. Bu belgeye girecek metin için taslak_oner '
+              'kullanma; taslak_oner yalnız ayrı, yeni bir belge içindir.',
         if (picked != null && picked.isNotEmpty)
           'Avukatın belgede seçtiği metin (soru öncelikle bununla ilgili):\n'
               '<secili_metin>\n$picked\n</secili_metin>',
@@ -594,7 +600,10 @@ class _AiPanelState extends State<AiPanel> {
       );
       if (cancel.isCompleted) return;
       setState(() => _sentTo = provider);
-      final session = db != null
+      // Every program given Folio's tools has a session: of a document
+      // and no case too, for the documents it writes to reach the panel
+      // (taslak_oner) rather than the conversation.
+      final session = tools
           ? await AiCaseSession.open(record, chat: _chatId)
           : null;
       _session = session;
@@ -683,7 +692,24 @@ class _AiPanelState extends State<AiPanel> {
         for (final a in attachments) {
           _given.add('${provider.name}|${a.name}');
         }
+        // A document written into the answer (a program without Folio's
+        // tools, Atölye's) goes to the documents, not the conversation.
+        final (said, drafts) = aiDraftsIn(answer);
+        if (drafts.isNotEmpty) {
+          for (final d in drafts) {
+            _wrote(turn, {'baslik': d.title, 'metin': d.text});
+          }
+          answer = said.isNotEmpty
+              ? said
+              : drafts.length == 1
+              ? 'Belge hazırlandı: ${drafts.single.title}'
+              : '${drafts.length} belge hazırlandı.';
+        }
         turn.answer = answer;
+        // Codex says nothing of its allowance as it answers: read after.
+        if (provider == AiProvider.codex) {
+          unawaited(AiLimits.refresh(provider, force: true));
+        }
         turn.seconds = DateTime.now().difference(turn.started).inSeconds;
         AiContext.afterAnswer(
           thread,
@@ -1764,23 +1790,47 @@ class _AiPanelState extends State<AiPanel> {
           ),
         ),
       Padding(
-        padding: const EdgeInsets.only(top: 6, bottom: 2),
-        child: Text(
-          [
-            t.by,
-            // What the answer took, said once it came.
-            if (t.answer != null) ...[
-              if (t.steps.length + t.recorded.length case final n when n > 0)
-                '$n adım',
-              if (t.requests.where((r) => r.outcome == 'İndirildi').length
-                  case final n when n > 0)
-                '$n evrak indirildi',
-              if (t.seconds case final s? when s > 0)
-                s >= 60 ? '${s ~/ 60} dk ${s % 60} sn' : '$s sn',
-            ],
-          ].join(' · '),
-          key: ValueKey('ai-by-${identityHashCode(t)}'),
-          style: muted,
+        padding: const EdgeInsets.only(top: 8, bottom: 4),
+        child: Row(
+          children: [
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: .12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.auto_awesome_rounded,
+                size: 13,
+                color: scheme.primary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                [
+                  t.by,
+                  // What the answer took, said once it came.
+                  if (t.answer != null) ...[
+                    if (t.steps.length + t.recorded.length case final n
+                        when n > 0)
+                      '$n adım',
+                    if (t.requests.where((r) => r.outcome == 'İndirildi').length
+                        case final n when n > 0)
+                      '$n evrak indirildi',
+                    if (t.seconds case final s? when s > 0)
+                      s >= 60 ? '${s ~/ 60} dk ${s % 60} sn' : '$s sn',
+                  ],
+                ].join(' · '),
+                key: ValueKey('ai-by-${identityHashCode(t)}'),
+                style: muted.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
       for (final n in t.notes)
@@ -1908,6 +1958,7 @@ class _AiPanelState extends State<AiPanel> {
             block: (language, text) => _belge(language, text, scheme),
           ),
       ],
+      for (final a in t.approvals) _approval(t, a, scheme),
       for (final o in t.offers) _offer(t, o, scheme),
       // In the narrow panel beside a document, with the answer; on the
       // page, beside the conversation.
@@ -1928,6 +1979,79 @@ class _AiPanelState extends State<AiPanel> {
         ),
     ];
   }
+
+  /// A program on the phone asks before it uses a tool of its own: the
+  /// lawyer allows it once, always in this conversation, or refuses.
+  Widget _approval(_Turn t, AiApproval a, ColorScheme scheme) => Container(
+    key: ValueKey('ai-approval-${a.id}'),
+    margin: const EdgeInsets.symmetric(vertical: 6),
+    padding: const EdgeInsets.fromLTRB(12, 10, 8, 4),
+    decoration: BoxDecoration(
+      color: scheme.tertiaryContainer.withValues(alpha: .35),
+      border: Border.all(color: scheme.tertiary.withValues(alpha: .5)),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.shield_outlined, size: 16, color: scheme.tertiary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'İzin istiyor: ${a.tool}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        if (a.summary.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              a.summary.trim(),
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5),
+            ),
+          ),
+        if (a.reason.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              a.reason.trim(),
+              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+            ),
+          ),
+        TextButtonTheme(
+          data: _quiet,
+          child: Wrap(
+            spacing: 2,
+            children: [
+              for (final (decision, label) in const [
+                ('izin', 'İzin ver'),
+                ('hep', 'Hep izin ver'),
+                ('red', 'Reddet'),
+              ])
+                TextButton(
+                  key: ValueKey('ai-approval-$decision-${a.id}'),
+                  onPressed: () {
+                    setState(() => t.approvals.remove(a));
+                    unawaited(
+                      a.answer(decision).catchError((Object e) {
+                        _say('Yanıt iletilemedi: $e');
+                      }),
+                    );
+                  },
+                  child: Text(label),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 
   /// While it works: what it is doing, and for how long.
   Widget _status(_Turn t, ColorScheme scheme) {
@@ -2106,7 +2230,11 @@ class _AiPanelState extends State<AiPanel> {
       case AiThought(:final text):
         turn.thought.write(text);
       case AiQuota():
-        _quota = e;
+        if (_sentTo ?? _provider case final p?) AiLimits.heard(p, e);
+      case AiApproval():
+        turn.approvals.add(e);
+      case AiApprovalClosed(:final id):
+        turn.approvals.removeWhere((a) => a.id == id);
       case AiWriting(:final text, :final restart):
         if (restart) {
           // What it said before calling a tool was a remark on the way.
@@ -2146,22 +2274,29 @@ class _AiPanelState extends State<AiPanel> {
   bool get _documentsOpen => _documentsChoice ?? _roomy;
 
   void _wrote(_Turn turn, Map<String, Object?> body) {
+    for (final d in _documents) {
+      d.open = false;
+    }
     final doc = _Doc(
       AiMemory.id(),
       '${body['baslik'] ?? 'Belge'}',
       '${body['metin'] ?? ''}',
+      open: true,
     );
     turn.documents.add(doc);
     _documents.insert(0, doc);
     if (_documentsChoice == false) _documentsChoice = null;
+    // Kept with the conversation; of no case, under none (as the
+    // conversation itself is, [_keep]), for it to be there when the
+    // conversation is opened again.
     final kase = _case;
-    if (kase == null) return;
+    if (kase == null && _chatId == null) return;
     unawaited(() async {
       try {
         (await PortalDatabase.shared()).putAiRecord(
           doc.id,
           AiMemory.draft,
-          caseKey(kase.number, kase.court),
+          kase == null ? '' : caseKey(kase.number, kase.court),
           {
             'baslik': doc.title,
             'metin': doc.text,
@@ -2207,11 +2342,11 @@ class _AiPanelState extends State<AiPanel> {
         doc.text,
       );
       final kase = _case;
-      if (kase != null) {
+      if (kase != null || _chatId != null) {
         (await PortalDatabase.shared()).putAiRecord(
           doc.id,
           AiMemory.draft,
-          caseKey(kase.number, kase.court),
+          kase == null ? '' : caseKey(kase.number, kase.court),
           {
             'baslik': doc.title,
             'metin': doc.text,
@@ -2289,16 +2424,62 @@ class _AiPanelState extends State<AiPanel> {
           ],
         ),
         const SizedBox(height: 4),
-        Text(
-          doc.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-        ),
+        // Its whole text, to be read here; folded, its first lines.
+        if (doc.open)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 420),
+            child: Container(
+              key: ValueKey('ai-doc-text-${doc.id}'),
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  doc.text,
+                  style: const TextStyle(fontSize: 12.5, height: 1.5),
+                ),
+              ),
+            ),
+          )
+        else
+          InkWell(
+            onTap: () => setState(() => doc.open = true),
+            child: Text(
+              doc.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+            ),
+          ),
         Wrap(
           spacing: 2,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            IconButton(
+              key: ValueKey('ai-doc-fold-${doc.id}'),
+              tooltip: doc.open ? 'Daralt' : 'Tamamını göster',
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              onPressed: () => setState(() => doc.open = !doc.open),
+              icon: Icon(
+                doc.open
+                    ? Icons.unfold_less_rounded
+                    : Icons.unfold_more_rounded,
+              ),
+            ),
+            IconButton(
+              key: ValueKey('ai-doc-copy-${doc.id}'),
+              tooltip: 'Kopyala',
+              visualDensity: VisualDensity.compact,
+              iconSize: 17,
+              onPressed: () {
+                unawaited(Clipboard.setData(ClipboardData(text: doc.text)));
+                _say('Belge kopyalandı.');
+              },
+              icon: const Icon(Icons.copy_rounded),
+            ),
             TextButton.icon(
               key: ValueKey('ai-doc-open-${doc.id}'),
               onPressed: () => unawaited(_openDoc(doc)),
@@ -2325,7 +2506,8 @@ class _AiPanelState extends State<AiPanel> {
   /// added to it.
   Widget _documentsPanel(ColorScheme scheme) => Container(
     key: const ValueKey('ai-documents'),
-    width: 300,
+    // Wide enough to read a document in.
+    width: 380,
     decoration: BoxDecoration(
       border: Border(left: BorderSide(color: scheme.outlineVariant)),
     ),
@@ -2958,7 +3140,6 @@ class _AiPanelState extends State<AiPanel> {
     final canPickCase =
         !_ofDocument && record == null && widget.caseRecord == null;
     final canMust = record != null && record.documents.isNotEmpty;
-    final quota = _quota;
     // As wide as the conversation above it: its margin, no more.
     final side = MediaQuery.sizeOf(context).width >= 1000 ? 24.0 : 12.0;
     return Padding(
@@ -3269,28 +3450,9 @@ class _AiPanelState extends State<AiPanel> {
                             ),
                           _tierChoice(scheme),
                           const Spacer(),
-                          if (quota?.label case final said?)
-                            Tooltip(
-                              message:
-                                  'Yapay zekâ hesabınızın kullanımı: '
-                                  '${[for (final w in quota!.used.entries) '${switch (w.key) {
-                                      'five_hour' => '5 saatlik',
-                                      'seven_day' => 'haftalık',
-                                      _ => w.key,
-                                    }} %${(w.value * 100).round()}'].join(', ')}',
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 4),
-                                child: Text(
-                                  said,
-                                  key: const ValueKey('ai-quota'),
-                                  style: small.copyWith(
-                                    color: quota.most >= .9
-                                        ? scheme.error
-                                        : scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            ),
+                          // What is left of the subscription: nothing for
+                          // a service asked with a key.
+                          AiLimitMeter(provider: _provider),
                           _sendButton(scheme),
                         ],
                       ),
@@ -3416,7 +3578,10 @@ class _Told extends AiStep {
 /// A document the program wrote in the conversation: its title and text,
 /// and where it was written as a UDF once opened.
 class _Doc {
-  _Doc(this.id, this.title, this.text);
+  _Doc(this.id, this.title, this.text, {this.open = false});
   final String id, title, text;
   String? path;
+
+  /// Its whole text shown in its card: the one just written is.
+  bool open;
 }

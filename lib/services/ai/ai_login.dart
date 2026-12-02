@@ -40,7 +40,9 @@ class AiLogin extends ChangeNotifier {
     AiProvider.groq ||
     AiProvider.gemini ||
     AiProvider.openai ||
-    AiProvider.anthropic => throw StateError('no sign-in from Folio'),
+    AiProvider.anthropic ||
+    AiProvider.atolyeClaude ||
+    AiProvider.atolyeCodex => throw StateError('no sign-in from Folio'),
   };
 
   static final _address = RegExp(r'https://[^\s"<>]+');

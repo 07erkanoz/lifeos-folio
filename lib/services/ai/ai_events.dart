@@ -148,12 +148,35 @@ class AiWriting extends AiEvent {
   final bool restart;
 }
 
+/// A program on the phone (Atölye) asks before it uses a tool of its own:
+/// the lawyer answers with [answer] ("izin", "hep" or "red").
+class AiApproval extends AiEvent {
+  const AiApproval(
+    this.id,
+    this.tool,
+    this.summary, {
+    this.reason = '',
+    required this.answer,
+  });
+  final String id, tool, summary, reason;
+  final Future<void> Function(String decision) answer;
+}
+
+/// The ask [id] closed, answered or let go.
+class AiApprovalClosed extends AiEvent {
+  const AiApprovalClosed(this.id);
+  final String id;
+}
+
 /// How much of the lawyer's allowance with the program is used, as the
 /// program itself says on the way: by window ("five_hour", "seven_day"),
 /// each from 0 to 1.
 class AiQuota extends AiEvent {
-  const AiQuota(this.used);
+  const AiQuota(this.used, {this.resets = const {}});
   final Map<String, double> used;
+
+  /// When each window starts again, where the program says.
+  final Map<String, DateTime> resets;
 
   /// The fullest window, as the lawyer reads it: "Haftalık %42".
   String? get label {
@@ -194,7 +217,15 @@ abstract final class AiEvents {
             if (_map(w.value)['utilization'] case final num u)
               w.key: u.toDouble(),
         };
-        return used.isEmpty ? const [] : [AiQuota(used)];
+        final resets = {
+          for (final w in windows.entries)
+            if (_map(w.value)['resetsAt'] case final num at)
+              w.key: DateTime.fromMillisecondsSinceEpoch(
+                // Seconds, as Claude Code writes them.
+                (at < 1e12 ? at * 1000 : at).toInt(),
+              ),
+        };
+        return used.isEmpty ? const [] : [AiQuota(used, resets: resets)];
       case 'stream_event':
         final ev = _map(e['event']);
         switch (ev['type']) {

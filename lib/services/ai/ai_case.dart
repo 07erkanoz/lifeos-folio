@@ -577,10 +577,14 @@ class FolioCaseTools {
       'name': 'taslak_oner',
       'title': 'Taslağı avukata sun',
       'description':
-          'Yazdığın dilekçe, rapor ya da görüş taslağını avukata sunar; '
-          'avukat isterse dosyanın klasörüne UDF olarak kaydedip editörde '
-          'açar. Metni düz yaz; paragrafları boş satırla ayır. Atıflarını '
-          'önce atif_dogrula ile denetle.',
+          'Yazdığın dilekçe, ihtarname, sözleşme, rapor, hukuki görüş ya da '
+          'kapsamlı değerlendirmeyi Folio\'nun Belgeler paneline koyar; '
+          'avukat oradan okur, editörde açar, UDF, DOCX ya da PDF olarak '
+          'kaydeder. Konuşma bir dosyaya bağlı olmasa da çalışır. Belgenin '
+          'metnini sohbette tekrar etme; sohbette yalnız ne hazırladığını '
+          'kısaca söyle. Metni düz yaz; paragrafları boş satırla ayır, '
+          'başlıkları ayrı satıra yaz. Atıflarını önce atif_dogrula ile '
+          'denetle.',
       'inputSchema': {
         'type': 'object',
         'properties': {
@@ -632,6 +636,13 @@ class FolioCaseTools {
         return _search('${args['ifade'] ?? ''}'.trim());
       case 'dosya_sec':
         return _choose('${args['anahtar'] ?? ''}'.trim());
+      // A document needs no case: one written of none goes to the panel
+      // all the same, not into the conversation.
+      case 'taslak_oner':
+        return _proposeDraft(
+          '${args['baslik'] ?? ''}'.trim(),
+          '${args['metin'] ?? ''}'.trim(),
+        );
     }
     final record = await _record();
     if (record == null) return _unbound;
@@ -650,11 +661,6 @@ class FolioCaseTools {
         return _memory(record);
       case 'bulgu_oner':
         return _proposeFindings(record, args['bulgular']);
-      case 'taslak_oner':
-        return _proposeDraft(
-          '${args['baslik'] ?? ''}'.trim(),
-          '${args['metin'] ?? ''}'.trim(),
-        );
     }
     throw StateError('Bilinmeyen araç: $name');
   }

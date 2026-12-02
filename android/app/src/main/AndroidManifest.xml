@@ -135,6 +135,8 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- Atölye: its CLI bridge offered only when it is installed. -->
+        <package android:name="tr.com.lifeos.atolye" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="*/*" />

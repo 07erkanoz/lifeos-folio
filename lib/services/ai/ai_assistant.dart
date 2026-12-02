@@ -16,6 +16,7 @@ import '../search/text_extractor.dart';
 import '../editor/lawyer_profile.dart';
 import 'ai_context.dart';
 import 'ai_attachment.dart';
+import 'ai_atolye.dart';
 import 'ai_events.dart';
 import 'ai_case.dart';
 import 'ai_groq.dart';
@@ -61,7 +62,12 @@ enum AiProvider {
     'Claude (API)',
     'Anthropic',
     'https://platform.claude.com/settings/keys',
-  );
+  ),
+
+  /// Not programs of this device: Claude Code and Codex in the phone's
+  /// Termux, run by Atölye (AiAtolye). Offered on a phone with Atölye.
+  atolyeClaude('', 'Claude (Atölye)', 'Anthropic', ''),
+  atolyeCodex('', 'Codex (Atölye)', 'OpenAI', '');
 
   const AiProvider(this.command, this.label, this.company, this.installPage);
 
@@ -69,17 +75,26 @@ enum AiProvider {
   /// a program it runs.
   bool get viaApi => ApiService.of(this) != null;
 
+  /// Whether Atölye runs it, in the phone's Termux.
+  bool get viaAtolye =>
+      this == AiProvider.atolyeClaude || this == AiProvider.atolyeCodex;
+
+  /// Atölye's name for it: "claude", "codex".
+  String get atolyeAgent => this == AiProvider.atolyeCodex ? 'codex' : 'claude';
+
   /// The programs run from a terminal: on Linux only, for now (Folio's
   /// tools are given them as an `--mcp` server, which only Folio on Linux
   /// starts).
-  bool get isProgram => !viaApi;
+  bool get isProgram => !viaApi && !viaAtolye;
 
   /// The providers this device can offer: the programs on Linux, the
   /// services' APIs everywhere — on a phone not Groq, kept for trying
   /// models on a computer.
   static List<AiProvider> get offered => [
     for (final p in values)
-      if (AiAssistant.phone
+      if (p.viaAtolye
+          ? AiAssistant.phone && AiAtolye.installed.value
+          : AiAssistant.phone
           ? p.viaApi && p != AiProvider.groq
           : p.viaApi || Platform.isLinux || Platform.isWindows)
         p,
@@ -94,7 +109,11 @@ enum AiProvider {
     AiProvider.gemini ||
     AiProvider.openai ||
     AiProvider.anthropic => true,
-    AiProvider.groq || AiProvider.antigravity => false,
+    // Atölye takes the message's text alone.
+    AiProvider.groq ||
+    AiProvider.antigravity ||
+    AiProvider.atolyeClaude ||
+    AiProvider.atolyeCodex => false,
   };
 
   /// Whether a PDF goes to it whole, as a document (Claude reads its text
@@ -115,6 +134,7 @@ enum AiProvider {
 
   /// Whether Folio can sign the lawyer in itself; Antigravity asks only in
   /// its own screen, the first time it is run.
+  /// Atölye's programs signed in in Termux, never from Folio.
   bool get signsInFromFolio =>
       this == AiProvider.claude || this == AiProvider.codex;
 
@@ -126,7 +146,9 @@ enum AiProvider {
     AiProvider.groq ||
     AiProvider.gemini ||
     AiProvider.openai ||
-    AiProvider.anthropic => '',
+    AiProvider.anthropic ||
+    AiProvider.atolyeClaude ||
+    AiProvider.atolyeCodex => '',
   };
 
   /// The model each tier runs, unless the lawyer chose another.
@@ -152,6 +174,8 @@ enum AiProvider {
     (AiProvider.anthropic, AiTier.strong) => 'claude-opus-5-5',
     (AiProvider.anthropic, AiTier.normal) => 'claude-sonnet-5-5',
     (AiProvider.anthropic, AiTier.light) => 'claude-haiku-5-5',
+    (AiProvider.atolyeClaude, _) => AiProvider.claude.defaultModel(tier),
+    (AiProvider.atolyeCodex, _) => AiProvider.codex.defaultModel(tier),
   };
 }
 
@@ -198,7 +222,7 @@ abstract final class AiAssistant {
       availableForTest ??
       (!AppEdition.isOfis &&
           (phone
-              ? phoneKey.value
+              ? phoneKey.value || AiAtolye.linked.value
               : Platform.isLinux || Platform.isWindows || Platform.isMacOS) &&
           !Platform.environment.containsKey('FLUTTER_TEST'));
 
@@ -410,6 +434,7 @@ abstract final class AiAssistant {
           ? AiStatus(provider)
           : AiStatus(provider, path: api.endpoint, signedIn: true);
     }
+    if (provider.viaAtolye) return _atolyeStatus(provider);
     final path = find(provider.command);
     if (path == null) return AiStatus(provider);
     try {
@@ -451,10 +476,31 @@ abstract final class AiAssistant {
         case AiProvider.gemini:
         case AiProvider.openai:
         case AiProvider.anthropic:
+        case AiProvider.atolyeClaude:
+        case AiProvider.atolyeCodex:
           return AiStatus(provider, path: path);
       }
     } catch (_) {
       return AiStatus(provider, path: path);
+    }
+  }
+
+  /// An Atölye program as Atölye says: installed and signed in in Termux.
+  /// Not linked yet, it is not offered; the bridge out of reach, it is
+  /// offered still, and the question says why it cannot be answered.
+  static Future<AiStatus> _atolyeStatus(AiProvider provider) async {
+    if (!AiAtolye.installed.value || await AiAtolye.link() == null) {
+      return AiStatus(provider);
+    }
+    try {
+      final agent = (await AiAtolye.agents())
+          .where((a) => a.name == provider.atolyeAgent)
+          .firstOrNull;
+      if (agent == null || !agent.installed) return AiStatus(provider);
+      return AiStatus(provider, path: 'atolye', signedIn: agent.signedIn);
+    } on AtolyeFailure catch (e) {
+      if (e.unlinked) return AiStatus(provider);
+      return AiStatus(provider, path: 'atolye');
     }
   }
 
@@ -629,7 +675,9 @@ abstract final class AiAssistant {
     AiProvider.groq ||
     AiProvider.gemini ||
     AiProvider.openai ||
-    AiProvider.anthropic => const [],
+    AiProvider.anthropic ||
+    AiProvider.atolyeClaude ||
+    AiProvider.atolyeCodex => const [],
   };
 
   /// What Folio's MCP server needs of its surroundings: a display for the
@@ -667,7 +715,7 @@ abstract final class AiAssistant {
   /// its sessions, which Folio adds itself to only when the lawyer says so
   /// ([addToAntigravity]).
   static bool takesTools(AiProvider provider) =>
-      provider != AiProvider.antigravity;
+      provider != AiProvider.antigravity && !provider.viaAtolye;
 
   /// Antigravity's own list of MCP servers.
   @visibleForTesting
@@ -866,6 +914,8 @@ abstract final class AiAssistant {
       case AiProvider.gemini:
       case AiProvider.openai:
       case AiProvider.anthropic:
+      case AiProvider.atolyeClaude:
+      case AiProvider.atolyeCodex:
         return stdout.trim();
     }
   }
@@ -877,6 +927,49 @@ abstract final class AiAssistant {
       .replaceAll(RegExp(r'^#{1,6}\s*', multiLine: true), '')
       .replaceAll(RegExp(r'^```\w*\s*$', multiLine: true), '')
       .trim();
+
+  /// [prompt] asked of Atölye: Folio's rules go with the first message of
+  /// a conversation (the bridge takes no instructions of its own).
+  static Future<String> _askAtolye(
+    AiProvider provider,
+    String prompt, {
+    String? model,
+    AiTier? tier,
+    void Function(AiEvent event)? onEvent,
+    Future<void>? cancel,
+    AiThread? thread,
+  }) async {
+    final session = thread?.ids[provider];
+    final text = [
+      if (session == null) ...[
+        '<talimat>',
+        AiPrompts.core,
+        '',
+        AiPrompts.atolye,
+        '</talimat>',
+        '',
+      ],
+      // The documents added are in it already (AiAttachment.block).
+      prompt,
+    ].join('\n');
+    try {
+      return await AiAtolye.ask(
+        provider.atolyeAgent,
+        text,
+        session: session,
+        model: model == null || model.isEmpty
+            ? provider.defaultModel(tier ?? AiTier.strong)
+            : model,
+        effort: tier?.effort,
+        onSession: (id) => thread?.ids[provider] = id,
+        onEvent: onEvent,
+        cancel: cancel,
+      );
+    } on AtolyeFailure catch (e) {
+      if (e.lost) thread?.ids.remove(provider);
+      throw AiFailure(e.message, timedOut: e.timedOut);
+    }
+  }
 
   static String _said(String what, String who) {
     final lower = what.toLowerCase();
@@ -919,6 +1012,17 @@ abstract final class AiAssistant {
         cancel: cancel,
         thread: thread,
         service: ApiService.of(provider)!,
+      );
+    }
+    if (provider.viaAtolye) {
+      return _askAtolye(
+        provider,
+        prompt,
+        model: model,
+        tier: tier,
+        onEvent: onEvent,
+        cancel: cancel,
+        thread: thread,
       );
     }
     final path = find(provider.command);
@@ -997,7 +1101,9 @@ abstract final class AiAssistant {
         AiProvider.groq ||
         AiProvider.gemini ||
         AiProvider.openai ||
-        AiProvider.anthropic => (String _) => const <AiEvent>[],
+        AiProvider.anthropic ||
+        AiProvider.atolyeClaude ||
+        AiProvider.atolyeCodex => (String _) => const <AiEvent>[],
       };
       var heard = DateTime.now();
       final began = heard;
@@ -1272,6 +1378,11 @@ abstract final class AiAssistant {
         case AiProvider.openai:
         case AiProvider.anthropic:
           return await GroqChat.listModels(ApiService.of(provider)!);
+        // Claude Code's own names in Termux too; Codex's list stays there.
+        case AiProvider.atolyeClaude:
+          return const ['fable', 'opus', 'sonnet', 'haiku'];
+        case AiProvider.atolyeCodex:
+          return const [];
       }
     } catch (_) {
       return const [];

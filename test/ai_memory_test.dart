@@ -320,6 +320,15 @@ void main() {
           : const [],
     );
     expect((await tools.call('dosya_bilgisi', {}))['durum'], 'dosya_secilmedi');
+    // A document needs no case: it goes to the panel all the same.
+    final drafted = await tools.call('taslak_oner', {
+      'baslik': 'Kira ihtarnamesi',
+      'metin': 'İHTARNAME\n\nKira bedelini ödemeniz ihtar olunur.',
+    });
+    expect(drafted['durum'], 'avukata_sunuldu');
+    final draft = (await session.proposals()).single;
+    expect(draft.kind, AiMemory.draft);
+    expect(draft.body['baslik'], 'Kira ihtarnamesi');
     expect(await session.bound(), isNull);
     // Only a key the search gave.
     expect(

@@ -32,6 +32,7 @@ import '../services/uyap/uyap_library.dart';
 import '../services/speech/speech_session.dart';
 import '../services/platform/document_intents.dart';
 import '../services/ai/ai_assistant.dart';
+import '../services/ai/ai_atolye.dart';
 import 'ai/ai_panel.dart';
 import 'ai/ai_page.dart';
 import '../services/ai/ai_relay.dart';
@@ -1018,10 +1019,13 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     AiSettings.on.addListener(_aiSwitched);
     AiAssistant.phoneKey.addListener(_aiSwitched);
+    AiAtolye.linked.addListener(_aiSwitched);
     // A phone reads the switch too: the cases' AI tab follows it.
     if (!AppEdition.isOfis) {
       unawaited(AiSettings.load());
       unawaited(AiAssistant.lookForPhoneKey());
+      // Atölye's programs, on a phone that has it.
+      unawaited(AiAtolye.look());
     }
     UpdateCheck.instance.available.addListener(_updateAvailable);
     UpdateCheck.instance.start();
@@ -1458,6 +1462,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     AiSettings.on.removeListener(_aiSwitched);
     AiAssistant.phoneKey.removeListener(_aiSwitched);
+    AiAtolye.linked.removeListener(_aiSwitched);
     PortalSync.newCaseNotice.removeListener(_newCaseTold);
     PortalSync.setupOffer.removeListener(_offerSetup);
     _keptSearch?.dispose();

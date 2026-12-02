@@ -31,6 +31,7 @@ class MainActivity : FlutterActivity() {
     private var saveFolder: SaveFolder? = null
     private var defaultViewerSetup: DefaultViewerSetup? = null
     private var richClipboard: RichClipboard? = null
+    private var atolyeBridge: AtolyeBridge? = null
     private lateinit var channel: MethodChannel
     private val observers = mutableMapOf<String, ContentObserver>()
     private var ready = false
@@ -50,6 +51,7 @@ class MainActivity : FlutterActivity() {
         saveFolder = SaveFolder(this)
         defaultViewerSetup = DefaultViewerSetup(this)
         richClipboard = RichClipboard(this, engine.dartExecutor.binaryMessenger)
+        atolyeBridge = AtolyeBridge(this)
         channel = MethodChannel(engine.dartExecutor.binaryMessenger, "lifeos_evrak/documents")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -71,6 +73,9 @@ class MainActivity : FlutterActivity() {
                     result
                 )
                 "configureDefaultViewer" -> defaultViewerSetup!!.start(result)
+                // Atölye: Claude Code and Codex in the phone's Termux.
+                "atolyeKurulu" -> result.success(atolyeBridge!!.installed())
+                "atolyeBaglan" -> atolyeBridge!!.connect(result)
                 // The gallery asks for this one: the chosen folder is read
                 // where it is when that is possible, because a camera roll is
                 // gigabytes and copying it would fill the phone twice.
@@ -341,6 +346,7 @@ class MainActivity : FlutterActivity() {
         if (documentSave?.onActivityResult(requestCode, resultCode, data) == true) return
         if (saveFolder?.onActivityResult(requestCode, resultCode, data) == true) return
         if (defaultViewerSetup?.onActivityResult(requestCode, resultCode, data) == true) return
+        if (atolyeBridge?.onActivityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
         // Back from the all-files settings, which say nothing of what was
         // chosen there: the permission itself is asked. 4110 is SaveFolder's.
