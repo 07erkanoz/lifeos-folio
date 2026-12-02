@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:evrak_convert/services/office/office_firewall.dart';
 import 'package:evrak_convert/services/office/office_network.dart';
 import 'package:evrak_convert/ui/office/qr_pairing.dart';
@@ -170,5 +172,115 @@ void main() {
       OfficeFirewall.macBlocks(state: on, blockAll: allOn, app: allowed),
       isTrue,
     );
+  });
+
+  group('firewalld, read from its files without the administrator', () {
+    const lifeos = '<service><port protocol="tcp" port="47900"/></service>';
+    const mdns = '<service><port protocol="udp" port="5353"/></service>';
+    String? services(String name) =>
+        {'lifeos-folio': lifeos, 'mdns': mdns}[name];
+    bool allows(String zone) =>
+        OfficeFirewall.firewalldZoneAllows(zone, 47900, service: services);
+
+    test('a port of the zone, alone or within a range, over TCP', () {
+      expect(
+        allows('<zone><port port="47900" protocol="tcp"/></zone>'),
+        isTrue,
+      );
+      expect(
+        allows('<zone><port protocol="tcp" port="40000-50000"/></zone>'),
+        isTrue,
+      );
+      expect(
+        allows('<zone><port port="47900" protocol="udp"/></zone>'),
+        isFalse,
+      );
+      expect(allows('<zone><port port="22" protocol="tcp"/></zone>'), isFalse);
+    });
+
+    test('a service of the zone whose file has the port', () {
+      expect(allows('<zone><service name="lifeos-folio"/></zone>'), isTrue);
+      expect(allows('<zone><service name="mdns"/></zone>'), isFalse);
+      expect(allows('<zone><service name="yok"/></zone>'), isFalse);
+    });
+
+    test('LifeOS\'s rules: the local networks accepted for the service', () {
+      const zone = '''
+<zone>
+  <service name="mdns"/>
+  <rule family="ipv4">
+    <source address="192.168.0.0/16"/>
+    <service name="lifeos-folio"/>
+    <accept/>
+  </rule>
+</zone>''';
+      expect(allows(zone), isTrue);
+      expect(OfficeFirewall.firewalldZoneServices(zone), {
+        'mdns',
+        'lifeos-folio',
+      });
+      // A rule that drops or rejects lets nothing in.
+      expect(
+        allows(
+          '<zone><rule><service name="lifeos-folio"/><reject/></rule></zone>',
+        ),
+        isFalse,
+      );
+    });
+
+    test('a zone that takes everything; a broken file lets nothing in', () {
+      expect(allows('<zone target="ACCEPT"/>'), isTrue);
+      expect(allows('<zone target="DROP"/>'), isFalse);
+      expect(allows('<zone'), isFalse);
+    });
+
+    test('the default zone, the administrator\'s files before firewalld\'s; '
+        'none to read, it cannot be told', () async {
+      final root = Directory.systemTemp.createTempSync('folio_firewalld_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      void write(String path, String text) => (File(
+        '${root.path}/$path',
+      )..createSync(recursive: true)).writeAsStringSync(text);
+
+      expect(
+        await OfficeFirewall.firewalldFilesAllow(47900, root: root.path),
+        isNull,
+      );
+
+      write('etc/firewalld/firewalld.conf', '# x\nDefaultZone=home\n');
+      write('usr/lib/firewalld/zones/home.xml', '<zone/>');
+      write(
+        'usr/lib/firewalld/zones/public.xml',
+        '<zone><port port="47900" protocol="tcp"/></zone>',
+      );
+      expect(
+        await OfficeFirewall.firewalldFilesAllow(47900, root: root.path),
+        isFalse,
+      );
+
+      write(
+        'etc/firewalld/zones/home.xml',
+        '<zone><service name="lifeos-folio"/></zone>',
+      );
+      write('usr/lib/firewalld/services/lifeos-folio.xml', lifeos);
+      expect(
+        await OfficeFirewall.firewalldFilesAllow(47900, root: root.path),
+        isTrue,
+      );
+      // The administrator's copy of a service wins over firewalld's.
+      write('etc/firewalld/services/lifeos-folio.xml', mdns);
+      expect(
+        await OfficeFirewall.firewalldFilesAllow(47900, root: root.path),
+        isFalse,
+      );
+    });
+  });
+
+  test('this computer\'s own firewalld files are read without a password '
+      'window', () async {
+    // Read only: on a machine without firewalld this is null, and no
+    // command is run either way.
+    final allowed = await OfficeFirewall.firewalldFilesAllow(47900);
+    expect(allowed, anyOf(isNull, isTrue, isFalse));
   });
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:xml/xml.dart';
 
 import '../platform/app_directories.dart';
 
@@ -51,17 +52,16 @@ class OfficeFirewall {
         final kind = await _linuxKind();
         if (kind == 'ufw') {
           // ufw's rules cannot be read without the administrator.
-          final mark = await _mark();
-          if (await mark.exists()) {
-            final kept = jsonDecode(await mark.readAsString());
-            if (kept is Map && kept['kapi'] == at) return false;
-          }
-          return true;
+          return !await _marked(at);
         }
         if (kind == 'firewalld') {
-          final r = await Process.run('firewall-cmd', ['--list-ports']);
-          if (r.exitCode != 0) return false;
-          return !firewalldAllows('${r.stdout}', at);
+          // Not firewall-cmd: where firewalld's polkit policy is the
+          // server's (LifeOS), even reading asks for the administrator's
+          // password, at every look. Its files are read by anyone on most
+          // systems; where they are not, the mark "İzin ver" left.
+          final allowed = await firewalldFilesAllow(at);
+          if (allowed != null) return !allowed;
+          return !await _marked(at);
         }
         return false;
       }
@@ -112,11 +112,9 @@ class OfficeFirewall {
           rules(at, kind: kind).join(' && '),
         ]);
         if (r.exitCode != 0) return false;
-        if (kind == 'ufw') {
-          final mark = await _mark();
-          await mark.parent.create(recursive: true);
-          await mark.writeAsString(jsonEncode({'kapi': at}));
-        }
+        final mark = await _mark();
+        await mark.parent.create(recursive: true);
+        await mark.writeAsString(jsonEncode({'kapi': at}));
         return true;
       }
       if (Platform.isWindows) {
@@ -312,12 +310,121 @@ $rules = @(Get-NetFirewallApplicationFilter -All |
   static String get macApp =>
       p.dirname(p.dirname(p.dirname(Platform.resolvedExecutable)));
 
-  /// Kept once ufw was opened from Folio, with the port it was opened for:
-  /// its rules cannot be read without the administrator. A hint only, for
-  /// Folio to say no more; it opens nothing.
+  /// Kept once the Linux firewall was opened from Folio, with the port it
+  /// was opened for: ufw's rules, and firewalld's files on some systems,
+  /// cannot be read without the administrator. A hint only, for Folio to
+  /// say no more; it opens nothing.
   static Future<File> _mark() async => File(
     p.join((await folioSupportDirectory()).path, 'guvenlik_duvari.json'),
   );
+
+  /// Whether "İzin ver" opened the firewall for [at].
+  static Future<bool> _marked(int at) async {
+    try {
+      final mark = await _mark();
+      if (!await mark.exists()) return false;
+      final kept = jsonDecode(await mark.readAsString());
+      return kept is Map && kept['kapi'] == at;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether firewalld's own files under [root] let TCP in on [at] in its
+  /// default zone: the zone's ports, its services, a rule that accepts
+  /// either (LifeOS's, from the local networks), or a zone that takes
+  /// everything. What the administrator set (/etc/firewalld) before what
+  /// came with firewalld (/usr/lib/firewalld). Null when they cannot be
+  /// read: then it cannot be told without the administrator.
+  @visibleForTesting
+  static Future<bool?> firewalldFilesAllow(int at, {String root = '/'}) async {
+    Future<String?> read(String path) async {
+      try {
+        final file = File(p.join(root, path));
+        return await file.exists() ? await file.readAsString() : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    Future<String?> either(String kind, String name) async =>
+        await read('etc/firewalld/$kind/$name.xml') ??
+        await read('usr/lib/firewalld/$kind/$name.xml');
+
+    final conf = await read('etc/firewalld/firewalld.conf');
+    final named = conf == null
+        ? null
+        : RegExp(
+            r'^\s*DefaultZone\s*=\s*(\S+)\s*$',
+            multiLine: true,
+          ).firstMatch(conf)?[1];
+    final zone = await either('zones', named ?? 'public');
+    if (zone == null) return null;
+    final services = <String, String?>{};
+    for (final name in firewalldZoneServices(zone)) {
+      services[name] = await either('services', name);
+    }
+    return firewalldZoneAllows(zone, at, service: (name) => services[name]);
+  }
+
+  /// The services a firewalld zone file names, on its own or in its rules.
+  @visibleForTesting
+  static Set<String> firewalldZoneServices(String zone) {
+    try {
+      return {
+        for (final s in XmlDocument.parse(zone).findAllElements('service'))
+          ?s.getAttribute('name'),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Whether the firewalld zone file [zone] lets TCP in on [at]; [service]
+  /// gives a service's file by its name, null when there is none.
+  @visibleForTesting
+  static bool firewalldZoneAllows(
+    String zone,
+    int at, {
+    required String? Function(String name) service,
+  }) {
+    final XmlElement root;
+    try {
+      root = XmlDocument.parse(zone).rootElement;
+    } catch (_) {
+      return false;
+    }
+    if (root.getAttribute('target')?.toUpperCase() == 'ACCEPT') return true;
+
+    bool portCovers(XmlElement port) {
+      if (port.getAttribute('protocol')?.toLowerCase() != 'tcp') return false;
+      return firewalldAllows('${port.getAttribute('port')}/tcp', at);
+    }
+
+    bool serviceCovers(XmlElement element) {
+      final name = element.getAttribute('name');
+      final file = name == null ? null : service(name);
+      if (file == null) return false;
+      try {
+        return XmlDocument.parse(file).rootElement
+            .findElements('port')
+            .any(portCovers);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (root.findElements('port').any(portCovers)) return true;
+    if (root.findElements('service').any(serviceCovers)) return true;
+    for (final rule in root.findElements('rule')) {
+      if (rule.findElements('accept').isEmpty) continue;
+      if (rule.findElements('port').any(portCovers) ||
+          rule.findElements('service').any(serviceCovers)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// PowerShell's -EncodedCommand is UTF-16LE.
   static List<int> _utf16(String text) => [
