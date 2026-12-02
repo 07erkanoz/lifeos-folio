@@ -493,8 +493,10 @@ class _AiPanelState extends State<AiPanel> {
       turn.attached = [for (final a in attachments) a.name];
       // The case's tools only for a program given Folio's tools.
       final record = _case;
+      // Through Atölye, when the phone's bridge gives them.
       final tools =
           AiAssistant.takesTools(provider) ||
+          await AiAssistant.atolyeHasTools(provider, _thread) ||
           await AiAssistant.antigravityFolio() != null;
       final withCase = record != null && tools;
       // Asked of no document and no case: the program finds the case.
@@ -603,7 +605,8 @@ class _AiPanelState extends State<AiPanel> {
       // Every program given Folio's tools has a session: of a document
       // and no case too, for the documents it writes to reach the panel
       // (taslak_oner) rather than the conversation.
-      final session = tools
+      // Through Atölye without them, Folio reads the week for it.
+      final session = tools || provider.viaAtolye
           ? await AiCaseSession.open(record, chat: _chatId)
           : null;
       _session = session;

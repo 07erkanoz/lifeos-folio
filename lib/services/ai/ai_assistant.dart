@@ -928,30 +928,63 @@ abstract final class AiAssistant {
       .replaceAll(RegExp(r'^```\w*\s*$', multiLine: true), '')
       .trim();
 
+  /// What marks, in [AiThread.ids], an Atölye conversation given Folio's
+  /// tools: one begun without them keeps going without.
+  static const atolyeTools = '+araclar';
+
+  /// Whether [provider], through Atölye, has Folio's tools in [thread]'s
+  /// conversation: one begun has what it was given; a new one has them
+  /// when the phone's bridge can give them.
+  static Future<bool> atolyeHasTools(
+    AiProvider provider,
+    AiThread? thread,
+  ) async {
+    if (!provider.viaAtolye) return false;
+    final kept = thread?.ids[provider];
+    if (kept != null) return kept.endsWith(atolyeTools);
+    return await AiAtolye.givesTools() == true;
+  }
+
   /// [prompt] asked of Atölye: Folio's rules go with the first message of
-  /// a conversation (the bridge takes no instructions of its own).
+  /// a conversation (the bridge takes no instructions of its own). With a
+  /// [caseSession], Folio's tools go with a new one when the bridge can
+  /// give them; else what Folio knows of the week goes with each question.
   static Future<String> _askAtolye(
     AiProvider provider,
     String prompt, {
     String? model,
     AiTier? tier,
+    AiCaseSession? caseSession,
     void Function(AiEvent event)? onEvent,
     Future<void>? cancel,
     AiThread? thread,
   }) async {
-    final session = thread?.ids[provider];
+    final kept = thread?.ids[provider];
+    final session = kept?.replaceFirst(
+      RegExp('${RegExp.escape(atolyeTools)}\$'),
+      '',
+    );
+    final here = caseSession == null ? null : FolioToolsHere(caseSession);
+    final withTools =
+        here != null &&
+        (kept == null
+            ? await AiAtolye.givesTools() == true
+            : kept.endsWith(atolyeTools));
+    final known = here == null || withTools ? null : await atolyeOffice(here);
     final text = [
       if (session == null) ...[
         '<talimat>',
         AiPrompts.core,
         '',
-        AiPrompts.atolye,
+        withTools ? AiPrompts.atolyeTools : AiPrompts.atolye,
         '</talimat>',
         '',
       ],
+      ?known,
       // The documents added are in it already (AiAttachment.block).
       prompt,
     ].join('\n');
+    var given = false;
     try {
       return await AiAtolye.ask(
         provider.atolyeAgent,
@@ -961,7 +994,12 @@ abstract final class AiAssistant {
             ? provider.defaultModel(tier ?? AiTier.strong)
             : model,
         effort: tier?.effort,
-        onSession: (id) => thread?.ids[provider] = id,
+        tools: withTools ? here.handle : null,
+        onTools: (g) => given = g,
+        onSession: (id) => thread?.ids[provider] =
+            given || (kept?.endsWith(atolyeTools) ?? false)
+            ? '$id$atolyeTools'
+            : id,
         onEvent: onEvent,
         cancel: cancel,
       );
@@ -969,6 +1007,43 @@ abstract final class AiAssistant {
       if (e.lost) thread?.ids.remove(provider);
       throw AiFailure(e.message, timedOut: e.timedOut);
     }
+  }
+
+  /// What Folio knows of the lawyer's next two weeks and latest notices,
+  /// for a program through Atölye that has not Folio's tools: null when
+  /// there is nothing, or it cannot be read.
+  @visibleForTesting
+  static Future<String?> atolyeOffice(FolioToolHost tools) async {
+    final now = DateTime.now();
+    String day(DateTime d) => d.toIso8601String().substring(0, 10);
+    final parts = <String>[];
+    for (final (title, name, args) in [
+      (
+        'Ajanda (bugünden 14 gün)',
+        'ajanda',
+        <String, Object?>{
+          'bas': day(now),
+          'bit': day(now.add(const Duration(days: 14))),
+        },
+      ),
+      ('Son 7 günün tebligatları', 'tebligatlar', <String, Object?>{'gun': 7}),
+    ]) {
+      try {
+        var got =
+            (await tools.call(name, args).timeout(const Duration(seconds: 20)))
+                .trim();
+        if (got.isEmpty || got.contains('"hata"')) continue;
+        if (got.length > 6000) got = '${got.substring(0, 6000)}…';
+        parts.add('$title:\n$got');
+      } catch (_) {}
+    }
+    if (parts.isEmpty) return null;
+    return [
+      '<folio_verisi tarih="${day(now)}">',
+      ...parts,
+      '</folio_verisi>',
+      '',
+    ].join('\n');
   }
 
   static String _said(String what, String who) {
@@ -1020,6 +1095,7 @@ abstract final class AiAssistant {
         prompt,
         model: model,
         tier: tier,
+        caseSession: caseSession,
         onEvent: onEvent,
         cancel: cancel,
         thread: thread,

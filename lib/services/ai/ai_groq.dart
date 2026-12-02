@@ -821,6 +821,11 @@ class FolioToolsHere implements FolioToolHost {
     ].join();
   }
 
+  /// A program's MCP message answered as the `--mcp` server would: what
+  /// Atölye brings from the phone's Termux ([AiAtolye]).
+  Future<Map<String, Object?>?> handle(Map<String, Object?> message) =>
+      _mcp.handle(message);
+
   @override
   Future<void> close() async {}
 }

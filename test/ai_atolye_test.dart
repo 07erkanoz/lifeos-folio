@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:evrak_convert/services/ai/ai_assistant.dart';
 import 'package:evrak_convert/services/ai/ai_atolye.dart';
 import 'package:evrak_convert/services/ai/ai_draft.dart';
+import 'package:evrak_convert/services/ai/ai_groq.dart';
+import 'package:evrak_convert/services/ai/ai_prompts.dart';
 import 'package:evrak_convert/services/security/secret_store.dart';
 
 /// The key kept in memory, as a phone's keystore would.
@@ -31,6 +33,12 @@ class _Bridge {
   final HttpServer server;
   final requests = <Map<String, Object?>>[];
   String token = 'folio-anahtar';
+
+  /// What it says it can ("dis_mcp": Folio's tools for its programs).
+  List<String> can = const [];
+
+  /// What Folio answered a program's MCP messages with.
+  final toolAnswers = <Map<String, Object?>>[];
 
   /// What a "gonder" is answered with, as events after its result.
   List<Map<String, Object?>> Function(String session) reply = (s) => [
@@ -67,6 +75,7 @@ class _Bridge {
             }
             answer({
               'surum': '0.18.0',
+              'yetenekler': b.can,
               'istemci': 'com.erkanoz.evrak_convert',
               'ajanlar': [
                 {'ad': 'claude', 'kurulu': true, 'giris': true},
@@ -124,6 +133,18 @@ class _Bridge {
               }),
             );
             ws.add(jsonEncode({'ev': 'bitti', 'oturum': 'o1'}));
+          case 'mcp_yanit':
+            answer({});
+            b.toolAnswers.add((m['mesaj'] as Map).cast<String, Object?>());
+            ws.add(
+              jsonEncode({
+                'ev': 'metin',
+                'oturum': 'o1',
+                'anahtar': 'm3#0',
+                'metin': 'Perşembe 10:00 duruşma var.',
+              }),
+            );
+            ws.add(jsonEncode({'ev': 'bitti', 'oturum': 'o1'}));
           case 'durdur':
             answer({});
         }
@@ -131,6 +152,23 @@ class _Bridge {
     });
     return b;
   }
+}
+
+/// Folio's tools as a test has them: the agenda has a hearing, the
+/// notices cannot be read.
+class _Tools implements FolioToolHost {
+  _Tools({this.empty = false});
+  final bool empty;
+  @override
+  Future<List<Map<String, Object?>>> tools() async => const [];
+  @override
+  Future<String> call(String name, Map<String, Object?> args) async => empty
+      ? ''
+      : name == 'ajanda'
+      ? 'Perşembe 10:00 Asliye Hukuk'
+      : '{"hata":"yok"}';
+  @override
+  Future<void> close() async {}
 }
 
 void main() {
@@ -217,6 +255,99 @@ void main() {
         AiAtolye.ask('claude', 'Devam', session: 'yok'),
         throwsA(isA<AtolyeFailure>().having((e) => e.lost, 'lost', isTrue)),
       );
+    },
+  );
+
+  test('a bridge that can is given Folio\'s tools; their calls are answered '
+      'here', () async {
+    bridge.can = const ['dis_mcp'];
+    bridge.reply = (s) => [
+      // A notification is not answered; its number is the bridge's own.
+      {
+        'ev': 'mcp',
+        'oturum': s,
+        'no': 1,
+        'mesaj': {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+      },
+      {
+        'ev': 'mcp',
+        'oturum': s,
+        'no': 2,
+        'mesaj': {
+          'jsonrpc': '2.0',
+          'id': 7,
+          'method': 'tools/call',
+          'params': {'name': 'ajanda', 'arguments': {}},
+        },
+      },
+    ];
+    final asked = <Map<String, Object?>>[];
+    bool? given;
+    final answer = await AiAtolye.ask(
+      'claude',
+      'Bu hafta duruşmalarım neler?',
+      tools: (m) async {
+        asked.add(m);
+        return m['id'] == null
+            ? null
+            : {
+                'jsonrpc': '2.0',
+                'id': m['id'],
+                'result': {
+                  'content': [
+                    {'type': 'text', 'text': 'Perşembe 10:00'},
+                  ],
+                },
+              };
+      },
+      onTools: (g) => given = g,
+    );
+    expect(answer, 'Perşembe 10:00 duruşma var.');
+    expect(given, isTrue);
+    expect(
+      bridge.requests.firstWhere((r) => r['op'] == 'oturum_ac')['mcp'],
+      'folio',
+    );
+    expect(asked, hasLength(2));
+    final sent = bridge.requests.singleWhere((r) => r['op'] == 'mcp_yanit');
+    expect(sent['oturum'], 'o1');
+    expect(sent['no'], 2);
+    expect(bridge.toolAnswers.single['id'], 7);
+  });
+
+  test('a bridge that cannot is not asked for them', () async {
+    bool? given;
+    await AiAtolye.ask(
+      'claude',
+      'Soru',
+      tools: (m) async => null,
+      onTools: (g) => given = g,
+      onEvent: (e) {
+        if (e is AiApproval) unawaited(e.answer('izin'));
+      },
+    );
+    expect(given, isFalse);
+    expect(
+      bridge.requests
+          .firstWhere((r) => r['op'] == 'oturum_ac')
+          .containsKey('mcp'),
+      isFalse,
+    );
+    expect(await AiAtolye.givesTools(), isFalse);
+    bridge.can = const ['dis_mcp'];
+    expect(await AiAtolye.givesTools(), isTrue);
+  });
+
+  test(
+    'without the tools, the week Folio knows goes with the question',
+    () async {
+      final office = await AiAssistant.atolyeOffice(_Tools());
+      expect(office, contains('<folio_verisi'));
+      expect(office, contains('Perşembe 10:00 Asliye Hukuk'));
+      expect(office, isNot(contains('tebligatlar')));
+      expect(await AiAssistant.atolyeOffice(_Tools(empty: true)), isNull);
+      expect(AiPrompts.atolye, contains('<folio_verisi>'));
+      expect(AiPrompts.atolyeTools, contains('mcp__folio__'));
     },
   );
 

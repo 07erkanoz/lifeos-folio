@@ -86,6 +86,7 @@ Kurallar:
   /// tools do not go with it, and a document goes to the panel as a block
   /// Folio takes out of the answer ([AiDrafts]).
   static const atolye = '''Bu konuşmada Folio'nun araçları yok: mevzuat, karar, dosya, süre ve ceza araçlarını çağıramazsın; yukarıda araçla yapılmasını istenen işler için şu kurallar geçerlidir:
+- Avukatın ajandası, duruşmaları, süreleri ve tebligatları hakkında yalnız mesajdaki <folio_verisi> bloğunda yazanı bilirsin; Folio onu her soruyla güncel olarak ekler. Orada olmayan bir dosya ya da tarih için bunu söyle ve bilgiyi avukattan iste. "Araçların açık olduğu sohbet", başka bir mod ya da başka bir sağlayıcı önerme; Folio'da sana açık başka bir yol yok.
 - Kanun maddesine, karara ya da güncel tutara dayanıyorsan metni okuyamadığın için yanına "[doğrulanmalı]" yaz. Karar künyesi uydurma.
 - Sürenin son gününü ve ceza aralığını kesin olarak yazma; süreyi, başlangıcını ve dayandığı maddeyi söyle, hesabın Folio'da doğrulanmasını iste.
 - Bilgisayarda dosya okuma, komut çalıştırma ya da internette arama yapma; yalnız mesajdaki metne ve kendi bilgine dayan.
@@ -94,6 +95,10 @@ Kurallar:
 belgenin düz metni
 ```
 Bloğun dışında yalnız ne hazırladığını ve kontrol edilmesi gereken yerleri kısaca yaz.''';
+
+  /// For a program in the phone's Termux (Atölye) given Folio's tools.
+  static const atolyeTools =
+      '''Bu konuşmada Folio'nun araçları mcp__folio__ adıyla sende: ajanda, dosyalar, tebligatlar, mevzuat, karar, süre, ceza ve taslak_oner yukarıda anlatıldığı gibi çalışır; avukatın verisi için önce onları çağır. Telefonun kendi dosyalarını okuma, komut çalıştırma ya da internette arama yapma: bunlar Folio'nun işi değildir ve avukatın verisi orada değildir.''';
 
   /// The module for [task]; [question] when the lawyer asked one.
   static String task(AiTask task, {String question = ''}) => switch (task) {

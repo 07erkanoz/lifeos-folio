@@ -41,9 +41,11 @@ class AtolyeFailure implements Exception {
 /// Atölye (tr.com.lifeos.atolye): Claude Code and Codex in the phone's
 /// Termux, behind a bridge on 127.0.0.1 that Folio speaks to over a
 /// WebSocket. Folio gets a key of its own once, from Atölye's own screen;
-/// the key and the port stay on this phone (never synced). Folio's tools do
-/// not go with it: the bridge runs the programs in a folder of its own and
-/// takes the document's text in the message.
+/// the key and the port stay on this phone (never synced). The bridge runs
+/// the programs in a folder of its own and takes the document's text in the
+/// message; one that can ([toolsIn]) gives them Folio's tools as an MCP
+/// server whose messages it brings here ("mcp") and Folio answers
+/// ("mcp_yanit").
 abstract final class AiAtolye {
   static const _channel = MethodChannel('lifeos_evrak/documents');
 
@@ -199,6 +201,28 @@ abstract final class AiAtolye {
         ),
   ];
 
+  /// Whether the bridge that said [hello] brings a program's calls of
+  /// Folio's tools here.
+  static bool toolsIn(Map<String, Object?> hello) {
+    final can = hello['yetenekler'];
+    return can is List && can.contains('dis_mcp');
+  }
+
+  /// Whether this phone's bridge gives Folio's tools; null when it cannot
+  /// be reached.
+  static Future<bool?> givesTools() async {
+    try {
+      final socket = await _connect();
+      try {
+        return toolsIn(socket.hello);
+      } finally {
+        await socket.close();
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// How long it may go quiet, and the longest an answer may take.
   static const quiet = Duration(minutes: 6);
   static const longest = Duration(minutes: 30);
@@ -206,13 +230,18 @@ abstract final class AiAtolye {
   /// [prompt] answered by [agent] ("claude", "codex") in Atölye: in the
   /// conversation [session] when given, else a new one, whose id is told to
   /// [onSession]. What it does on the way goes to [onEvent]; its tools are
-  /// asked of the lawyer there ([AiApproval]).
+  /// asked of the lawyer there ([AiApproval]). With [tools], a new
+  /// conversation is given Folio's tools when the bridge can ([toolsIn]):
+  /// each MCP message the program sends is answered by [tools], and
+  /// [onTools] told whether they were given.
   static Future<String> ask(
     String agent,
     String prompt, {
     String? session,
     String? model,
     String? effort,
+    Future<Map<String, Object?>?> Function(Map<String, Object?> message)? tools,
+    void Function(bool given)? onTools,
     void Function(String id)? onSession,
     void Function(AiEvent event)? onEvent,
     Future<void>? cancel,
@@ -221,13 +250,16 @@ abstract final class AiAtolye {
     try {
       var id = session;
       if (id == null) {
+        final give = tools != null && toolsIn(socket.hello);
         final opened = await socket.request('oturum_ac', {
           'ajan': agent,
           'mod': 'sor',
           'model': ?model,
           'effort': ?effort,
           'baslik': 'Folio',
+          if (give) 'mcp': mcpName,
         });
+        onTools?.call(give);
         final o = opened['oturum'];
         id = o is Map ? '${o['id'] ?? ''}' : '';
         if (id.isEmpty) throw const AtolyeFailure('Atölye oturum açamadı.');
@@ -243,7 +275,13 @@ abstract final class AiAtolye {
       );
       final sid = id;
       final listening = socket.events.listen((e) {
-        if (e['oturum'] == sid) reader.read(e);
+        if (e['oturum'] != sid) return;
+        if (e['ev'] == 'mcp') {
+          reader.heard = DateTime.now();
+          unawaited(_answerTool(socket, sid, e, tools, reader));
+          return;
+        }
+        reader.read(e);
       });
       unawaited(
         cancel?.then((_) async {
@@ -303,6 +341,54 @@ abstract final class AiAtolye {
       await socket.close();
     }
   }
+
+  /// The name Folio's tools go by in the program: `mcp__folio__…`.
+  static const mcpName = 'folio';
+
+  /// A program's MCP message answered by [tools] and given back to the
+  /// bridge; a notification is not answered.
+  static Future<void> _answerTool(
+    AtolyeSocket socket,
+    String session,
+    Map<String, Object?> e,
+    Future<Map<String, Object?>?> Function(Map<String, Object?> message)? tools,
+    AtolyeTurn reader,
+  ) async {
+    final message = e['mesaj'];
+    if (message is! Map) return;
+    final m = message.cast<String, Object?>();
+    final id = m['id'];
+    Map<String, Object?>? answer;
+    try {
+      answer = tools == null
+          ? {
+              'jsonrpc': '2.0',
+              'id': id,
+              'error': {
+                'code': -32601,
+                'message': 'Folio bu konuşmaya araç vermiyor.',
+              },
+            }
+          : await tools(m);
+    } catch (err) {
+      answer = {
+        'jsonrpc': '2.0',
+        'id': id,
+        'error': {'code': -32603, 'message': 'Folio: $err'},
+      };
+    }
+    if (id == null || answer == null) return;
+    reader.heard = DateTime.now();
+    try {
+      await socket.request('mcp_yanit', {
+        'oturum': session,
+        'no': e['no'],
+        'mesaj': answer,
+      });
+    } catch (_) {
+      // The program hears nothing: the bridge answers it as timed out.
+    }
+  }
 }
 
 /// One WebSocket to the bridge: requests answered by their number, the
@@ -319,8 +405,12 @@ class AtolyeSocket {
         }
         if (m is! Map) return;
         final message = m.cast<String, Object?>();
+        // An event has a number of the bridge's own ("mcp"): only what
+        // is not an event answers a request.
         final no = message['no'];
-        if (no is int && _waiting.containsKey(no)) {
+        if (!message.containsKey('ev') &&
+            no is int &&
+            _waiting.containsKey(no)) {
           final c = _waiting.remove(no)!;
           if (message.containsKey('hata')) {
             final said = '${message['hata']}';
