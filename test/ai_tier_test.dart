@@ -1,5 +1,4 @@
 import 'package:evrak_convert/services/ai/ai_assistant.dart';
-import 'package:evrak_convert/services/ai/ai_prompts.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
