@@ -35,7 +35,7 @@ Sırayla yapılacak; her biri bitince testleri geçer, main'e gider ve burada i�
    - [x] OCR (PDF sayfaları): Tesseract'a `--dpi` veriliyor; güveni 85'in altında ya da harfi küçük sayfa, harfleri ~30 px olacak çözünürlükte (150–400 dpi) yeniden çizilip Sauvola ile okunuyor, iyisi tutuluyor. Ölçüm: 30 sayfada +%3,1, kötüleşen yok; küçük puntolu tutanakta "Kanun" 5 → 11 kez okunuyor.
    - [x] OCR (tek sayfalık resimler: JPG, PNG, tek sayfa TIFF): kötü okunan resim harfleri ~30 px olacak şekilde büyütülüp (Pillow'un bicubic'iyle aynı, Dart'ta 0,2 sn) Sauvola ile yeniden okunuyor. 30 gerçek resimde (20 belge fotoğrafı/tarama, 10 ekran görüntüsü) metindeki kelime 2784 → 3426 (+%23), süre 19 → 58 sn. Çok sayfalı TIFF'ler (UYAP) henüz eski yoldan okunuyor.
    - İsteğe bağlı kayıplı küçültme ("e-posta/UYAP için"), ne kaybedileceği yazılarak. Siyah-beyaz G4 taramaları ~7 kat küçültüyor (93 sayfada 41,4 MB → 5,7 MB) ama sayfaların yarısındaki mühür/ıslak imza rengini siliyor: yalnız renksiz sayfalarda ya da açık onayla.
-8. **Android: kameradan PDF** `[~]` (CamScanner gibi): telefonun ana ekranında "Kameradan PDF tara". Google ML Kit belge tarayıcısı kenarları bulur, perspektifi düzeltir, 100 sayfaya kadar alır ve tek PDF verir; PDF sistemin kaydet penceresiyle seçilen yere yazılır, Folio'da açılır ve son açılanlara girer. Derlendi; telefonda denenecek.
+8. **Android: kameradan PDF** `[~]` (CamScanner gibi): telefonun ana ekranında "Kameradan PDF tara". Google ML Kit belge tarayıcısı kenarları bulur, perspektifi düzeltir, 100 sayfaya kadar alır ve tek PDF verir; PDF sistemin kaydet penceresiyle seçilen yere yazılır, Folio'da açılır ve son açılanlara girer. Android'de ML Kit, iOS'ta VisionKit ile çalışıyor (`lib/services/platform/document_scan.dart`).
    - **Kamera izni:** ML Kit kamerayı Google Play Hizmetleri'nin kendi ekranında açtığı için Folio izin istemiyor (29 Eylül 2026'da izinsiz yol seçildi). Play Hizmetleri olmayan telefonda tarayıcı açılmaz, bunu söyleyen bir uyarı çıkar.
 
 9. **Arayüz yenileme** `[~]` (12 Ekim 2026, kullanıcının referans tasarımlarına göre):
@@ -54,6 +54,11 @@ Sırayla yapılacak; her biri bitince testleri geçer, main'e gider ve burada i�
     - [x] Kenar çubuğundaki okunmamış sayısı hiç düşmüyordu: yalnızca UETS'in okunma (tebliğ) tarihine bakılıyordu. Artık Folio'da açılan tebligat "görüldü" sayılıyor (`uets_seen` tablosu); UETS'e bir şey gönderilmiyor, tebliğ tarihi ve süreler değişmiyor.
     - [x] Tebligatlarım'da **Tümünü okundu say** (Okunmamış sayacının yanında, onay sorarak).
     - [x] UETS girişinde "TC kimlik ve telefon numaram bu bilgisayarda hatırlansın" seçeneği; işaretliyken bilgiler Bağlan'a basılır basılmaz şifreli saklanıyor, işaret kaldırılınca siliniyor.
+11. **LifeOS Ofis telefon** `[~]` (9 Aralık 2026; onaylı taslak [docs/design/ofis-mobil-taslak.png](docs/design/ofis-mobil-taslak.png)): UYAP ve avukatlık özelliklerinden arındırılmış belge önizleme ve editör; kameradan PDF ve eksiksiz PDF araçlarıyla. Android ve iOS için ayrı uygulama.
+    - [x] 1. Araç envanteri (9 Aralık 2026): taslaktaki her aracın Folio'da olup olmadığı, Android ve iOS'ta çalışıp çalışmadığı; hazır / uyarlanacak / yeni yazılacak ([docs/ofis-mobil-envanter.md](docs/ofis-mobil-envanter.md)).
+    - [~] 2. Android Ofis telefon arayüzü: anasayfa (Aç, Tara, Yeni, sık araçlar, son belgeler), önizleme, editör (klavye üstü araç sırası), tarama, Araçlar, Yeni belge. Masaüstü Ofis değişmez.
+    - [ ] 3. Eksik araçlar: envanterde "yeni yazılacak" çıkanlar.
+    - [ ] 4. iOS Ofis: ayrı paket kimliği, ad ve simge; `ios.yml` ve `asc_release.py` Ofis'i de derleyip gönderir. Apple tarafı (App ID, App Store Connect kaydı, dağıtım profili, mağaza bilgileri) kullanıcıda.
 
 ### Biten maddeleri deneme
 
