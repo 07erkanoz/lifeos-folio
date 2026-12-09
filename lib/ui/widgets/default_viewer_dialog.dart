@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../services/platform/app_edition.dart';
 import '../../services/platform/viewer_file_types.dart';
 import '../../services/platform/viewer_registration.dart';
 
@@ -58,6 +59,8 @@ class _DefaultViewerDialogState extends State<DefaultViewerDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    // "$app" or "LifeOS Ofis": the program the documents open in.
+    final app = AppEdition.current.title;
     return PopScope(
       canPop: !_busy,
       child: AlertDialog(
@@ -71,20 +74,20 @@ class _DefaultViewerDialogState extends State<DefaultViewerDialog> {
               children: [
                 Text(
                   _android
-                      ? 'Belgeleri LifeOS Folio ile açın'
-                      : 'LifeOS Folio ile açılacak dosya türlerini seçin.',
+                      ? 'Belgeleri $app ile açın'
+                      : '$app ile açılacak dosya türlerini seçin.',
                 ),
                 const SizedBox(height: 8),
                 Text(
                   _android
-                      ? 'Önce varsayılan yapmak istediğiniz türde gerçek bir belge seçin. Ardından Android’in açma ekranında LifeOS Folio → “Her zaman” seçimini yapın. Her belge türü Android tarafından ayrı yönetilir; PDF, UDF veya DOCX için işlemi ayrı ayrı uygulayabilirsiniz.'
+                      ? 'Önce varsayılan yapmak istediğiniz türde gerçek bir belge seçin. Ardından Android’in açma ekranında $app → “Her zaman” seçimini yapın. Her belge türü Android tarafından ayrı yönetilir; PDF, UDF veya DOCX için işlemi ayrı ayrı uygulayabilirsiniz.'
                       : Platform.isWindows
                       ? 'Seçiminiz Windows ayarlarına hazırlanır. Atamayı açılan Windows ekranında onaylayın.'
                       : Platform.isLinux
                       ? 'Yalnızca seçtiğiniz türler atanır. Linux aynı içerik türünü kullanan uzantıları birlikte yönetir; örneğin TXT ve LOG.'
                       : Platform.isMacOS
-                      ? 'Seçtiğiniz türler Finder’da çift tıklanınca LifeOS Folio ile açılır. Her tür ayrı atanır; istediğiniz zaman Finder › Bilgi Al › Birlikte Aç ile geri alabilirsiniz.'
-                      : 'Android son seçimi belge açılırken yapar. İstediğiniz türde bir dosyayı açıp Folio → Her zaman seçin.',
+                      ? 'Seçtiğiniz türler Finder’da çift tıklanınca $app ile açılır. Her tür ayrı atanır; istediğiniz zaman Finder › Bilgi Al › Birlikte Aç ile geri alabilirsiniz.'
+                      : 'Android son seçimi belge açılırken yapar. İstediğiniz türde bir dosyayı açıp $app → Her zaman seçin.',
                   style: TextStyle(
                     fontSize: 12,
                     color: colors.onSurfaceVariant,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import '../../models/evrak_file.dart';
 import '../../services/platform/app_language.dart';
 import '../../services/signing/imz_file.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/default_viewer_dialog.dart';
 import '../widgets/folio_about_dialog.dart';
 import '../widgets/language_button.dart';
 import '../widgets/notice.dart';
@@ -977,10 +979,14 @@ class OfisPreviewActions extends StatelessWidget {
 
 /// Ofis's settings on a phone, from below: how it looks, its language,
 /// and what it is.
+///
+/// [defaultApp]: Ofis made the app documents open in. Android only: an
+/// iPhone lets no app be the one documents open in.
 Future<void> showOfisSettings(
   BuildContext context,
-  ThemeController appearance,
-) => showModalBottomSheet<void>(
+  ThemeController appearance, {
+  bool? defaultApp,
+}) => showModalBottomSheet<void>(
   context: context,
   showDragHandle: true,
   builder: (sheet) => SafeArea(
@@ -1034,6 +1040,24 @@ Future<void> showOfisSettings(
               ],
             ),
             const Divider(height: 28),
+            if (defaultApp ?? Platform.isAndroid)
+              ListTile(
+                key: const ValueKey('ofis-settings-default-app'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.open_in_browser_rounded),
+                title: Text(sheet.l.ofisDefaultApp),
+                subtitle: Text(sheet.l.ofisDefaultAppDetail),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  unawaited(
+                    showDialog<void>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (_) => const DefaultViewerDialog(),
+                    ),
+                  );
+                },
+              ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.info_outline_rounded),

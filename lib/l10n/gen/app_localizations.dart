@@ -254,6 +254,30 @@ abstract class AppLocalizations {
   /// **'Son belgelerde ara'**
   String get ofisPhoneSearch;
 
+  /// No description provided for @ofisDefaultApp.
+  ///
+  /// In tr, this message translates to:
+  /// **'Varsayılan uygulama'**
+  String get ofisDefaultApp;
+
+  /// No description provided for @ofisDefaultAppDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Desteklenen belgeler LifeOS Ofis ile açılsın'**
+  String get ofisDefaultAppDetail;
+
+  /// No description provided for @ofisFullScreen.
+  ///
+  /// In tr, this message translates to:
+  /// **'Tam ekran'**
+  String get ofisFullScreen;
+
+  /// No description provided for @ofisExitFullScreen.
+  ///
+  /// In tr, this message translates to:
+  /// **'Tam ekrandan çık'**
+  String get ofisExitFullScreen;
+
   /// No description provided for @ofisPhoneOpenDetail.
   ///
   /// In tr, this message translates to:

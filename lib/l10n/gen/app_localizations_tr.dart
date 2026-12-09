@@ -91,6 +91,19 @@ class AppLocalizationsTr extends AppLocalizations {
   String get ofisPhoneSearch => 'Son belgelerde ara';
 
   @override
+  String get ofisDefaultApp => 'Varsayılan uygulama';
+
+  @override
+  String get ofisDefaultAppDetail =>
+      'Desteklenen belgeler LifeOS Ofis ile açılsın';
+
+  @override
+  String get ofisFullScreen => 'Tam ekran';
+
+  @override
+  String get ofisExitFullScreen => 'Tam ekrandan çık';
+
+  @override
   String get ofisPhoneOpenDetail => 'Telefon, Drive';
 
   @override

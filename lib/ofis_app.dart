@@ -305,6 +305,7 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
     if (context == null) return;
     if (_editing && !await _drafts.confirm(context, only: _draft)) return;
     if (!mounted) return;
+    _setFullScreen(false);
     setState(() {
       _generation++;
       _liveAsk = 0;
@@ -407,6 +408,20 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
     }
   }
 
+  /// A document read with nothing else on screen: no bars, no viewer
+  /// tools, the phone's own status bar hidden too.
+  bool _fullScreen = false;
+
+  void _setFullScreen(bool value) {
+    if (_fullScreen == value) return;
+    setState(() => _fullScreen = value);
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(
+        value ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+      ),
+    );
+  }
+
   /// The phone's pages (docs/design/ofis-mobil-taslak.png): a phone or a
   /// tablet, where no window frame takes Ofis home, and any narrow window.
   bool _phone(BuildContext context) =>
@@ -418,6 +433,7 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
   /// Back: from the editor to the document it writes, else to the first
   /// page; unsaved work is asked about first ([_show]).
   void _back() {
+    if (_fullScreen) return _setFullScreen(false);
     final path = _path;
     unawaited(_show(_editing && path != null ? path : null));
   }
@@ -612,28 +628,66 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
       String kb(int bytes) => bytes < 1024 * 1024
           ? '${(bytes / 1024).ceil()} KB'
           : '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+      final full = _fullScreen && !imz;
       return Scaffold(
         key: ValueKey('ofis-preview-$_generation'),
-        appBar: AppBar(
-          leading: back,
-          titleSpacing: 0,
-          title: title(
-            p.basename(path),
-            Text(
-              [
-                imz ? context.l.ofisSignedDocument : file.format.label,
-                if (size != null) kb(size),
-              ].join(' · '),
-            ),
-          ),
-        ),
+        appBar: full
+            ? null
+            : AppBar(
+                leading: back,
+                titleSpacing: 0,
+                title: title(
+                  p.basename(path),
+                  Text(
+                    [
+                      imz ? context.l.ofisSignedDocument : file.format.label,
+                      if (size != null) kb(size),
+                    ].join(' · '),
+                  ),
+                ),
+                actions: [
+                  if (!imz)
+                    IconButton(
+                      key: const ValueKey('ofis-fullscreen'),
+                      tooltip: context.l.ofisFullScreen,
+                      onPressed: () => _setFullScreen(true),
+                      icon: const Icon(Icons.fullscreen_rounded),
+                    ),
+                ],
+              ),
         body: imz
             ? ImzView(path: path)
-            : FilePreview(
-                path: path,
-                onCropped: (saved) => unawaited(_openPath(saved)),
+            : Stack(
+                children: [
+                  Positioned.fill(
+                    child: FilePreview(
+                      path: path,
+                      chrome: !full,
+                      onCropped: (saved) => unawaited(_openPath(saved)),
+                    ),
+                  ),
+                  // The way back out, over the page rather than a strip of it.
+                  if (full)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + 8,
+                      right: 8,
+                      child: Material(
+                        color: Colors.black.withValues(alpha: .55),
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          key: const ValueKey('ofis-exit-fullscreen'),
+                          tooltip: context.l.ofisExitFullScreen,
+                          onPressed: () => _setFullScreen(false),
+                          icon: const Icon(
+                            Icons.fullscreen_exit_rounded,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
-        bottomNavigationBar: imz
+        bottomNavigationBar: imz || full
             ? null
             : OfisPreviewActions(
                 onShare: () => unawaited(_share(path)),

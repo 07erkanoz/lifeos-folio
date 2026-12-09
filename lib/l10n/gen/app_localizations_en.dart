@@ -91,6 +91,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ofisPhoneSearch => 'Search recent documents';
 
   @override
+  String get ofisDefaultApp => 'Default app';
+
+  @override
+  String get ofisDefaultAppDetail => 'Open supported documents in LifeOS Ofis';
+
+  @override
+  String get ofisFullScreen => 'Full screen';
+
+  @override
+  String get ofisExitFullScreen => 'Leave full screen';
+
+  @override
   String get ofisPhoneOpenDetail => 'Phone, Drive';
 
   @override
