@@ -11,6 +11,7 @@ import '../../services/pdf/pdf_tools.dart';
 import '../../services/tiff/tiff_service.dart';
 import '../../services/platform/app_language.dart';
 import '../../services/platform/editor_window.dart';
+import '../../services/platform/phone_document_save.dart';
 import 'notice.dart';
 
 /// Asks where to keep [bytes] as a PDF, named [name] to begin with, and
@@ -20,6 +21,11 @@ Future<String?> savePdfAs(
   Uint8List bytes,
   String name,
 ) async {
+  // A phone's save screen is the system's, given the bytes: the readable
+  // copy kept here is what opens next (PhoneDocumentSave).
+  if (PhoneDocumentSave.here) {
+    return PhoneDocumentSave.save(fileName: name, bytes: bytes);
+  }
   final title = context.l.pdfSave;
   var path = await FilePicker.saveFile(
     dialogTitle: title,
@@ -34,14 +40,20 @@ Future<String?> savePdfAs(
 }
 
 /// Says the PDF at [path] was made, with a way straight to it: a window
-/// of its own.
+/// of its own, or where the app opens documents itself ([openMadePdf]).
 void pdfMade(BuildContext context, String path) => showNotice(
   context,
   context.l.pdfSaved(p.basename(path)),
   kind: NoticeKind.success,
   actionLabel: context.l.pdfOpen,
-  onAction: () => unawaited(PreviewWindow.open(path)),
+  onAction: () => unawaited(
+    openMadePdf == null ? PreviewWindow.open(path) : openMadePdf!(path),
+  ),
 );
+
+/// Where a PDF just made opens when the app shows documents in its own
+/// window rather than in one of their own: LifeOS Ofis on a phone.
+Future<void> Function(String path)? openMadePdf;
 
 /// Chosen pages of a PDF taken out as a PDF of their own: the pages as
 /// small pictures to press, and a box their numbers can be typed in, in

@@ -88,6 +88,163 @@ class AppLocalizationsEn extends AppLocalizations {
   String get ofisSignedDocument => 'E-signed document';
 
   @override
+  String get ofisPhoneSearch => 'Search recent documents';
+
+  @override
+  String get ofisPhoneOpenDetail => 'Phone, Drive';
+
+  @override
+  String get ofisScan => 'Scan';
+
+  @override
+  String get ofisScanDetail => 'Camera to PDF';
+
+  @override
+  String get ofisScanFailed => 'Could not scan';
+
+  @override
+  String get ofisPhoneNewDetail => 'Word, UDF, text';
+
+  @override
+  String get ofisAllTools => 'All tools';
+
+  @override
+  String get ofisTools => 'Tools';
+
+  @override
+  String get ofisShare => 'Share';
+
+  @override
+  String get ofisPrint => 'Print';
+
+  @override
+  String get ofisSaveAsPdf => 'Save as PDF';
+
+  @override
+  String get ofisRemoveFromRecent => 'Remove from the list';
+
+  @override
+  String get ofisSettings => 'Settings';
+
+  @override
+  String get ofisAppearance => 'Appearance';
+
+  @override
+  String get ofisAppearanceSystem => 'System';
+
+  @override
+  String get ofisAppearanceLight => 'Light';
+
+  @override
+  String get ofisAppearanceDark => 'Dark';
+
+  @override
+  String get ofisNewSheetTitle => 'New document';
+
+  @override
+  String get ofisNewSheetDetail =>
+      'Start with a blank document; you choose where it goes when you save.';
+
+  @override
+  String get ofisNewWord => 'Word document';
+
+  @override
+  String get ofisNewWordDetail => 'Opens in Word and Google Docs';
+
+  @override
+  String get ofisNewUdf => 'UDF document';
+
+  @override
+  String get ofisNewUdfDetail => 'UYAP Document Editor format';
+
+  @override
+  String get ofisNewText => 'Plain text';
+
+  @override
+  String get ofisNewTextDetail => 'Notes, lists, drafts';
+
+  @override
+  String get ofisNewOther => 'OTHER WAYS';
+
+  @override
+  String get ofisImagesToPdf => 'PDF from pictures';
+
+  @override
+  String get ofisImagesToPdfDetail => 'Makes photos and PDFs one PDF';
+
+  @override
+  String get ofisToolsPages => 'PAGES';
+
+  @override
+  String get ofisToolsSecurity => 'SIGNING AND SECURITY';
+
+  @override
+  String get ofisToolsContent => 'CONTENT';
+
+  @override
+  String get ofisToolsConvert => 'CONVERT';
+
+  @override
+  String get ofisToolMerge => 'Merge';
+
+  @override
+  String get ofisToolSplit => 'Split';
+
+  @override
+  String get ofisToolPages => 'Reorder, delete';
+
+  @override
+  String get ofisToolRotate => 'Rotate';
+
+  @override
+  String get ofisToolPageNumbers => 'Page numbers';
+
+  @override
+  String get ofisToolCompress => 'Compress';
+
+  @override
+  String get ofisToolSign => 'Sign';
+
+  @override
+  String get ofisToolWatermark => 'Watermark';
+
+  @override
+  String get ofisToolEncrypt => 'Password';
+
+  @override
+  String get ofisToolAnnotate => 'Notes, highlights';
+
+  @override
+  String get ofisToolForm => 'Fill a form';
+
+  @override
+  String get ofisToolOcr => 'Recognise text';
+
+  @override
+  String get ofisToolToPdf => 'To PDF';
+
+  @override
+  String get ofisToolToWord => 'To Word';
+
+  @override
+  String get ofisToolToImage => 'To pictures';
+
+  @override
+  String get ofisToolSoon => 'Coming soon';
+
+  @override
+  String get ofisToolSoonDetail => 'This tool comes in a coming version.';
+
+  @override
+  String get ofisToolNeedsPdf => 'This tool works on a PDF.';
+
+  @override
+  String get ofisToolPickPdf => 'Choose a PDF';
+
+  @override
+  String get ofisToolsNoDocument => 'A document is chosen first';
+
+  @override
   String whenToday(String clock) {
     return 'Today $clock';
   }

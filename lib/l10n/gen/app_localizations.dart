@@ -248,6 +248,318 @@ abstract class AppLocalizations {
   /// **'E-imzalı belge'**
   String get ofisSignedDocument;
 
+  /// No description provided for @ofisPhoneSearch.
+  ///
+  /// In tr, this message translates to:
+  /// **'Son belgelerde ara'**
+  String get ofisPhoneSearch;
+
+  /// No description provided for @ofisPhoneOpenDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Telefon, Drive'**
+  String get ofisPhoneOpenDetail;
+
+  /// No description provided for @ofisScan.
+  ///
+  /// In tr, this message translates to:
+  /// **'Tara'**
+  String get ofisScan;
+
+  /// No description provided for @ofisScanDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Kameradan PDF'**
+  String get ofisScanDetail;
+
+  /// No description provided for @ofisScanFailed.
+  ///
+  /// In tr, this message translates to:
+  /// **'Tarama yapılamadı'**
+  String get ofisScanFailed;
+
+  /// No description provided for @ofisPhoneNewDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Word, UDF, metin'**
+  String get ofisPhoneNewDetail;
+
+  /// No description provided for @ofisAllTools.
+  ///
+  /// In tr, this message translates to:
+  /// **'Tüm araçlar'**
+  String get ofisAllTools;
+
+  /// No description provided for @ofisTools.
+  ///
+  /// In tr, this message translates to:
+  /// **'Araçlar'**
+  String get ofisTools;
+
+  /// No description provided for @ofisShare.
+  ///
+  /// In tr, this message translates to:
+  /// **'Paylaş'**
+  String get ofisShare;
+
+  /// No description provided for @ofisPrint.
+  ///
+  /// In tr, this message translates to:
+  /// **'Yazdır'**
+  String get ofisPrint;
+
+  /// No description provided for @ofisSaveAsPdf.
+  ///
+  /// In tr, this message translates to:
+  /// **'PDF olarak kaydet'**
+  String get ofisSaveAsPdf;
+
+  /// No description provided for @ofisRemoveFromRecent.
+  ///
+  /// In tr, this message translates to:
+  /// **'Listeden kaldır'**
+  String get ofisRemoveFromRecent;
+
+  /// No description provided for @ofisSettings.
+  ///
+  /// In tr, this message translates to:
+  /// **'Ayarlar'**
+  String get ofisSettings;
+
+  /// No description provided for @ofisAppearance.
+  ///
+  /// In tr, this message translates to:
+  /// **'Görünüm'**
+  String get ofisAppearance;
+
+  /// No description provided for @ofisAppearanceSystem.
+  ///
+  /// In tr, this message translates to:
+  /// **'Sistem'**
+  String get ofisAppearanceSystem;
+
+  /// No description provided for @ofisAppearanceLight.
+  ///
+  /// In tr, this message translates to:
+  /// **'Açık'**
+  String get ofisAppearanceLight;
+
+  /// No description provided for @ofisAppearanceDark.
+  ///
+  /// In tr, this message translates to:
+  /// **'Koyu'**
+  String get ofisAppearanceDark;
+
+  /// No description provided for @ofisNewSheetTitle.
+  ///
+  /// In tr, this message translates to:
+  /// **'Yeni belge'**
+  String get ofisNewSheetTitle;
+
+  /// No description provided for @ofisNewSheetDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Boş bir belgeyle başlayın; kaydederken nereye kaydedileceğini seçersiniz.'**
+  String get ofisNewSheetDetail;
+
+  /// No description provided for @ofisNewWord.
+  ///
+  /// In tr, this message translates to:
+  /// **'Word belgesi'**
+  String get ofisNewWord;
+
+  /// No description provided for @ofisNewWordDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Word, Google Dokümanlar ile açılır'**
+  String get ofisNewWordDetail;
+
+  /// No description provided for @ofisNewUdf.
+  ///
+  /// In tr, this message translates to:
+  /// **'UDF belgesi'**
+  String get ofisNewUdf;
+
+  /// No description provided for @ofisNewUdfDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'UYAP Doküman Editörü biçimi'**
+  String get ofisNewUdfDetail;
+
+  /// No description provided for @ofisNewText.
+  ///
+  /// In tr, this message translates to:
+  /// **'Düz metin'**
+  String get ofisNewText;
+
+  /// No description provided for @ofisNewTextDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Not, liste, taslak'**
+  String get ofisNewTextDetail;
+
+  /// No description provided for @ofisNewOther.
+  ///
+  /// In tr, this message translates to:
+  /// **'BAŞKA YOLDAN'**
+  String get ofisNewOther;
+
+  /// No description provided for @ofisImagesToPdf.
+  ///
+  /// In tr, this message translates to:
+  /// **'Resimlerden PDF'**
+  String get ofisImagesToPdf;
+
+  /// No description provided for @ofisImagesToPdfDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Fotoğrafları ve PDF\'leri tek PDF yapar'**
+  String get ofisImagesToPdfDetail;
+
+  /// No description provided for @ofisToolsPages.
+  ///
+  /// In tr, this message translates to:
+  /// **'SAYFALAR'**
+  String get ofisToolsPages;
+
+  /// No description provided for @ofisToolsSecurity.
+  ///
+  /// In tr, this message translates to:
+  /// **'İMZA VE GÜVENLİK'**
+  String get ofisToolsSecurity;
+
+  /// No description provided for @ofisToolsContent.
+  ///
+  /// In tr, this message translates to:
+  /// **'İÇERİK'**
+  String get ofisToolsContent;
+
+  /// No description provided for @ofisToolsConvert.
+  ///
+  /// In tr, this message translates to:
+  /// **'DÖNÜŞTÜR'**
+  String get ofisToolsConvert;
+
+  /// No description provided for @ofisToolMerge.
+  ///
+  /// In tr, this message translates to:
+  /// **'Birleştir'**
+  String get ofisToolMerge;
+
+  /// No description provided for @ofisToolSplit.
+  ///
+  /// In tr, this message translates to:
+  /// **'Böl'**
+  String get ofisToolSplit;
+
+  /// No description provided for @ofisToolPages.
+  ///
+  /// In tr, this message translates to:
+  /// **'Sırala, sil'**
+  String get ofisToolPages;
+
+  /// No description provided for @ofisToolRotate.
+  ///
+  /// In tr, this message translates to:
+  /// **'Döndür'**
+  String get ofisToolRotate;
+
+  /// No description provided for @ofisToolPageNumbers.
+  ///
+  /// In tr, this message translates to:
+  /// **'Sayfa no.'**
+  String get ofisToolPageNumbers;
+
+  /// No description provided for @ofisToolCompress.
+  ///
+  /// In tr, this message translates to:
+  /// **'Sıkıştır'**
+  String get ofisToolCompress;
+
+  /// No description provided for @ofisToolSign.
+  ///
+  /// In tr, this message translates to:
+  /// **'İmzala'**
+  String get ofisToolSign;
+
+  /// No description provided for @ofisToolWatermark.
+  ///
+  /// In tr, this message translates to:
+  /// **'Filigran'**
+  String get ofisToolWatermark;
+
+  /// No description provided for @ofisToolEncrypt.
+  ///
+  /// In tr, this message translates to:
+  /// **'Şifrele'**
+  String get ofisToolEncrypt;
+
+  /// No description provided for @ofisToolAnnotate.
+  ///
+  /// In tr, this message translates to:
+  /// **'Not, vurgu'**
+  String get ofisToolAnnotate;
+
+  /// No description provided for @ofisToolForm.
+  ///
+  /// In tr, this message translates to:
+  /// **'Form doldur'**
+  String get ofisToolForm;
+
+  /// No description provided for @ofisToolOcr.
+  ///
+  /// In tr, this message translates to:
+  /// **'Metni tanı'**
+  String get ofisToolOcr;
+
+  /// No description provided for @ofisToolToPdf.
+  ///
+  /// In tr, this message translates to:
+  /// **'PDF\'e çevir'**
+  String get ofisToolToPdf;
+
+  /// No description provided for @ofisToolToWord.
+  ///
+  /// In tr, this message translates to:
+  /// **'Word\'e çevir'**
+  String get ofisToolToWord;
+
+  /// No description provided for @ofisToolToImage.
+  ///
+  /// In tr, this message translates to:
+  /// **'Resme çevir'**
+  String get ofisToolToImage;
+
+  /// No description provided for @ofisToolSoon.
+  ///
+  /// In tr, this message translates to:
+  /// **'Yakında'**
+  String get ofisToolSoon;
+
+  /// No description provided for @ofisToolSoonDetail.
+  ///
+  /// In tr, this message translates to:
+  /// **'Bu araç bir sonraki sürümde gelecek.'**
+  String get ofisToolSoonDetail;
+
+  /// No description provided for @ofisToolNeedsPdf.
+  ///
+  /// In tr, this message translates to:
+  /// **'Bu araç PDF belgede çalışır.'**
+  String get ofisToolNeedsPdf;
+
+  /// No description provided for @ofisToolPickPdf.
+  ///
+  /// In tr, this message translates to:
+  /// **'PDF seçin'**
+  String get ofisToolPickPdf;
+
+  /// No description provided for @ofisToolsNoDocument.
+  ///
+  /// In tr, this message translates to:
+  /// **'Önce bir belge seçilir'**
+  String get ofisToolsNoDocument;
+
   /// No description provided for @whenToday.
   ///
   /// In tr, this message translates to:

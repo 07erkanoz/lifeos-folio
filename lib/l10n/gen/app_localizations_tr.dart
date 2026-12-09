@@ -88,6 +88,163 @@ class AppLocalizationsTr extends AppLocalizations {
   String get ofisSignedDocument => 'E-imzalı belge';
 
   @override
+  String get ofisPhoneSearch => 'Son belgelerde ara';
+
+  @override
+  String get ofisPhoneOpenDetail => 'Telefon, Drive';
+
+  @override
+  String get ofisScan => 'Tara';
+
+  @override
+  String get ofisScanDetail => 'Kameradan PDF';
+
+  @override
+  String get ofisScanFailed => 'Tarama yapılamadı';
+
+  @override
+  String get ofisPhoneNewDetail => 'Word, UDF, metin';
+
+  @override
+  String get ofisAllTools => 'Tüm araçlar';
+
+  @override
+  String get ofisTools => 'Araçlar';
+
+  @override
+  String get ofisShare => 'Paylaş';
+
+  @override
+  String get ofisPrint => 'Yazdır';
+
+  @override
+  String get ofisSaveAsPdf => 'PDF olarak kaydet';
+
+  @override
+  String get ofisRemoveFromRecent => 'Listeden kaldır';
+
+  @override
+  String get ofisSettings => 'Ayarlar';
+
+  @override
+  String get ofisAppearance => 'Görünüm';
+
+  @override
+  String get ofisAppearanceSystem => 'Sistem';
+
+  @override
+  String get ofisAppearanceLight => 'Açık';
+
+  @override
+  String get ofisAppearanceDark => 'Koyu';
+
+  @override
+  String get ofisNewSheetTitle => 'Yeni belge';
+
+  @override
+  String get ofisNewSheetDetail =>
+      'Boş bir belgeyle başlayın; kaydederken nereye kaydedileceğini seçersiniz.';
+
+  @override
+  String get ofisNewWord => 'Word belgesi';
+
+  @override
+  String get ofisNewWordDetail => 'Word, Google Dokümanlar ile açılır';
+
+  @override
+  String get ofisNewUdf => 'UDF belgesi';
+
+  @override
+  String get ofisNewUdfDetail => 'UYAP Doküman Editörü biçimi';
+
+  @override
+  String get ofisNewText => 'Düz metin';
+
+  @override
+  String get ofisNewTextDetail => 'Not, liste, taslak';
+
+  @override
+  String get ofisNewOther => 'BAŞKA YOLDAN';
+
+  @override
+  String get ofisImagesToPdf => 'Resimlerden PDF';
+
+  @override
+  String get ofisImagesToPdfDetail => 'Fotoğrafları ve PDF\'leri tek PDF yapar';
+
+  @override
+  String get ofisToolsPages => 'SAYFALAR';
+
+  @override
+  String get ofisToolsSecurity => 'İMZA VE GÜVENLİK';
+
+  @override
+  String get ofisToolsContent => 'İÇERİK';
+
+  @override
+  String get ofisToolsConvert => 'DÖNÜŞTÜR';
+
+  @override
+  String get ofisToolMerge => 'Birleştir';
+
+  @override
+  String get ofisToolSplit => 'Böl';
+
+  @override
+  String get ofisToolPages => 'Sırala, sil';
+
+  @override
+  String get ofisToolRotate => 'Döndür';
+
+  @override
+  String get ofisToolPageNumbers => 'Sayfa no.';
+
+  @override
+  String get ofisToolCompress => 'Sıkıştır';
+
+  @override
+  String get ofisToolSign => 'İmzala';
+
+  @override
+  String get ofisToolWatermark => 'Filigran';
+
+  @override
+  String get ofisToolEncrypt => 'Şifrele';
+
+  @override
+  String get ofisToolAnnotate => 'Not, vurgu';
+
+  @override
+  String get ofisToolForm => 'Form doldur';
+
+  @override
+  String get ofisToolOcr => 'Metni tanı';
+
+  @override
+  String get ofisToolToPdf => 'PDF\'e çevir';
+
+  @override
+  String get ofisToolToWord => 'Word\'e çevir';
+
+  @override
+  String get ofisToolToImage => 'Resme çevir';
+
+  @override
+  String get ofisToolSoon => 'Yakında';
+
+  @override
+  String get ofisToolSoonDetail => 'Bu araç bir sonraki sürümde gelecek.';
+
+  @override
+  String get ofisToolNeedsPdf => 'Bu araç PDF belgede çalışır.';
+
+  @override
+  String get ofisToolPickPdf => 'PDF seçin';
+
+  @override
+  String get ofisToolsNoDocument => 'Önce bir belge seçilir';
+
+  @override
   String whenToday(String clock) {
     return 'Bugün $clock';
   }

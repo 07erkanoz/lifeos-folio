@@ -26,6 +26,7 @@ import 'services/platform/app_edition.dart';
 import 'services/platform/app_language.dart';
 import 'services/platform/document_intents.dart';
 import 'services/platform/document_launch.dart';
+import 'services/platform/document_scan.dart';
 import 'services/preview/pdf_fonts.dart';
 import 'services/signing/imz_file.dart';
 import 'services/desktop/mac_quit.dart';
@@ -34,7 +35,10 @@ import 'ui/agenda/agenda_page.dart' show AgendaColors;
 import 'ui/theme/app_theme.dart';
 import 'ui/theme/theme_controller.dart';
 import 'preview_app.dart' show PreviewFileMenu;
+import 'ui/ofis/ofis_phone.dart';
 import 'ui/widgets/pdf_tools_dialogs.dart';
+import 'ui/widgets/print_screen.dart';
+import 'ui/widgets/share_as.dart';
 import 'ui/widgets/viewer_bar.dart';
 import 'ui/widgets/desktop_frame.dart';
 import 'ui/widgets/document_history_dialog.dart';
@@ -213,6 +217,9 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
     unawaited(_appearance.load());
     unawaited(AppLanguage.instance.load());
     if (widget.desktopChrome) windowManager.addListener(this);
+    // Without a window of its own per document (a phone, a tablet), a PDF
+    // a tool made opens here.
+    if (!widget.desktopChrome) openMadePdf = _openPath;
     MacQuit.handle(_approveQuit);
     // A document another app or Finder opens in Ofis: on a phone and a Mac
     // it comes by the system's own way, not as an argument.
@@ -242,6 +249,7 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
   @override
   void dispose() {
     if (widget.desktopChrome) windowManager.removeListener(this);
+    if (openMadePdf == _openPath) openMadePdf = null;
     _live.dispose();
     unawaited(_opened?.cancel());
     _appearance.dispose();
@@ -399,6 +407,279 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
     }
   }
 
+  /// The phone's pages (docs/design/ofis-mobil-taslak.png): a phone or a
+  /// tablet, where no window frame takes Ofis home, and any narrow window.
+  bool _phone(BuildContext context) =>
+      !widget.desktopChrome &&
+      (Platform.isAndroid ||
+          Platform.isIOS ||
+          MediaQuery.sizeOf(context).width < 700);
+
+  /// Back: from the editor to the document it writes, else to the first
+  /// page; unsaved work is asked about first ([_show]).
+  void _back() {
+    final path = _path;
+    unawaited(_show(_editing && path != null ? path : null));
+  }
+
+  /// Camera to PDF: the phone's own scanner, the PDF opened here.
+  Future<void> _scan() async {
+    try {
+      final path = await DocumentScan.toPdf();
+      if (path != null) await _openPath(path);
+    } catch (e) {
+      final context = _context;
+      if (context != null && context.mounted) {
+        showNotice(
+          context,
+          context.l.ofisScanFailed,
+          detail: e.toString().replaceFirst('Bad state: ', ''),
+          kind: NoticeKind.error,
+        );
+      }
+    }
+  }
+
+  Future<void> _newFromSheet() async {
+    final context = _context;
+    if (context == null) return;
+    final choice = await showOfisNewSheet(context);
+    switch (choice) {
+      case OfisNewChoice.word:
+        await _new(EvrakFormat.docx);
+      case OfisNewChoice.udf:
+        await _new(EvrakFormat.udf);
+      case OfisNewChoice.text:
+        await _new(EvrakFormat.text);
+      case OfisNewChoice.fromPictures:
+        await _makePdf();
+      case null:
+    }
+  }
+
+  /// Pictures and PDFs made one PDF, which opens; [start] is in it first.
+  Future<void> _makePdf([String? start]) async {
+    final context = _context;
+    if (context == null) return;
+    final saved = await PdfBuilderDialog.show(context, initial: [?start]);
+    if (saved != null) await _openPath(saved);
+  }
+
+  Future<void> _share(String path) async {
+    final context = _context;
+    if (context != null) await shareAs(context, path);
+  }
+
+  Future<void> _print(String path) async {
+    final context = _context;
+    if (context == null) return;
+    try {
+      final pdf = await PreviewFileMenu.pdfOf(path);
+      if (pdf != null && context.mounted) {
+        await PrintScreen.show(context, pdf: pdf, name: p.basename(path));
+      }
+    } catch (e) {
+      if (context.mounted) {
+        showNotice(context, '$e', kind: NoticeKind.error);
+      }
+    }
+  }
+
+  Future<void> _forget(String path) async {
+    await _recent.remove(path);
+    if (mounted) setState(() {});
+  }
+
+  /// The tools made so far (docs/ofis-mobil-envanter.md).
+  static const _readyTools = {
+    OfisTool.merge,
+    OfisTool.split,
+    OfisTool.pages,
+    OfisTool.toPdf,
+  };
+
+  Future<void> _tools([String? path]) async {
+    final context = _context;
+    if (context == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (page) => OfisToolsPage(
+          path: path,
+          ready: _readyTools,
+          onTool: (tool) => unawaited(_runTool(page, tool, path)),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _runTool(BuildContext page, OfisTool tool, String? path) async {
+    bool isPdf(String? path) =>
+        path != null && p.extension(path).toLowerCase() == '.pdf';
+    // A PDF to work on: the one shown, else one chosen now.
+    Future<String?> pdf() async {
+      if (isPdf(path)) return path;
+      final picked = await FilePicker.pickFiles(
+        dialogTitle: page.l.ofisToolPickPdf,
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+      );
+      return picked?.files.single.path;
+    }
+
+    try {
+      switch (tool) {
+        case OfisTool.merge:
+          await _makePdf(path);
+        case OfisTool.split || OfisTool.pages:
+          final source = await pdf();
+          if (source == null || !page.mounted) return;
+          final saved = await PdfPagesDialog.show(page, source);
+          if (saved != null) await _openPath(saved);
+        case OfisTool.toPdf:
+          var source = path;
+          if (source == null) {
+            final picked = await FilePicker.pickFiles(
+              dialogTitle: page.l.ofisOpenDialog,
+              type: FileType.custom,
+              allowedExtensions: EvrakFormat.supportedExtensions,
+            );
+            source = picked?.files.single.path;
+          }
+          if (source == null || !page.mounted) return;
+          final bytes = await PreviewFileMenu.pdfOf(source);
+          if (bytes == null || !page.mounted) return;
+          final saved = await savePdfAs(
+            page,
+            bytes,
+            '${p.basenameWithoutExtension(source)}.pdf',
+          );
+          if (saved != null) await _openPath(saved);
+        default:
+      }
+    } catch (e) {
+      if (page.mounted) showNotice(page, '$e', kind: NoticeKind.error);
+    }
+  }
+
+  /// The phone's pages: the first page, a document with its row of
+  /// actions, the editor under a bar that leads back.
+  Widget _phoneBody(BuildContext context) {
+    if (_home) {
+      return OfisPhoneHome(
+        recent: _recent.files,
+        onOpen: () => unawaited(_open()),
+        onNew: () => unawaited(_newFromSheet()),
+        onOpenFile: (path) => unawaited(_openPath(path)),
+        onForget: (path) => unawaited(_forget(path)),
+        onShare: (path) => unawaited(_share(path)),
+        onTools: () => unawaited(_tools()),
+        onMakePdf: () => unawaited(_makePdf()),
+        onSettings: () => unawaited(showOfisSettings(context, _appearance)),
+        onScan: DocumentScan.available ? () => unawaited(_scan()) : null,
+        onLive: () => unawaited(_liveHub()),
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final path = _path;
+    final back = IconButton(
+      key: const ValueKey('ofis-back'),
+      tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+      onPressed: _back,
+      icon: const Icon(Icons.arrow_back_rounded),
+    );
+    Widget title(String name, Widget under) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+        ),
+        DefaultTextStyle.merge(
+          style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          child: under,
+        ),
+      ],
+    );
+    if (!_editing && path != null) {
+      final file = EvrakFile.fromPath(path);
+      final imz = ImzFile.isImz(path);
+      int? size;
+      try {
+        size = File(path).lengthSync();
+      } catch (_) {}
+      String kb(int bytes) => bytes < 1024 * 1024
+          ? '${(bytes / 1024).ceil()} KB'
+          : '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+      return Scaffold(
+        key: ValueKey('ofis-preview-$_generation'),
+        appBar: AppBar(
+          leading: back,
+          titleSpacing: 0,
+          title: title(
+            p.basename(path),
+            Text(
+              [
+                imz ? context.l.ofisSignedDocument : file.format.label,
+                if (size != null) kb(size),
+              ].join(' · '),
+            ),
+          ),
+        ),
+        body: imz
+            ? ImzView(path: path)
+            : FilePreview(
+                path: path,
+                onCropped: (saved) => unawaited(_openPath(saved)),
+              ),
+        bottomNavigationBar: imz
+            ? null
+            : OfisPreviewActions(
+                onShare: () => unawaited(_share(path)),
+                onTools: () => unawaited(_tools(path)),
+                onPrint: () => unawaited(_print(path)),
+                onEdit: _editable(path) ? () => unawaited(_edit()) : null,
+              ),
+      );
+    }
+    return Scaffold(
+      key: ValueKey('ofis-editor-page-$_generation'),
+      appBar: AppBar(
+        leading: back,
+        titleSpacing: 0,
+        title: title(
+          path == null
+              ? context.l.ofisNewDocumentTitle(_newFormat.defaultExtension)
+              : p.basename(path),
+          EditedDot(_draft.edited),
+        ),
+      ),
+      body: _editor(path, hostTabs: false),
+    );
+  }
+
+  Widget _editor(String? path, {required bool hostTabs}) => EditorWidget(
+    hostTabs: hostTabs,
+    key: ValueKey('ofis-editor-$_generation'),
+    draft: _draft,
+    initialFilePath: path,
+    initialFormat: path == null
+        ? (_recovery == null ? _newFormat : null)
+        : EvrakFormat.fromExtension(p.extension(path)),
+    recovery: _recovery,
+    reveal: _reveal,
+    liveAsk: _liveAsk,
+    fileHost: EditorFileHost(
+      onNew: () => unawaited(_new()),
+      onOpen: () => unawaited(_open()),
+      recent: () => _recent.files,
+      onOpenRecent: (file) => unawaited(_openPath(file.path)),
+      onRecovery: () => unawaited(_openRecovery()),
+    ),
+    onSaved: _saved,
+  );
+
   Widget _body() {
     if (_home) {
       return OfisHome(
@@ -472,28 +753,7 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
         ),
       );
     }
-    return Scaffold(
-      body: EditorWidget(
-        hostTabs: widget.desktopChrome,
-        key: ValueKey('ofis-editor-$_generation'),
-        draft: _draft,
-        initialFilePath: path,
-        initialFormat: path == null
-            ? (_recovery == null ? _newFormat : null)
-            : EvrakFormat.fromExtension(p.extension(path)),
-        recovery: _recovery,
-        reveal: _reveal,
-        liveAsk: _liveAsk,
-        fileHost: EditorFileHost(
-          onNew: () => unawaited(_new()),
-          onOpen: () => unawaited(_open()),
-          recent: () => _recent.files,
-          onOpenRecent: (file) => unawaited(_openPath(file.path)),
-          onRecovery: () => unawaited(_openRecovery()),
-        ),
-        onSaved: _saved,
-      ),
-    );
+    return Scaffold(body: _editor(path, hostTabs: widget.desktopChrome));
   }
 
   @override
@@ -592,7 +852,20 @@ class _OfisAppState extends State<OfisApp> with WindowListener {
           ): () =>
               unawaited(_new()),
         },
-        child: _body(),
+        child: Builder(
+          builder: (context) {
+            if (!_phone(context)) return _body();
+            // The phone's back: from a document to the first page; only
+            // there does it leave Ofis.
+            return PopScope(
+              canPop: _home,
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop) _back();
+              },
+              child: _phoneBody(context),
+            );
+          },
+        ),
       ),
     ),
   );
