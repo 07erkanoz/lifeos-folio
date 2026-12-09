@@ -125,6 +125,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Canlı belge opens its sheet: a code to join with, or a '
+      'document to share', (tester) async {
+    await phone(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('ofis-phone-live')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ofis-phone-live')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('ofis-phone-home')), findsOneWidget);
+    expect(
+      find.byType(BottomSheet).evaluate().isNotEmpty ||
+          find.byType(Dialog).evaluate().isNotEmpty,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a PDF a tool made opens in Ofis, not in a window of its own', (
     tester,
   ) async {
