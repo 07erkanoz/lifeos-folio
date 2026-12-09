@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>LifeOS Ofis · Mobil Taslak</title>
+<style>
+  @font-face { font-family: Inter; src: url(../../fonts/Inter-Variable.ttf); font-weight: 100 900; }
+  @font-face { font-family: Lora; src: url(../../fonts/Lora-Variable.ttf); font-weight: 400 700; }
+  :root {
+    --navy: #2E4A75; --navyDeep: #223A5E; --navyFill: #E9EEF6;
+    --orange: #E8873A; --orangeFill: #FDF0E4;
+    --page: #F5F6F8; --line: #E4E7EC; --muted: #6E7686; --ink: #1C2230;
+    --udf: #2E4A75; --word: #2B6CD6; --pdf: #D2453B; --txt: #6E7686;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #D9DEE6; font-family: Inter, sans-serif; color: var(--ink);
+         padding: 34px 30px 26px; }
+  h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.3px; }
+  .lead { margin: 0 0 26px; color: #4B5465; font-size: 13.5px; }
+  .row { display: flex; gap: 34px; justify-content: center; margin-bottom: 30px; }
+  .phone { width: 390px; height: 844px; background: var(--page); border-radius: 38px; overflow: hidden;
+           border: 10px solid #12161D; box-shadow: 0 22px 50px rgba(20,30,50,.28); position: relative;
+           display: flex; flex-direction: column; }
+  .status { height: 34px; flex: none; display: flex; justify-content: space-between; align-items: center;
+            padding: 0 24px; font-size: 13px; font-weight: 600; background: #fff; }
+  .label { text-align: center; font-size: 13px; color: #3F4757; margin-top: 12px; font-weight: 700; }
+  .note { text-align: center; font-size: 11.5px; color: #5D6576; margin-top: 3px; max-width: 390px; }
+  svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.9;
+        stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .bar { height: 56px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px;
+         background: #fff; border-bottom: 1px solid var(--line); }
+  .ib { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 21px; color: #3A4252; }
+  .bar .title { flex: 1; min-width: 0; padding: 0 4px; }
+  .bar .title b { display: block; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar .title span { font-size: 11.5px; color: var(--muted); }
+
+  /* 1 · home */
+  .brand { display: flex; align-items: center; gap: 10px; flex: 1; padding-left: 10px; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: var(--navy); position: relative; }
+  .logo::before { content: ""; position: absolute; left: 9px; top: 6px; width: 12px; height: 17px;
+                  background: #FBF8F3; border-radius: 2px; }
+  .logo::after { content: ""; position: absolute; left: 4px; top: 11px; width: 22px; height: 8px;
+                 border: 2px solid var(--orange); border-radius: 50%; transform: rotate(-14deg); }
+  .brand b { font-size: 17px; letter-spacing: -.2px; }
+  .brand b i { font-style: normal; color: var(--orange); }
+  .scroll { flex: 1; overflow: hidden; padding: 14px 16px 0; }
+  .search { height: 44px; background: #fff; border: 1px solid var(--line); border-radius: 22px;
+            display: flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--muted); font-size: 14px; }
+  .search svg { width: 19px; height: 19px; }
+  .big { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 18px; }
+  .big div { height: 92px; border-radius: 18px; padding: 14px; display: flex; flex-direction: column;
+             justify-content: space-between; font-weight: 700; font-size: 15px; }
+  .big .open { background: var(--navy); color: #fff; }
+  .big .new { background: #fff; border: 1px solid var(--line); color: var(--ink); }
+  .big .new svg { color: var(--orange); }
+  .big small { display: block; font-weight: 500; font-size: 11.5px; opacity: .75; margin-top: 2px; }
+  .head { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 8px; }
+  .seg { display: flex; background: #E8EBF0; border-radius: 10px; padding: 3px; }
+  .seg span { font-size: 12.5px; font-weight: 600; padding: 5px 12px; border-radius: 8px; color: #535B6B; }
+  .seg span.on { background: #fff; color: var(--navy); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .head a { font-size: 12.5px; color: var(--navy); font-weight: 600; }
+  .file { background: #fff; border: 1px solid var(--line); border-radius: 14px; display: flex;
+          align-items: center; gap: 12px; padding: 10px 8px 10px 10px; margin-bottom: 8px; }
+  .ft { width: 38px; height: 44px; border-radius: 9px; display: grid; place-items: center; flex: none;
+        font-size: 10.5px; font-weight: 800; color: #fff; }
+  .file .g { flex: 1; min-width: 0; }
+  .file .n { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file .k { font-size: 11.5px; color: var(--muted); margin-top: 3px; display: flex; gap: 6px; align-items: center; }
+  .pin { color: var(--orange); }
+  .dot3 { color: #9AA2B1; }
+  .live { margin: 10px 0 0; border-radius: 14px; background: var(--orangeFill); border: 1px solid #F6D9BF;
+          padding: 12px; display: flex; gap: 12px; align-items: center; }
+  .live .c { width: 38px; height: 38px; border-radius: 10px; background: var(--orange); color: #fff;
+             display: grid; place-items: center; }
+  .live b { font-size: 13.5px; display: block; }
+  .live span { font-size: 11.5px; color: #7A5B3E; }
+
+  /* 2 · preview */
+  .viewer { flex: 1; background: #E6E9EE; padding: 14px 18px 0; overflow: hidden; position: relative; }
+  .paper { background: #fff; border-radius: 4px; box-shadow: 0 2px 10px rgba(20,30,50,.12);
+           padding: 30px 26px; font-family: Lora, serif; font-size: 10.6px; line-height: 1.62; color: #22262E;
+           height: 600px; overflow: hidden; }
+  .paper h3 { text-align: center; font-size: 12px; margin: 0 0 12px; letter-spacing: .3px; }
+  .paper p { margin: 0 0 8px; text-align: justify; }
+  .paper .r { text-align: right; }
+  mark { background: #FFE7A3; padding: 0 1px; }
+  .pages { position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px; background: rgba(28,34,48,.78);
+           color: #fff; font-size: 11.5px; font-weight: 600; padding: 4px 11px; border-radius: 12px; }
+  .zoom { position: absolute; right: 26px; bottom: 12px; background: #fff; border-radius: 12px;
+          box-shadow: 0 2px 8px rgba(0,0,0,.12); padding: 6px 10px; font-size: 11.5px; font-weight: 700; color: #4B5465; }
+  .actions { flex: none; background: #fff; border-top: 1px solid var(--line); padding: 10px 12px 18px;
+             display: flex; align-items: center; gap: 6px; }
+  .actions .a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px;
+                font-size: 11px; color: #4B5465; font-weight: 600; }
+  .actions .edit { flex: 1.5; height: 48px; border-radius: 24px; background: var(--navy); color: #fff;
+                   display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; font-size: 14.5px; }
+
+  /* 3 · editor */
+  .saved { display: inline-flex; align-items: center; gap: 5px; }
+  .saved i { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); display: inline-block; }
+  .doc { flex: 1; background: #fff; padding: 20px 22px; font-family: Lora, serif; font-size: 15px;
+         line-height: 1.6; overflow: hidden; }
+  .doc h2 { font-size: 17px; margin: 0 0 12px; text-align: center; }
+  .doc p { margin: 0 0 12px; }
+  .caret { display: inline-block; width: 2px; height: 19px; background: var(--navy); vertical-align: -4px; }
+  .sel { background: #CFDCF2; }
+  .fmt { flex: none; background: #F7F8FA; border-top: 1px solid var(--line); height: 50px;
+         display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+  .fmt .b { min-width: 38px; height: 38px; border-radius: 9px; display: grid; place-items: center;
+            font-size: 15px; color: #353D4C; font-weight: 600; }
+  .fmt .b.on { background: var(--navyFill); color: var(--navy); }
+  .fmt .sep { width: 1px; height: 24px; background: var(--line); margin: 0 3px; }
+  .fmt .sty { font-size: 12.5px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px;
+              height: 34px; display: flex; align-items: center; gap: 4px; background: #fff; }
+  .kbd { flex: none; height: 262px; background: #D3D7DE; padding: 8px 4px; display: flex; flex-direction: column; gap: 9px; }
+  .kr { display: flex; gap: 5px; justify-content: center; }
+  .kr span { width: 33px; height: 44px; background: #fff; border-radius: 6px; display: grid; place-items: center;
+             font-size: 17px; box-shadow: 0 1px 0 rgba(0,0,0,.25); }
+  .kr span.w { width: 190px; }
+  .kr span.g { background: #B7BDC7; width: 48px; font-size: 13px; }
+
+  /* home: three doors and tools */
+  .big3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 14px 0 12px; }
+  .big3 div { height: 96px; border-radius: 16px; padding: 12px 11px; display: flex; flex-direction: column;
+              justify-content: space-between; font-weight: 700; font-size: 14px; }
+  .big3 small { display: block; font-weight: 500; font-size: 10.5px; opacity: .8; margin-top: 2px; }
+  .big3 .open { background: var(--navy); color: #fff; }
+  .big3 .scan { background: var(--orange); color: #fff; }
+  .big3 .new { background: #fff; border: 1px solid var(--line); }
+  .big3 .new svg { color: var(--navy); }
+  .tools { display: flex; gap: 6px; margin: 0 0 16px; overflow: hidden; }
+  .tools span { flex: none; display: flex; align-items: center; gap: 6px; background: #fff; border: 1px solid var(--line);
+                border-radius: 18px; padding: 6px 11px; font-size: 12px; font-weight: 600; color: #3A4252; }
+  .tools span svg { width: 15px; height: 15px; color: var(--navy); }
+  .tools span.all { background: var(--navyFill); border-color: var(--navyFill); color: var(--navy); }
+
+  /* 5 · scanner */
+  .cam { flex: 1; background: #1A1D22; position: relative; overflow: hidden; }
+  .cam .desk { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 40%, #5B5246 0%, #3A342C 55%, #26221D 100%); }
+  .cam .sheetpaper { position: absolute; left: 62px; top: 70px; width: 250px; height: 340px; background: #F4F1EA;
+                     transform: rotate(-4deg) skewX(-2deg); box-shadow: 0 8px 20px rgba(0,0,0,.45); padding: 26px 22px; }
+  .cam .sheetpaper i { display: block; height: 6px; background: #B9B4AA; border-radius: 3px; margin-bottom: 11px; }
+  .cam .edge { position: absolute; left: 58px; top: 64px; width: 258px; height: 350px; transform: rotate(-4deg) skewX(-2deg);
+               border: 2.5px solid var(--orange); border-radius: 3px; background: rgba(232,135,58,.10); }
+  .cam .edge b { position: absolute; width: 14px; height: 14px; background: #fff; border: 2.5px solid var(--orange); border-radius: 50%; }
+  .cam .hint { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.55);
+               color: #fff; font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 14px; white-space: nowrap; }
+  .cam .modes { position: absolute; bottom: 14px; left: 0; right: 0; display: flex; justify-content: center; gap: 18px;
+                font-size: 12px; font-weight: 700; color: rgba(255,255,255,.6); }
+  .cam .modes .on { color: var(--orange); }
+  .scanbar { flex: none; background: #0F1114; padding: 12px 18px 22px; color: #fff; }
+  .thumbs { display: flex; gap: 8px; margin-bottom: 14px; align-items: center; }
+  .thumbs .t { width: 44px; height: 58px; background: #F1EEE7; border-radius: 4px; position: relative; padding: 8px 6px; }
+  .thumbs .t i { display: block; height: 3px; background: #BDB8AE; margin-bottom: 5px; border-radius: 2px; }
+  .thumbs .t span { position: absolute; right: -5px; top: -5px; background: var(--orange); color: #fff; font-size: 10px;
+                    font-weight: 800; width: 18px; height: 18px; border-radius: 9px; display: grid; place-items: center; }
+  .thumbs small { font-size: 11.5px; color: #AEB4BF; margin-left: 4px; }
+  .shoot { display: flex; align-items: center; justify-content: space-between; }
+  .shoot .side { width: 84px; font-size: 12px; font-weight: 600; color: #C9CED6; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .shoot .btn { width: 68px; height: 68px; border-radius: 50%; border: 4px solid #fff; display: grid; place-items: center; }
+  .shoot .btn i { width: 54px; height: 54px; border-radius: 50%; background: #fff; display: block; }
+  .shoot .done { white-space: nowrap; background: var(--orange); color: #fff; border-radius: 20px; padding: 10px 14px; font-weight: 700; font-size: 13px; }
+
+  /* 6 · tools */
+  .tgroup { font-size: 11px; font-weight: 800; letter-spacing: .8px; color: var(--muted); margin: 14px 4px 8px; }
+  .tgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .tgrid div { background: #fff; border: 1px solid var(--line); border-radius: 13px; padding: 11px 6px 9px;
+               display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600;
+               text-align: center; color: #2C3341; }
+  .tgrid div em { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-style: normal; }
+  .tgrid div em svg { width: 20px; height: 20px; }
+  em.cn { background: var(--navyFill); color: var(--navy); }
+  em.co { background: var(--orangeFill); color: var(--orange); }
+
+  /* 4 · sheet */
+  .dim { position: absolute; inset: 34px 0 0 0; background: rgba(18,24,36,.45); }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 22px 22px 0 0;
+           padding: 10px 16px 22px; }
+  .grab { width: 40px; height: 4px; border-radius: 2px; background: #CDD2DA; margin: 0 auto 14px; }
+  .sheet h4 { margin: 0 4px 4px; font-size: 16px; }
+  .sheet .s { margin: 0 4px 14px; font-size: 12px; color: var(--muted); }
+  .opt { display: flex; align-items: center; gap: 14px; padding: 12px 8px; border-radius: 12px; }
+  .opt + .opt { border-top: 1px solid #F0F2F5; }
+  .opt b { display: block; font-size: 14px; }
+  .opt span { font-size: 12px; color: var(--muted); }
+  .opt .g { flex: 1; }
+  .sheet .div { font-size: 11px; font-weight: 800; letter-spacing: .8px; color: var(--muted); margin: 14px 8px 4px; }
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="18.5" r="1.3"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
+  <symbol id="share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1"/></symbol>
+  <symbol id="pdf" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 16.5h4"/></symbol>
+  <symbol id="print" viewBox="0 0 24 24"><path d="M7 9V3h10v6"/><rect x="3.5" y="9" width="17" height="8" rx="1.5"/><path d="M7 14h10v7H7z"/></symbol>
+  <symbol id="undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12"/></symbol>
+  <symbol id="redo" viewBox="0 0 24 24"><path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17.5" r="1"/></symbol>
+  <symbol id="align" viewBox="0 0 24 24"><path d="M4 6h16M4 10h16M4 14h16M4 18h10"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.2A4.5 4.5 0 0 1 21 18.5"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 3 3H7l3-3z"/><path d="M12 12v8"/></symbol>
+  <symbol id="cam" viewBox="0 0 24 24"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+  <symbol id="merge" viewBox="0 0 24 24"><path d="M5 4v5a3 3 0 0 0 3 3h8a3 3 0 0 1 3 3v5"/><path d="M19 4v5a3 3 0 0 1-3 3"/><path d="M16 17l3 3 3-3"/></symbol>
+  <symbol id="split" viewBox="0 0 24 24"><rect x="4" y="3" width="7" height="18" rx="1.5"/><rect x="13" y="3" width="7" height="18" rx="1.5"/></symbol>
+  <symbol id="pages" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><rect x="13" y="13" width="8" height="7" rx="1"/></symbol>
+  <symbol id="rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="squeeze" viewBox="0 0 24 24"><path d="M12 3v6M9 6l3 3 3-3M12 21v-6M9 18l3-3 3 3M4 12h16"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="sign" viewBox="0 0 24 24"><path d="M3 17c3-1 4-9 6-9s0 8 2 8 2-4 4-4 1 3 3 3 2-1 3-1"/><path d="M3 21h18"/></symbol>
+  <symbol id="stamp" viewBox="0 0 24 24"><path d="M9 3h6v6l3 4H6l3-4z"/><path d="M4 17h16v3H4z"/></symbol>
+  <symbol id="hash" viewBox="0 0 24 24"><path d="M9 4L7 20M17 4l-2 16M4 9h16M3 15h16"/></symbol>
+  <symbol id="ocr" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M12 9v7"/></symbol>
+  <symbol id="image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/></symbol>
+  <symbol id="word" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M9 11l1.5 6 1.5-4 1.5 4 1.5-6"/></symbol>
+  <symbol id="mark" viewBox="0 0 24 24"><path d="M4 20h6M14.5 4.5l5 5L10 19l-6 1 1-6z"/></symbol>
+  <symbol id="form" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h3M8 15h3M14 8l1.5 1.5L18 7M14 14h4v2h-4z"/></symbol>
+  <symbol id="tools" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol>
+  <symbol id="template" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+</svg>
+
+<h1>LifeOS Ofis · Telefon</h1>
+<p class="lead">Belge önizleme, editör, kameradan PDF ve tam PDF araçları. UYAP, büro, müvekkil, ajanda yok. Ofis'in kendi rengi: lacivert ve turuncu.</p>
+
+<div class="row">
+
+<!-- 1 · Anasayfa -->
+<div>
+<div class="phone">
+  <div class="status"><span>10:57</span><span>▾ ▮ %82</span></div>
+  <div class="bar">
+    <div class="brand"><div class="logo"></div><b>LifeOS <i>Ofis</i></b></div>
+    <div class="ib"><svg><use href="#gear"/></svg></div>
+  </div>
+  <div class="scroll">
+    <div class="search"><svg><use href="#search"/></svg>Son belgelerde ara</div>
+    <div class="big3">
+      <div class="open"><svg><use href="#folder"/></svg><span>Aç<small>Telefon, Drive</small></span></div>
+      <div class="scan"><svg><use href="#cam"/></svg><span>Tara<small>Kameradan PDF</small></span></div>
+      <div class="new"><svg><use href="#plus"/></svg><span>Yeni<small>UDF, Word, metin</small></span></div>
+    </div>
+    <div class="tools">
+      <span><svg><use href="#merge"/></svg>Birleştir</span>
+      <span><svg><use href="#sign"/></svg>İmzala</span>
+      <span><svg><use href="#squeeze"/></svg>Sıkıştır</span>
+      <span class="all"><svg><use href="#tools"/></svg>Tüm araçlar</span>
+    </div>
+    <div class="head">
+      <div class="seg"><span class="on">Son</span><span>Sabitlenen</span></div>
+      <a>Tümü</a>
+    </div>
+    <div class="file"><div class="ft" style="background:var(--word)">DOCX</div>
+      <div class="g"><div class="n">Kira Sözleşmesi Taslağı.docx</div><div class="k"><span class="pin"><svg style="width:12px;height:12px"><use href="#pin"/></svg></span>Bugün 10:42 · İndirilenler</div></div>
+      <span class="dot3"><svg><use href="#more"/></svg></span></div>
+    <div class="file"><div class="ft" style="background:var(--pdf)">PDF</div>
+      <div class="g"><div class="n">Teklif - Ekim 2026.pdf</div><div class="k">Bugün 09:15 · WhatsApp</div></div>
+      <span class="dot3"><svg><use href="#more"/></svg></span></div>
+    <div class="file"><div class="ft" style="background:var(--udf)">UDF</div>
+      <div class="g"><div class="n">Dilekçe.udf</div><div class="k">Dün 17:30 · Belgeler</div></div>
+      <span class="dot3"><svg><use href="#more"/></svg></span></div>
+    <div class="file"><div class="ft" style="background:var(--pdf)">PDF</div>
+      <div class="g"><div class="n">Fatura_2026_11.pdf</div><div class="k">2 gün önce · E-posta</div></div>
+      <span class="dot3"><svg><use href="#more"/></svg></span></div>
+    <div class="live"><div class="c"><svg><use href="#people"/></svg></div>
+      <div><b>Canlı belge</b><span>Yakındaki bir cihazla aynı belgede birlikte yaz · kodla katıl</span></div></div>
+  </div>
+</div>
+<div class="label">1 · Anasayfa</div>
+<div class="note">Üç kapı: Aç, Tara, Yeni. Altında sık araçlar, sonra son belgeler. Başka uygulamadan “Birlikte aç” ya da “Paylaş” ile gelen dosya doğrudan önizlemede açılır.</div>
+</div>
+
+<!-- 2 · Önizleme -->
+<div>
+<div class="phone">
+  <div class="status"><span>10:58</span><span>▾ ▮ %82</span></div>
+  <div class="bar">
+    <div class="ib"><svg><use href="#back"/></svg></div>
+    <div class="title"><b>Kira Sözleşmesi Taslağı.docx</b><span>Word · 4 sayfa · 86 KB</span></div>
+    <div class="ib"><svg><use href="#search"/></svg></div>
+    <div class="ib"><svg><use href="#more"/></svg></div>
+  </div>
+  <div class="viewer">
+    <div class="paper">
+      <h3>KİRA SÖZLEŞMESİ</h3>
+      <p><b>Madde 1 – Taraflar.</b> İşbu sözleşme, bir tarafta kiraya veren Ayşe Kaya (“Kiraya Veren”) ile diğer tarafta kiracı Mehmet Demir (“Kiracı”) arasında aşağıdaki şartlarla akdedilmiştir.</p>
+      <p><b>Madde 2 – Kiralanan.</b> Kiralanan taşınmaz, Muratpaşa / Antalya adresinde bulunan, 3+1, 125 m² brüt alanlı konuttur. Taşınmaz demirbaşları ekteki listede gösterilmiştir.</p>
+      <p><b>Madde 3 – Süre.</b> Kira süresi <mark>1 Ocak 2027</mark> tarihinden başlamak üzere bir yıldır. Süre bitiminde taraflarca aksi bildirilmedikçe sözleşme aynı şartlarla bir yıl uzar.</p>
+      <p><b>Madde 4 – Kira bedeli.</b> Aylık kira bedeli 25.000 TL olup her ayın ilk beş günü içinde Kiraya Veren’in banka hesabına peşin olarak ödenir. Yıllık artış, bir önceki yılın on iki aylık TÜFE ortalamasını geçemez.</p>
+      <p><b>Madde 5 – Depozito.</b> Kiracı, sözleşme imzalanırken iki aylık kira bedeli tutarında depozitoyu Kiraya Veren’e ödemiştir. Depozito, tahliyede hasar tespitinden sonra iade edilir.</p>
+      <p><b>Madde 6 – Kullanım.</b> Kiracı kiralananı özenle kullanmakla, komşulara saygı göstermekle yükümlüdür. Kiralanan, Kiraya Veren’in yazılı izni olmadan alt kiraya verilemez.</p>
+      <p class="r" style="margin-top:18px">Antalya, 28.11.2026</p>
+    </div>
+    <div class="pages">1 / 4</div>
+    <div class="zoom">%100</div>
+  </div>
+  <div class="actions">
+    <div class="a"><svg><use href="#share"/></svg>Paylaş</div>
+    <div class="a"><svg><use href="#tools"/></svg>Araçlar</div>
+    <div class="a"><svg><use href="#print"/></svg>Yazdır</div>
+    <div class="edit"><svg><use href="#pen"/></svg>Düzenle</div>
+  </div>
+</div>
+<div class="label">2 · Önizleme</div>
+<div class="note">PDF, UDF, Word, resim, metin aynı ekranda. Kaydırarak sayfa, iki parmakla yakınlaştırma, belgede arama. “Düzenle” yalnız düzenlenebilen biçimlerde.</div>
+</div>
+
+<!-- 3 · Editör -->
+<div>
+<div class="phone">
+  <div class="status"><span>11:03</span><span>▾ ▮ %81</span></div>
+  <div class="bar">
+    <div class="ib" style="color:var(--navy)"><svg><use href="#check"/></svg></div>
+    <div class="title"><b>Kira Sözleşmesi Taslağı.docx</b><span class="saved"><i></i>Kaydedilmedi</span></div>
+    <div class="ib"><svg><use href="#undo"/></svg></div>
+    <div class="ib"><svg><use href="#redo"/></svg></div>
+    <div class="ib"><svg><use href="#more"/></svg></div>
+  </div>
+  <div class="doc">
+    <h2>KİRA SÖZLEŞMESİ</h2>
+    <p><b>Madde 3 – Süre.</b> Kira süresi <span class="sel">1 Ocak 2027</span> tarihinden başlamak üzere bir yıldır.</p>
+    <p><b>Madde 4 – Kira bedeli.</b> Aylık kira bedeli 27.500<span class="caret"></span> TL olup her ayın ilk beş günü içinde ödenir.</p>
+  </div>
+  <div class="fmt">
+    <div class="b sty">Paragraf ▾</div>
+    <div class="b on">B</div>
+    <div class="b"><i style="font-family:Lora">I</i></div>
+    <div class="b"><u>U</u></div>
+    <div class="sep"></div>
+    <div class="b"><svg><use href="#list"/></svg></div>
+    <div class="b"><svg><use href="#align"/></svg></div>
+    <div class="b"><svg><use href="#link"/></svg></div>
+  </div>
+  <div class="kbd">
+    <div class="kr"><span>q</span><span>w</span><span>e</span><span>r</span><span>t</span><span>y</span><span>u</span><span>ı</span><span>o</span><span>p</span></div>
+    <div class="kr"><span>a</span><span>s</span><span>d</span><span>f</span><span>g</span><span>h</span><span>j</span><span>k</span><span>l</span><span>ş</span></div>
+    <div class="kr"><span class="g">⇧</span><span>z</span><span>x</span><span>c</span><span>v</span><span>b</span><span>n</span><span>m</span><span class="g">⌫</span></div>
+    <div class="kr"><span class="g">123</span><span class="w"></span><span class="g">↵</span></div>
+  </div>
+</div>
+<div class="label">3 · Editör</div>
+<div class="note">Masaüstü şeridi yerine klavyenin üstünde tek sıra araç; kaydırınca hizalama, tablo, resim. ✓ kaydeder, “Kaydedilmedi” noktası kaydedince kaybolur.</div>
+</div>
+
+</div>
+<div class="row">
+
+<!-- 5 · Tara -->
+<div>
+<div class="phone">
+  <div class="status" style="background:#0F1114;color:#fff"><span>11:10</span><span>▾ ▮ %80</span></div>
+  <div class="bar" style="background:#0F1114;border-color:#0F1114;color:#fff">
+    <div class="ib" style="color:#fff"><svg><use href="#back"/></svg></div>
+    <div class="title"><b style="color:#fff">Tara</b><span style="color:#AEB4BF">Kenarlar otomatik bulunur</span></div>
+    <div class="ib" style="color:#fff"><svg><use href="#bolt"/></svg></div>
+  </div>
+  <div class="cam">
+    <div class="desk"></div>
+    <div class="sheetpaper"><i style="width:60%;margin:0 auto 18px"></i><i></i><i></i><i style="width:85%"></i><i></i><i></i><i style="width:70%"></i><i></i><i></i><i style="width:40%"></i></div>
+    <div class="edge"><b style="left:-8px;top:-8px"></b><b style="right:-8px;top:-8px"></b><b style="left:-8px;bottom:-8px"></b><b style="right:-8px;bottom:-8px"></b></div>
+    <div class="hint">Belge bulundu · sabit tutun</div>
+    <div class="modes"><span>Fotoğraf</span><span class="on">Belge</span><span>Kimlik kartı</span><span>Toplu</span></div>
+  </div>
+  <div class="scanbar">
+    <div class="thumbs">
+      <div class="t"><i></i><i></i><i style="width:70%"></i><i></i><span>1</span></div>
+      <div class="t"><i></i><i style="width:60%"></i><i></i><i></i><span>2</span></div>
+      <small>2 sayfa · sırala, kırp, döndür</small>
+    </div>
+    <div class="shoot">
+      <div class="side"><svg><use href="#image"/></svg>Galeriden</div>
+      <div class="btn"><i></i></div>
+      <div class="side"><span class="done">PDF yap ›</span></div>
+    </div>
+  </div>
+</div>
+<div class="label">4 · Tara (Kameradan PDF)</div>
+<div class="note">Kenar bulma, eğrilik düzeltme, birden çok sayfa. “PDF yap” sonra metin tanıma (OCR) ile aranabilir PDF kaydeder; kimlik kartı iki yüzü tek sayfaya koyar.</div>
+</div>
+
+<!-- 6 · Araçlar -->
+<div>
+<div class="phone">
+  <div class="status"><span>11:12</span><span>▾ ▮ %80</span></div>
+  <div class="bar">
+    <div class="ib"><svg><use href="#back"/></svg></div>
+    <div class="title"><b>Araçlar</b><span>Teklif - Ekim 2026.pdf · 6 sayfa</span></div>
+    <div class="ib"><svg><use href="#search"/></svg></div>
+  </div>
+  <div class="scroll" style="padding-top:4px">
+    <div class="tgroup">SAYFALAR</div>
+    <div class="tgrid">
+      <div><em class="cn"><svg><use href="#merge"/></svg></em>Birleştir</div>
+      <div><em class="cn"><svg><use href="#split"/></svg></em>Böl</div>
+      <div><em class="cn"><svg><use href="#pages"/></svg></em>Sırala, sil</div>
+      <div><em class="cn"><svg><use href="#rotate"/></svg></em>Döndür</div>
+      <div><em class="cn"><svg><use href="#hash"/></svg></em>Sayfa no.</div>
+      <div><em class="cn"><svg><use href="#squeeze"/></svg></em>Sıkıştır</div>
+    </div>
+    <div class="tgroup">İMZA VE GÜVENLİK</div>
+    <div class="tgrid">
+      <div><em class="co"><svg><use href="#sign"/></svg></em>İmzala</div>
+      <div><em class="co"><svg><use href="#stamp"/></svg></em>Filigran</div>
+      <div><em class="co"><svg><use href="#lock"/></svg></em>Şifrele</div>
+    </div>
+    <div class="tgroup">İÇERİK</div>
+    <div class="tgrid">
+      <div><em class="cn"><svg><use href="#mark"/></svg></em>Not, vurgu</div>
+      <div><em class="cn"><svg><use href="#form"/></svg></em>Form doldur</div>
+      <div><em class="cn"><svg><use href="#ocr"/></svg></em>Metni tanı</div>
+    </div>
+    <div class="tgroup">DÖNÜŞTÜR</div>
+    <div class="tgrid">
+      <div><em class="cn"><svg><use href="#pdf"/></svg></em>PDF'e çevir</div>
+      <div><em class="cn"><svg><use href="#word"/></svg></em>Word'e çevir</div>
+      <div><em class="cn"><svg><use href="#image"/></svg></em>Resme çevir</div>
+    </div>
+  </div>
+</div>
+<div class="label">5 · Araçlar</div>
+<div class="note">Önizlemeden ya da anasayfadan açılır; açık belgeye uygulanır, belge yoksa önce seçtirir. Sonuç yeni dosya olarak kaydedilir, asıl belge bozulmaz.</div>
+</div>
+
+<!-- 4 · Yeni belge -->
+<div>
+<div class="phone">
+  <div class="status"><span>10:57</span><span>▾ ▮ %82</span></div>
+  <div class="bar">
+    <div class="brand"><div class="logo"></div><b>LifeOS <i>Ofis</i></b></div>
+    <div class="ib"><svg><use href="#gear"/></svg></div>
+  </div>
+  <div class="scroll">
+    <div class="search"><svg><use href="#search"/></svg>Son belgelerde ara</div>
+    <div class="big3">
+      <div class="open"><svg><use href="#folder"/></svg><span>Aç<small>Telefon, Drive</small></span></div>
+      <div class="scan"><svg><use href="#cam"/></svg><span>Tara<small>Kameradan PDF</small></span></div>
+      <div class="new"><svg><use href="#plus"/></svg><span>Yeni<small>UDF, Word, metin</small></span></div>
+    </div>
+  </div>
+  <div class="dim"></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <h4>Yeni belge</h4>
+    <div class="s">Boş bir belgeyle başlayın; kaydederken nereye kaydedileceğini seçersiniz.</div>
+    <div class="opt"><div class="ft" style="background:var(--word)">DOCX</div><div class="g"><b>Word belgesi</b><span>Word, Google Dokümanlar ile açılır</span></div></div>
+    <div class="opt"><div class="ft" style="background:var(--udf)">UDF</div><div class="g"><b>UDF belgesi</b><span>UYAP Doküman Editörü biçimi</span></div></div>
+    <div class="opt"><div class="ft" style="background:var(--txt)">TXT</div><div class="g"><b>Düz metin</b><span>Not, liste, taslak</span></div></div>
+    <div class="div">BAŞKA YOLDAN</div>
+    <div class="opt"><div class="ft" style="background:var(--navyFill);color:var(--navy)"><svg><use href="#template"/></svg></div><div class="g"><b>Başka belgeden kopya</b><span>Mevcut bir belgeyi şablon olarak açar</span></div></div>
+    <div class="opt"><div class="ft" style="background:var(--orangeFill);color:var(--orange)"><svg><use href="#image"/></svg></div><div class="g"><b>Resimlerden PDF</b><span>Galerideki fotoğrafları tek PDF yapar</span></div></div>
+  </div>
+</div>
+<div class="label">6 · Yeni belge</div>
+<div class="note">Alttan açılan seçim: boş belge ya da başka bir belgeden, resimlerden başlamak.</div>
+</div>
+
+</div>
+</body>
+</html>
