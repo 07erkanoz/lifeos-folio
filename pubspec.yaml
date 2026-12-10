@@ -2,7 +2,7 @@ name: evrak_convert
 description: "LifeOS Folio — belge ve görsel önizleme, dönüştürme ve arşivleme"
 publish_to: 'none'
 
-version: 1.8.9+54
+version: 1.8.10+55
 
 environment:
   sdk: ^3.13.2

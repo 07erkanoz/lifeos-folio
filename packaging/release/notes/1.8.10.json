@@ -1,0 +1,8 @@
+{
+  "tr": "Hat (telefon uygulaması) ile bağlantı: bir müvekkil aradığında Hat, dosyalarını, yaklaşan duruşmalarını, sürelerini, yapılacak işlerini ve gizli olmayan notlarını gösterebilir; görüşmede yazılan not Folio'ya \"Telefon\" kanallı görüşme tutanağı olarak düşer. Yalnız telefonda Hat yüklüyse görünür ve başta kapalıdır: Ayarlar › \"Hat'a müvekkil bilgisi ver\". Para bilgisi ayrıca açılır. Her müvekkilin kartında \"Arayınca Hat'ta göster\" anahtarı vardır. Gizli notlar hiçbir zaman verilmez.",
+  "en": "Link with Hat (the phone app): when a client calls, Hat can show their cases, upcoming hearings, deadlines, tasks and open notes; a note written during the call lands in Folio as a phone meeting record. It shows only when Hat is installed on the phone and starts off: Settings › \"Give client details to Hat\". Money is turned on separately. Each client card has a \"Show in Hat when they call\" switch. Secret notes are never given.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.10: Hat (telefon uygulaması) ile müvekkil kartı bağlantısı.",
+    "en": "LifeOS Ofis 1.8.10: client card link with Hat (the phone app)."
+  }
+}
