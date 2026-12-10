@@ -8,14 +8,12 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:evrak_convert/l10n/gen/app_localizations.dart';
 import 'package:evrak_convert/models/evrak_file.dart';
 import 'package:evrak_convert/ofis_app.dart';
 import 'package:evrak_convert/services/platform/app_edition.dart';
 import 'package:evrak_convert/services/platform/app_language.dart';
 import 'package:evrak_convert/ui/ofis/ofis_phone.dart';
 import 'package:evrak_convert/ui/theme/app_theme.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';

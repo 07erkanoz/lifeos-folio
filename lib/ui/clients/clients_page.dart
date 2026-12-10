@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../tools/interest_page.dart';
 import '../../services/clients/client.dart';
+import '../../services/hat/hat_bridge.dart';
 import '../../services/enforcement/ledger_book.dart';
 import '../../services/clients/client_accounts.dart';
 import '../../services/clients/client_documents.dart';
@@ -1058,6 +1059,8 @@ class _ClientLine extends StatelessWidget {
                                 '${g!.open} açık',
                               if ((entry.client?.group ?? '').isNotEmpty)
                                 entry.client!.group,
+                              if (entry.client?.hatOff ?? false)
+                                "Hat'ta gizli",
                             ].join(' · '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -4353,6 +4356,7 @@ class _ContactDialogState extends State<_ContactDialog> {
   late final _group = TextEditingController(text: widget.client.group);
   late bool _body = widget.client.body;
   late bool _messages = widget.client.messages;
+  late bool _hat = !widget.client.hatOff;
 
   @override
   void dispose() {
@@ -4481,6 +4485,19 @@ class _ContactDialogState extends State<_ContactDialog> {
                 'WhatsApp, SMS ya da e-postayla siz gönderirsiniz.',
               ),
             ),
+            // Only where Hat (the dialer) is on this phone.
+            if (HatBridge.here || !_hat)
+            SwitchListTile(
+              key: const ValueKey('contact-hat'),
+              contentPadding: EdgeInsets.zero,
+              value: _hat,
+              onChanged: (v) => setState(() => _hat = v),
+              title: const Text("Arayınca Hat'ta göster"),
+              subtitle: const Text(
+                'Bu müvekkil aradığında Hat dosyaları, duruşmaları, süreleri '
+                've yapılacak işleri gösterir. Gizli notlar hiç gitmez.',
+              ),
+            ),
             Text(
               'Bilgiler alan alan eşitlenir: bir cihazda telefonu, ötekinde '
               'adresi değiştirirseniz ikisi de korunur.',
@@ -4522,6 +4539,7 @@ class _ContactDialogState extends State<_ContactDialog> {
                     note: _note.text.trim(),
                     noteSecret: _noteSecret,
                     messages: _messages,
+                    hatOff: !_hat,
                     names: names,
                     group: _group.text.trim(),
                   ),

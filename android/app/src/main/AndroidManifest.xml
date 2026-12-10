@@ -28,6 +28,12 @@
         android:name="${applicationName}"
         android:icon="${appIcon}"
         android:requestLegacyExternalStorage="true">
+        <!-- Hat (telefon uygulaması) için veri kapısı: müvekkil özeti ve görüşme notları.
+             exported, ama HatSaglayici her çağrıda çağıranın paketini ve imzasını denetler. -->
+        <provider
+            android:name=".HatSaglayici"
+            android:authorities="${applicationId}.hat"
+            android:exported="true" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.outgoing"
@@ -137,6 +143,8 @@
     <queries>
         <!-- Atölye: its CLI bridge offered only when it is installed. -->
         <package android:name="tr.com.lifeos.atolye" />
+        <!-- Hat: veri kapısında imzası denetlenir. -->
+        <package android:name="com.erkan.hat.telefon" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="*/*" />

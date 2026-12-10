@@ -11,6 +11,7 @@ import '../security/secret_store.dart';
 import '../uyap/uyap_mobile_api.dart';
 import 'agenda_reminders.dart';
 import 'portal_database.dart';
+import '../hat/hat_bridge.dart';
 import 'portal_sync.dart';
 import 'uyap_notice.dart';
 import 'uyap_notice_alerts.dart';
@@ -174,6 +175,15 @@ void folioBackgroundDispatcher() {
       await BackgroundNotices.check().timeout(const Duration(minutes: 8));
     } catch (_) {
       // Tried again at the next turn.
+    }
+    // Hat (the dialer): its notes kept, what it may see written, Folio
+    // closed or not.
+    if (Platform.isAndroid) {
+      try {
+        await HatBridge.runOnce(
+          await PortalDatabase.shared(),
+        ).timeout(const Duration(minutes: 1));
+      } catch (_) {}
     }
     return true;
   });

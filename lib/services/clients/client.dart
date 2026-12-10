@@ -20,6 +20,7 @@ class Client {
     this.note = '',
     this.noteSecret = false,
     this.messages = false,
+    this.hatOff = false,
     this.names = const [],
     required this.updated,
     this.removed = false,
@@ -78,6 +79,7 @@ class Client {
     'silindi',
     'buro',
     'mesajIzni',
+    'hatKapali',
     'grup',
     'gizli',
   ];
@@ -113,6 +115,11 @@ class Client {
   /// hearings and instalments: the day's list asks for them only then.
   final bool messages;
 
+  /// Not shown in Hat (the dialer) when they call: Hat is given nothing of
+  /// the client. Shown by default; kept only when off, so a device that
+  /// does not know it leaves the client shown.
+  final bool hatOff;
+
   /// The other names its cases write it with, folded: "AYŞE KARACA" and
   /// "Ayşe Karaca" are one client, a name told to be the same is too.
   final List<String> names;
@@ -141,6 +148,7 @@ class Client {
     String? note,
     bool? noteSecret,
     bool? messages,
+    bool? hatOff,
     List<String>? names,
     DateTime? updated,
     bool? removed,
@@ -164,6 +172,7 @@ class Client {
       note: note ?? this.note,
       noteSecret: noteSecret ?? this.noteSecret,
       messages: messages ?? this.messages,
+      hatOff: hatOff ?? this.hatOff,
       names: names ?? this.names,
       updated: now,
       removed: removed ?? this.removed,
@@ -197,6 +206,7 @@ class Client {
     note: note,
     noteSecret: noteSecret,
     messages: messages,
+    hatOff: hatOff,
     names: names,
     updated: updated,
     removed: removed,
@@ -360,6 +370,7 @@ class Client {
     note: (pick['not']! as (String, bool)).$1,
     noteSecret: (pick['not']! as (String, bool)).$2,
     messages: pick['mesajIzni']! as bool,
+    hatOff: pick['hatKapali']! as bool,
     names: names,
     updated: updated,
     removed: pick['silindi']! as bool,
@@ -393,6 +404,7 @@ class Client {
     'silindi': removed,
     'buro': office,
     'mesajIzni': messages,
+    'hatKapali': hatOff,
     'grup': group,
     'gizli': hidden,
   };
@@ -473,6 +485,7 @@ class Client {
     'not': note,
     if (noteSecret) 'notGizli': true,
     'mesajIzni': messages,
+    if (hatOff) 'hatKapali': true,
     'adlar': names,
     'guncelleme': updated.toIso8601String(),
     'silindi': removed,
@@ -516,6 +529,7 @@ class Client {
       note: s('not'),
       noteSecret: j['notGizli'] == true,
       messages: j['mesajIzni'] == true,
+      hatOff: j['hatKapali'] == true,
       names: [
         for (final n in j['adlar'] is List ? j['adlar'] as List : const [])
           if (n is String) n,
