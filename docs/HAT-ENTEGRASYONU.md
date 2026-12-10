@@ -84,6 +84,29 @@ Ofis sürümünde (`lifeos_ofis`) aynı ayarlar; büro paylaşımlı müvekkille
 ### A6. Bitince
 Ayrı dal + PR (`07erkanoz/lifeos-folio`). Raporda: PR bağlantısı, **kesin sözleşme** (URI, sütun adları, türler), Folio imza SHA-256'sı, test sonuçları. Birleştirme ve telefona kurulum kullanıcı onayıyla.
 
+### A7. Kesin sözleşme (Folio tarafı yapıldı, 10 Aralık 2026)
+
+- **Authority:** `com.erkanoz.evrak_convert.hat` (ofis sürümünde `com.erkanoz.lifeos_ofis.hat`). Sağlayıcı `HatSaglayici.kt`, `exported`; her çağrıda paket `com.erkan.hat.telefon` ve imza SHA-256 denetlenir.
+- **Folio yayın imzası SHA-256:** `E02B921B90661D84BBE3D95B1389371A20828E5CACBD2A76F3AA8644739B4917` (CI `release.yml` kaydı; Hat `hasSigningCertificate` ile doğrular).
+- **Veri yolu:** Folio Hat'ın görebileceğini `files/hat/ozet.json`'a yazar (`lib/services/hat/hat_bridge.dart`: açılışta, veritabanı değişince, 30 sn'de bir, uygulamaya dönünce ve arka plan görevinde). Sağlayıcı yalnız bu dosyayı okur; Folio kapalıyken de cevap verir. Dosya yazılırken yarım okunmaz (geçici dosya + rename).
+- **Tarihler** epoch ms (`*_MS`, yoksa 0); **tutarlar** biçimli metin + `*_KURUS` (Long). Numara eşleşmesi son 10 hane. Dosya numarası UYAP'taki gibi ("2025/412"), "E." eklenmez.
+
+| URI | Sütunlar (tür) |
+|---|---|
+| `muvekkil?numara=a,b,…` (en çok 200) | `NUMARA` (sorulan, String), `MID` (String), `AD`, `KURUM` (0/1), `DOSYA`, `ACIK`, `ISTINAF`, `DURDURULMUS` (Int), `GUNCELLEME_MS` (Long) |
+| `muvekkil/<MID>/dosyalar` | `DOSYA_KEY`, `NO`, `BIRIM`, `TUR`, `KARSI`, `DURUM` (open/stopped/appeal/closed), `DURUM_YAZI`, `DURUSMA_MS`, `DURUSMA_ISLEM`, `SURE_MS`, `SURE_TUR`, `SON_EVRAK`, `SON_EVRAK_MS`, `SON_NOT` (gizli değilse), `SON_NOT_MS` |
+| `muvekkil/<MID>/takvim?gun=60` (1–400) | `TUR` (durusma/sure/is/taksit), `ZAMAN_MS`, `DOSYA_KEY`, `NO`, `BIRIM`, `ISLEM`, `KARSI`, `TUTAR` (taksitte); bugünden itibaren, zamana göre |
+| `muvekkil/<MID>/isler` | `IS_ID`, `METIN`, `DOSYA_KEY`, `NO`, `BIRIM`, `ASAMA` (given/running/review), `ASAMA_YAZI`, `ONCELIK` (urgent/high/normal), `SON_MS`; ajandadaki dosyaya bağlı görevler (gizli ve bitmiş yok) + büro görevleri (Tamamlandı/İptal yok); önce Acil, sonra son gün |
+| `muvekkil/<MID>/hesap` | Para izni açıksa: özet satırı (`DOSYA_KEY` boş, yalnız TL) + dosya başına `UCRET`, `ODENEN`, `KALAN`, `GECIKEN`, `MASRAF_AVANS` (+ `*_KURUS`), `GECIKEN_ADET`, `SIRADAKI_MS` |
+| `muvekkil/<MID>/notlar` | `DOSYA_KEY` (boş = genel), `NO`, `METIN`, `ZAMAN_MS`, `TELEFON` (0/1); gizli olmayan müvekkil notu, dosya notları ve görüşme tutanakları, yeniden eskiye, en çok 50 |
+| `durum` | Teşhis: `BILGI`, `PARA`, `NOT` (0/1), `OZET_ADET` (özet yoksa −1), `OZET_MS`, `YAZILDI_MS` |
+| `gorusme` (insert) / `gorusme/<id>` (update, delete) | Alanlar: `MID`, `DOSYA_KEYLER`, `NOT`, `BASLANGIC_MS`, `SURE_SN`, `YON` (gelen/giden), `CEVAPLANDI`, `HAT_ID` (zorunlu, ≤64), `HATIRLAT` (yok/durusma_once/tarih), `HATIRLAT_MS`, `BITTI` (1 = kesin). "Hat'tan görüşme notu al" kapalıysa insert null döner. |
+
+- **Yalnız Hat yüklüyse:** Folio Android'de Hat'ın paketini ve imzasını denetler (`hatKurulu`). Hat yoksa Ayarlar'daki Hat bölümü ve müvekkil kartındaki anahtar görünmez, özet dosyası yazılmaz (varsa silinir).
+- **Ayarlar** (bu cihazda): "Hat'a müvekkil bilgisi ver" (kapalı), "Para bilgisini de ver" (kapalı; büroda parayı görmeyen cihazda hiç gelmez), "Hat'tan görüşme notu al" (açık). Bilgi kapalıyken her `muvekkil…` sorgusu boş döner.
+- **Müvekkil başına:** kartta "Arayınca Hat'ta göster" (alan `hatKapali`, yalnız kapalıyken yazılır, alan alan eşitlenir). Kapalı müvekkil özete hiç girmez.
+- **Not kesinleşince** (`BITTI=1`, Folio açılınca ya da arka plan görevinde): seçilen her dosyaya bir **görüşme tutanağı** (`ClientRecordKind.meeting`, `kanal: Telefon`, `konusulanlar` = not, `hat` = "Telefon görüşmesi · 04.12 10:42 · 6 dk"); dosya seçilmediyse müvekkilin genel kaydı. Dosya notunun (`CaseNote`) üstüne yazılmaz: o tek nottur ve eşitlemede çakışırdı. Hatırlatma ajandada görev olur ("duruşmadan önce": duruşmadan bir gün önce 09:00). `HAT_ID` ile çift kayıt olmaz; BITTI'siz taslak 7 gün sonra silinir.
+
 ---
 
 ## B. Hat tarafı (Kotlin/Compose, `:telefon`)

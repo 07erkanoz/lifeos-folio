@@ -23,6 +23,7 @@ import '../../services/portal/portal_database.dart';
 import '../../services/portal/portal_sync.dart';
 import '../../services/portal/uyap_notice.dart';
 import '../../services/portal/lifeos_agenda.dart';
+import '../../services/hat/hat_bridge.dart';
 import '../../services/portal/uyap_notice_alerts.dart';
 import '../../services/search/library_controller.dart';
 import '../../services/uets/uets_api.dart';
@@ -131,6 +132,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// Whether LifeOS's agenda names the clients (LifeosAgenda): off.
   bool _agendaNames = false;
+  bool _hatHere = false;
+  bool _hatInfo = false;
+  bool _hatMoney = false;
+  bool _hatNotes = true;
   String _version = '';
   String? _update;
   UpdateManifest? _newer;
@@ -190,6 +195,7 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       db = await PortalDatabase.shared();
     } catch (_) {}
+    final hatHere = await HatBridge.lookHere(db);
     var version = '';
     try {
       final info = await PackageInfo.fromPlatform();
@@ -203,6 +209,10 @@ class _SettingsPageState extends State<SettingsPage> {
       if (db != null) {
         _alerts = UyapNoticeAlerts.of(db);
         _agendaNames = LifeosAgenda.showsNames(db);
+        _hatHere = hatHere;
+        _hatInfo = HatBridge.gives(db);
+        _hatMoney = HatBridge.givesMoney(db);
+        _hatNotes = HatBridge.takesNotes(db);
       }
       _version = version;
     });
@@ -212,6 +222,20 @@ class _SettingsPageState extends State<SettingsPage> {
     await Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => page));
     if (mounted) await _load();
+  }
+
+  void _setHat({bool? info, bool? money, bool? notes}) {
+    setState(() {
+      _hatInfo = info ?? _hatInfo;
+      _hatMoney = money ?? _hatMoney;
+      _hatNotes = notes ?? _hatNotes;
+    });
+    final db = _db;
+    if (db == null) return;
+    if (info != null) HatBridge.setGives(db, info);
+    if (money != null) HatBridge.setGivesMoney(db, money);
+    if (notes != null) HatBridge.setTakesNotes(db, notes);
+    unawaited(HatBridgeWriter.refresh());
   }
 
   void _setAgendaNames(bool on) {
@@ -818,6 +842,49 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: settingsSwitch(_agendaNames, _setAgendaNames),
               ),
             ),
+          if (Platform.isAndroid && _hatHere) ...[
+            _Entry(
+              'hat telefon arama müvekkil kartı kvkk',
+              SettingsRow(
+                key: const ValueKey('settings-hat-info'),
+                icon: Icons.phone_in_talk_outlined,
+                title: "Hat'a müvekkil bilgisi ver",
+                subtitle: _hatInfo
+                    ? 'Müvekkil arayınca Hat dosyalarını, duruşmalarını, '
+                          'sürelerini ve yapılacak işleri gösterir. Gizli '
+                          "notlar hiç gitmez; müvekkil kartından Hat'ta "
+                          'gizlenebilir.'
+                    : 'Hat (telefon uygulaması) müvekkil bilgisi göremez.',
+                trailing: settingsSwitch(_hatInfo, (v) => _setHat(info: v)),
+              ),
+            ),
+            if (_hatInfo)
+              _Entry(
+                'hat para ücret masraf',
+                SettingsRow(
+                  key: const ValueKey('settings-hat-money'),
+                  icon: Icons.payments_outlined,
+                  title: 'Para bilgisini de ver',
+                  subtitle: 'Ücret, ödenen, kalan, geciken taksit ve masraf '
+                      'avansı Hat kartında görünür.',
+                  trailing: settingsSwitch(
+                    _hatMoney,
+                    (v) => _setHat(money: v),
+                  ),
+                ),
+              ),
+            _Entry(
+              'hat görüşme notu telefon',
+              SettingsRow(
+                key: const ValueKey('settings-hat-notes'),
+                icon: Icons.edit_note_rounded,
+                title: "Hat'tan görüşme notu al",
+                subtitle: 'Görüşmede Hat\'ta yazılan not, müvekkilin '
+                    'kayıtlarına "Telefon görüşmesi" olarak düşer.',
+                trailing: settingsSwitch(_hatNotes, (v) => _setHat(notes: v)),
+              ),
+            ),
+          ],
           if (_phone)
             _Entry(
               'arka plan kapalıyken denetle pil',

@@ -90,6 +90,7 @@ import 'office/messages_page.dart';
 import '../services/uyap/uyap_web_service.dart' show UyapWebService;
 import '../services/portal/agenda_reminders.dart';
 import '../services/portal/lifeos_agenda.dart';
+import '../services/hat/hat_bridge.dart';
 import '../services/platform/folder_zip.dart';
 import 'cash/cash_page.dart';
 import 'live/live_document_page.dart';
@@ -1069,6 +1070,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       // LifeOS's notification centre shows the agenda from a file of its
       // own (lifeOSArch docs/folio-ajanda.md), kept current here.
       LifeosAgendaWriter.start(lawyer: () => _lawyerName);
+      // Hat (telefon uygulaması): müvekkil özeti ve görüşme notları.
+      HatBridgeWriter.start();
       OfficeNetwork.instance.addListener(_officeCounted);
       // Each UYAP channel syncs when it connects, the agenda open or not.
       PortalSync.instance.addListener(_portalSynced);
@@ -1203,6 +1206,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         unawaited(PortalSync.started?.syncNotices(auto: true));
         // The office's files waiting for another device go now.
         unawaited(OfficeNetwork.instance.retryPending());
+        // Hat's notes kept, what it may see written again.
+        unawaited(HatBridgeWriter.refresh());
       }
     }
     if (!Platform.isAndroid) return;
