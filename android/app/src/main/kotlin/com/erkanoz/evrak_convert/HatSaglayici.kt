@@ -23,6 +23,8 @@ import java.io.File
  * bekler; Folio açılınca görüşme tutanağı olarak kaydeder.
  *
  *   query  muvekkil?numara=a,b,…           numaradan müvekkil (toplu)
+ *   query  muvekkil/eslesmemis              numarası olmayan müvekkiller (Hat rehberle eşleştirir)
+ *   insert numara (MID, NUMARA)             eşleştirilen numara: hemen geçerli, Folio karta yazar
  *   query  muvekkil/<MID>/dosyalar|takvim|isler|hesap|notlar   (takvim?gun=60)
  *   query  durum                             teşhis: ayarlar, özetin yaşı ve sayısı
  *   insert gorusme ; update/delete gorusme/<id>
@@ -45,7 +47,8 @@ class HatSaglayici : ContentProvider() {
             "GECIKEN", "GECIKEN_KURUS", "GECIKEN_ADET", "SIRADAKI_MS", "MASRAF_AVANS", "MASRAF_AVANS_KURUS",
         )
         val NOTLAR = arrayOf("DOSYA_KEY", "NO", "METIN", "ZAMAN_MS", "TELEFON")
-        val DURUM = arrayOf("BILGI", "PARA", "NOT", "OZET_ADET", "OZET_MS", "YAZILDI_MS")
+        val DURUM = arrayOf("BILGI", "PARA", "NOT", "OZET_ADET", "OZET_MS", "YAZILDI_MS", "ESLESMIS_ADET", "ESLESMEMIS_ADET")
+        val ESLESMEMIS = arrayOf("MID", "AD", "KURUM", "DOSYA", "ACIK", "DURUSMA_MS")
 
         /** Görüşme notunun Hat'tan alınan alanları (başkası yazılmaz). */
         private val GORUSME_ALANLARI = setOf(
@@ -80,6 +83,18 @@ class HatSaglayici : ContentProvider() {
 
     private fun klasor() = File(ctx().filesDir, "hat")
     private fun gelen() = File(klasor(), "gelen")
+    private fun numara() = File(klasor(), "numara")
+
+    /** Folio'nun henüz karta yazmadığı eşleştirmeler (MID → numaralar); dosya işlenince özette olur. */
+    private fun bekleyenNumaralar(): Pair<String, Map<String, List<String>>> {
+        val d = numara().listFiles { f -> f.name.endsWith(".json") }?.sortedBy { it.name } ?: return "" to emptyMap()
+        val m = HashMap<String, MutableList<String>>()
+        for (f in d) {
+            val j = try { JSONObject(f.readText()) } catch (_: Exception) { continue }
+            m.getOrPut(j.optString("MID")) { mutableListOf() }.add(j.optString("NUMARA"))
+        }
+        return d.joinToString(",") { it.name + ":" + it.lastModified() } to m
+    }
 
     /** Çağıran gerçekten Hat mı? Değilse hiçbir şey verilmez. */
     private fun hatMi() {
@@ -89,6 +104,7 @@ class HatSaglayici : ContentProvider() {
 
     // Özet bir kez çözülür; dosya değişince yeniden okunur.
     private var okunan = -1L
+    private var okunanBekleyen = ""
     private var ozet: JSONObject? = null
     private var numaralar: Map<String, JSONObject> = emptyMap()
     private var kimlikler: Map<String, JSONObject> = emptyMap()
@@ -98,21 +114,27 @@ class HatSaglayici : ContentProvider() {
         val f = File(klasor(), "ozet.json")
         if (!f.exists()) { ozet = null; okunan = -1L; return null }
         val m = f.lastModified()
-        if (m == okunan && ozet != null) return ozet
+        val (imza, bekleyen) = bekleyenNumaralar()
+        if (m == okunan && imza == okunanBekleyen && ozet != null) return ozet
         val j = try { JSONObject(f.readText()) } catch (_: Exception) { return ozet }
         val n = HashMap<String, JSONObject>()
         val k = HashMap<String, JSONObject>()
         val liste = j.optJSONArray("muvekkiller") ?: JSONArray()
         for (i in 0 until liste.length()) {
             val o = liste.optJSONObject(i) ?: continue
-            k[o.optString("MID")] = o
-            val nl = o.optJSONArray("NUMARALAR") ?: continue
-            for (x in 0 until nl.length()) {
+            val mid = o.optString("MID")
+            k[mid] = o
+            val nl = o.optJSONArray("NUMARALAR")
+            if (nl != null) for (x in 0 until nl.length()) {
                 val a = anahtar(nl.optString(x))
                 if (a.length == 10 && !n.containsKey(a)) n[a] = o
             }
+            for (b in bekleyen[mid].orEmpty()) {
+                val a = anahtar(b)
+                if (a.length == 10 && !n.containsKey(a)) n[a] = o
+            }
         }
-        ozet = j; numaralar = n; kimlikler = k; okunan = m
+        ozet = j; numaralar = n; kimlikler = k; okunan = m; okunanBekleyen = imza
         return j
     }
 
@@ -135,6 +157,7 @@ class HatSaglayici : ContentProvider() {
         if (s.firstOrNull() != "muvekkil") return MatrixCursor(MUVEKKIL)
         val j = ozet()
         val bilgi = j?.optJSONObject("ayar")?.optBoolean("bilgi", false) ?: false
+        if (s.size == 2 && s[1] == "eslesmemis") return eslesmemis(j, bilgi)
         if (s.size == 1) {
             val imlec = MatrixCursor(MUVEKKIL)
             if (j == null || !bilgi) return imlec
@@ -173,6 +196,30 @@ class HatSaglayici : ContentProvider() {
         return imlec
     }
 
+    /** Numarası olan (bekleyen eşleştirmeler dahil) müvekkil kimlikleri. */
+    private fun numaraliKimlikler(): Set<String> = numaralar.values.map { it.optString("MID") }.toSet()
+
+    /** Numarası olmayan müvekkiller: Hat bunları rehberdeki adlarla eşleştirmeyi önerir. */
+    private fun eslesmemis(j: JSONObject?, bilgi: Boolean): Cursor {
+        val imlec = MatrixCursor(ESLESMEMIS)
+        if (j == null || !bilgi) return imlec
+        val numarali = numaraliKimlikler()
+        val liste = j.optJSONArray("muvekkiller") ?: return imlec
+        for (i in 0 until liste.length()) {
+            val o = liste.optJSONObject(i) ?: continue
+            val mid = o.optString("MID")
+            if (mid.isEmpty() || mid in numarali) continue
+            var durusma = 0L
+            val t = o.optJSONArray("takvim")
+            if (t != null) for (x in 0 until t.length()) {
+                val r = t.optJSONObject(x) ?: continue
+                if (r.optString("TUR") == "durusma") { durusma = r.optLong("ZAMAN_MS"); break }
+            }
+            imlec.addRow(arrayOf<Any?>(mid, o.optString("AD"), o.optInt("KURUM"), o.optInt("DOSYA"), o.optInt("ACIK"), durusma))
+        }
+        return imlec
+    }
+
     /** Teşhis: Hat müvekkil bulamayınca nedenini yazabilsin (kişisel veri yok). */
     private fun durum(): Cursor {
         val f = File(klasor(), "ozet.json")
@@ -185,6 +232,8 @@ class HatSaglayici : ContentProvider() {
             if (j == null) -1 else (j.optJSONArray("muvekkiller")?.length() ?: 0),
             j?.optLong("GUNCELLEME_MS") ?: 0L,
             if (f.exists()) f.lastModified() else 0L,
+            if (j == null) 0 else numaraliKimlikler().size,
+            if (j == null) 0 else (j.optJSONArray("muvekkiller")?.length() ?: 0) - numaraliKimlikler().size,
         ))
         return imlec
     }
@@ -212,6 +261,7 @@ class HatSaglayici : ContentProvider() {
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
         hatMi()
+        if (uri.pathSegments.firstOrNull() == "numara" && values != null) return numaraEkle(uri, values)
         if (uri.pathSegments.firstOrNull() != "gorusme" || values == null) return null
         if (!ayar("not", true)) return null
         val mid = values.getAsString("MID") ?: ""
@@ -247,6 +297,27 @@ class HatSaglayici : ContentProvider() {
         val id = taslakId(uri) ?: return 0
         synchronized(HatSaglayici::class.java) {
             return if (File(gelen(), "$id.json").delete()) 1 else 0
+        }
+    }
+
+    /**
+     * Hat'ta rehberle eşleştirilen numara: hemen bu müvekkilin numarası sayılır; Folio açılınca (ya da arka plan
+     * görevinde) müvekkil kartının telefon alanına yazılır (boşsa telefon, değilse ikinci telefon).
+     */
+    private fun numaraEkle(uri: Uri, v: ContentValues): Uri? {
+        if (!ayar("bilgi", false)) return null
+        val mid = v.getAsString("MID") ?: ""
+        val no = (v.getAsString("NUMARA") ?: "").filter { it.isDigit() || it == '+' }.take(20)
+        if (mid.isEmpty() || mid.length > 300 || anahtar(no).length != 10) return null
+        ozet()
+        if (!kimlikler.containsKey(mid)) return null
+        synchronized(HatSaglayici::class.java) {
+            val p = ctx().getSharedPreferences("hat_koprusu", Context.MODE_PRIVATE)
+            val id = p.getLong("son_numara", 0L) + 1
+            p.edit().putLong("son_numara", id).apply()
+            yaz(File(numara(), "%08d.json".format(id)),
+                JSONObject().put("MID", mid).put("NUMARA", no).put("_zaman", System.currentTimeMillis()))
+            return Uri.parse("content://${uri.authority}/numara/$id")
         }
     }
 

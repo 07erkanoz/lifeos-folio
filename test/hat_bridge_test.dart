@@ -372,6 +372,89 @@ void main() {
     });
   });
 
+  group('matching with the contacts (UYAP gives no phones)', () {
+    late Directory dir;
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('hat-numara-');
+      HatBridge.setGives(db, true);
+    });
+    tearDown(() => dir.delete(recursive: true));
+
+    void sent(String id, String mid, String number) =>
+        File(p.join(dir.path, '$id.json'))
+            .writeAsStringSync(jsonEncode({'MID': mid, 'NUMARA': number}));
+
+    test('a client with no card nor phone is given, its cases with it', () {
+      final c = client(HatBridge.snapshot(db, now));
+      expect(c['MID'], startsWith(HatBridge.unmatchedPrefix));
+      expect(c['AD'], 'SELİN KARATAŞ');
+      expect(c['NUMARALAR'], isEmpty);
+      expect(c['DOSYA'], 1);
+      expect(rows(c, 'takvim').single['TUR'], 'durusma');
+    });
+
+    test('a card with no phone is given too', () {
+      db.saveClient(card(phone: ''));
+      final c = client(HatBridge.snapshot(db, now));
+      expect(c['MID'], 'c1');
+      expect(c['NUMARALAR'], isEmpty);
+    });
+
+    test('a matched number makes the card and is its phone', () async {
+      final mid = client(HatBridge.snapshot(db, now))['MID']! as String;
+      sent('00000001', mid, '+90 532 418 22 61');
+      expect(await HatBridge.applyNumbers(db, dir, now: now), 1);
+      final made = db.clientCards().single;
+      expect(made.name, 'SELİN KARATAŞ');
+      expect(made.phone, '+90 532 418 22 61');
+      expect(dir.listSync(), isEmpty);
+      final c = client(HatBridge.snapshot(db, now));
+      expect(c['MID'], made.id);
+      expect(c['NUMARALAR'], ['5324182261']);
+      expect(c['DOSYA'], 1, reason: 'the cases stay with the new card');
+    });
+
+    test('a second number goes to the second phone; a third is left', () {
+      final c = card(phone: '0555 000 00 01');
+      expect(HatBridge.withNumber(c, '05550000001'), isNull);
+      final two = HatBridge.withNumber(c, '0532 418 22 61')!;
+      expect(two.phone2, '0532 418 22 61');
+      expect(HatBridge.withNumber(two, '0505 771 00 00'), isNull);
+      expect(HatBridge.withNumber(c, '123'), isNull);
+    });
+
+    test('nothing written while "bilgi ver" is off', () async {
+      db.saveClient(card(phone: ''));
+      HatBridge.setGives(db, false);
+      sent('00000001', 'c1', '05324182261');
+      expect(await HatBridge.applyNumbers(db, dir, now: now), 0);
+      expect(db.clientCard('c1')!.phone, '');
+      expect(dir.listSync(), isEmpty);
+    });
+
+    test('a note for a client with no card yet makes the card', () {
+      final mid = client(HatBridge.snapshot(db, now))['MID']! as String;
+      expect(
+        HatBridge.keep(db, {
+          'MID': mid,
+          'HAT_ID': 'h9',
+          'NOT': 'Vekaletname getirecek',
+          'BITTI': 1,
+        }, now: now),
+        isTrue,
+      );
+      final made = db.clientCards().single;
+      expect(db.allClientRecords().single.clientId, made.id);
+    });
+
+    test('a body is told from a person', () {
+      expect(HatBridge.looksLikeBody('DENİZ LOJİSTİK A.Ş.'), isTrue);
+      expect(HatBridge.looksLikeBody('Ankara Büyükşehir Belediyesi'), isTrue);
+      expect(HatBridge.looksLikeBody('RECEP ALTIN'), isFalse);
+      expect(HatBridge.looksLikeBody('AYLA TAŞ'), isFalse);
+    });
+  });
+
   test('numbers by their last ten digits', () {
     expect(HatBridge.numberKey('+90 555 000 00 01'), '5550000001');
     expect(HatBridge.numberKey('0555 000 00 01'), '5550000001');

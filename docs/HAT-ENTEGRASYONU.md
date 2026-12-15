@@ -99,7 +99,9 @@ Ayrı dal + PR (`07erkanoz/lifeos-folio`). Raporda: PR bağlantısı, **kesin s�
 | `muvekkil/<MID>/isler` | `IS_ID`, `METIN`, `DOSYA_KEY`, `NO`, `BIRIM`, `ASAMA` (given/running/review), `ASAMA_YAZI`, `ONCELIK` (urgent/high/normal), `SON_MS`; ajandadaki dosyaya bağlı görevler (gizli ve bitmiş yok) + büro görevleri (Tamamlandı/İptal yok); önce Acil, sonra son gün |
 | `muvekkil/<MID>/hesap` | Para izni açıksa: özet satırı (`DOSYA_KEY` boş, yalnız TL) + dosya başına `UCRET`, `ODENEN`, `KALAN`, `GECIKEN`, `MASRAF_AVANS` (+ `*_KURUS`), `GECIKEN_ADET`, `SIRADAKI_MS` |
 | `muvekkil/<MID>/notlar` | `DOSYA_KEY` (boş = genel), `NO`, `METIN`, `ZAMAN_MS`, `TELEFON` (0/1); gizli olmayan müvekkil notu, dosya notları ve görüşme tutanakları, yeniden eskiye, en çok 50 |
-| `durum` | Teşhis: `BILGI`, `PARA`, `NOT` (0/1), `OZET_ADET` (özet yoksa −1), `OZET_MS`, `YAZILDI_MS` |
+| `muvekkil/eslesmemis` | Numarası olmayan müvekkiller (UYAP telefon vermez; Hat rehberle eşleştirir): `MID`, `AD`, `KURUM` (0/1), `DOSYA`, `ACIK` (Int), `DURUSMA_MS` (Long, en yakın duruşma; yoksa 0). Kartı olmayan müvekkilin `MID`'i `ad:` + katlanmış adı; ona gelen numara ya da not kartını oluşturur. |
+| `numara` (insert) | Rehberle eşleştirilen numara: `MID`, `NUMARA`. Hemen o müvekkilin numarası sayılır (`muvekkil?numara=`); Folio açılınca ya da arka plan görevinde (`files/hat/numara/`) kartın telefonuna, doluysa ikinci telefonuna yazılır; ikisi de doluysa yazılmaz. "Bilgi ver" kapalıysa ya da `MID` yoksa null. |
+| `durum` | Teşhis: `BILGI`, `PARA`, `NOT` (0/1), `OZET_ADET` (özet yoksa −1), `OZET_MS`, `YAZILDI_MS`, `ESLESMIS_ADET`, `ESLESMEMIS_ADET` |
 | `gorusme` (insert) / `gorusme/<id>` (update, delete) | Alanlar: `MID`, `DOSYA_KEYLER`, `NOT`, `BASLANGIC_MS`, `SURE_SN`, `YON` (gelen/giden), `CEVAPLANDI`, `HAT_ID` (zorunlu, ≤64), `HATIRLAT` (yok/durusma_once/tarih), `HATIRLAT_MS`, `BITTI` (1 = kesin). "Hat'tan görüşme notu al" kapalıysa insert null döner. |
 
 - **Yalnız Hat yüklüyse:** Folio Android'de Hat'ın paketini ve imzasını denetler (`hatKurulu`). Hat yoksa Ayarlar'daki Hat bölümü ve müvekkil kartındaki anahtar görünmez, özet dosyası yazılmaz (varsa silinir).
