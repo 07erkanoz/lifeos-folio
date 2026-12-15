@@ -74,6 +74,111 @@ class HatBridge {
   /// How far ahead the calendar goes.
   static const days = 120;
 
+  /// The MID of a client with no card yet: this and its folded name. The
+  /// card is made when Hat sends something for it ([cardFor]).
+  static const unmatchedPrefix = 'ad:';
+
+  /// A company, an office, the state: not a person's name, which Hat would
+  /// match with a contact's first name and surname.
+  static bool looksLikeBody(String name) => RegExp(
+    r'((?:^|[\s,])A\.?\s?Ş(?:$|[\s,.])|LTD|ŞTİ|ŞİRKET|BANKA|BELEDİYE|KOOP|VAKF|VAKIF|DERNE|BAKANLI|'
+    r'MÜDÜRLÜ|BAŞKANLI|HAZİNE|ÜNİVERSİTE|SANAYİ|TİCARET|HOLDİNG|SİGORTA|'
+    r'KURUM|SENDİKA|ODASI|BİRLİĞİ|VALİLİ|KAYMAKAM)',
+  ).hasMatch(name.replaceAll('i', 'İ').toUpperCase());
+
+  /// The card [mid] names: a card kept, or for [unmatchedPrefix] the client
+  /// only seen in the cases so far, its card made now (as the client page
+  /// makes it). Null when there is no such client (any more).
+  static Client? cardFor(
+    PortalDatabase db,
+    String mid, {
+    required DateTime now,
+    String? lawyer,
+  }) {
+    if (!mid.startsWith(unmatchedPrefix)) {
+      final c = db.clientCard(mid);
+      return c == null || c.removed ? null : c;
+    }
+    final folded = mid.substring(unmatchedPrefix.length);
+    if (folded.isEmpty) return null;
+    // Made since (another note, a number, the lawyer): that card.
+    for (final c in db.clientCards()) {
+      if (!c.removed && c.folded.contains(folded)) return c;
+    }
+    final entry = db
+        .clientEntries(lawyer: lawyer)
+        .where((e) => e.client == null && e.key == folded)
+        .firstOrNull;
+    if (entry == null) return null;
+    final made = Client(
+      id: Client.newId(),
+      name: entry.name,
+      updated: now,
+      person: PortalDatabase.clientPerson?.call() ?? '',
+    );
+    db.saveClient(made);
+    return made;
+  }
+
+  /// [number] put on [card]: its phone if blank, else its second if blank.
+  /// The card as kept; null when it had the number already or has no room
+  /// (two others: the lawyer's to choose, not Hat's).
+  static Client? withNumber(Client card, String number) {
+    final key = numberKey(number);
+    if (key.length != 10) return null;
+    if (numberKey(card.phone) == key || numberKey(card.phone2) == key) {
+      return null;
+    }
+    if (card.phone.trim().isEmpty) return card.copyWith(phone: number.trim());
+    if (card.phone2.trim().isEmpty) {
+      return card.copyWith(phone2: number.trim());
+    }
+    return null;
+  }
+
+  /// The numbers Hat matched with a contact (`hat/numara/<id>.json`: MID,
+  /// NUMARA) put on the clients' cards. How many cards changed.
+  static Future<int> applyNumbers(
+    PortalDatabase db,
+    Directory folder, {
+    DateTime? now,
+    String? lawyer,
+  }) async {
+    if (!await folder.exists()) return 0;
+    final at = now ?? DateTime.now();
+    var changed = 0;
+    final files = [
+      await for (final f in folder.list())
+        if (f is File && f.path.endsWith('.json')) f,
+    ];
+    files.sort((a, b) => a.path.compareTo(b.path));
+    for (final f in files) {
+      Map<String, Object?> j;
+      try {
+        final v = jsonDecode(await f.readAsString());
+        if (v is! Map) throw const FormatException();
+        j = v.cast<String, Object?>();
+      } catch (_) {
+        if (at.difference(await f.lastModified()) > const Duration(days: 7)) {
+          await _remove(f);
+        }
+        continue;
+      }
+      if (gives(db)) {
+        final card = cardFor(db, '${j['MID'] ?? ''}', now: at, lawyer: lawyer);
+        final kept = card == null
+            ? null
+            : withNumber(card, '${j['NUMARA'] ?? ''}');
+        if (kept != null) {
+          db.saveClient(kept);
+          changed++;
+        }
+      }
+      await _remove(f);
+    }
+    return changed;
+  }
+
   /// The last ten digits: 0532…, +90 532…, 532… are one number.
   static String numberKey(String number) {
     final d = number.replaceAll(RegExp(r'\D'), '');
@@ -83,7 +188,10 @@ class HatBridge {
   static int _ms(DateTime? t) => t?.millisecondsSinceEpoch ?? 0;
 
   /// What Hat may see at [now]: the settings, and with [gives] every client
-  /// with a phone who is not kept out of Hat. [tasks]: the office's.
+  /// who is not kept out of Hat, a phone or not: one with none (UYAP gives
+  /// no phones) is for Hat to match with the phone's contacts, whose number
+  /// then comes back ([applyNumbers]). One with no card yet is
+  /// [unmatchedPrefix] and its folded name. [tasks]: the office's.
   /// [moneyAllowed]: whether this device sees the money at all.
   static Map<String, Object?> snapshot(
     PortalDatabase db,
@@ -103,14 +211,7 @@ class HatBridge {
     final today = DateTime(now.year, now.month, now.day);
     final entries = [
       for (final e in db.clientEntries(lawyer: lawyer))
-        if (e.client case final c?
-            when !c.removed &&
-                !c.hatOff &&
-                {
-                  numberKey(c.phone),
-                  numberKey(c.phone2),
-                }.any((n) => n.length == 10))
-          e,
+        if (e.client == null || (!e.client!.removed && !e.client!.hatOff)) e,
     ];
     if (entries.isEmpty) return out..['muvekkiller'] = const [];
 
@@ -153,8 +254,8 @@ class HatBridge {
 
     final clients = <Map<String, Object?>>[];
     for (final e in entries) {
-      final c = e.client!;
-      final mine = {...c.folded, UyapWebService.fold(e.name)};
+      final c = e.client;
+      final mine = {...?c?.folded, UyapWebService.fold(e.name)};
       final keys = {for (final x in e.cases) x.caseKey};
       var open = 0, appeal = 0, stopped = 0;
       final files = <Map<String, Object?>>[];
@@ -188,7 +289,7 @@ class HatBridge {
         final due = deadlines[key]?.firstOrNull;
         final docs = kase?.documents?.value ?? const [];
         final doc = docs.isEmpty ? null : docs.first;
-        final note = c.caseNotes[key];
+        final note = c?.caseNotes[key];
         final openNote =
             note != null && !note.secret && note.text.trim().isNotEmpty
             ? note
@@ -371,7 +472,7 @@ class HatBridge {
       );
 
       final notes = <Map<String, Object?>>[
-        if (!c.noteSecret && c.note.trim().isNotEmpty)
+        if (c != null && !c.noteSecret && c.note.trim().isNotEmpty)
           {
             'DOSYA_KEY': '',
             'NO': '',
@@ -379,7 +480,8 @@ class HatBridge {
             'ZAMAN_MS': _ms(c.stampOf('not')),
             'TELEFON': 0,
           },
-        for (final MapEntry(:key, :value) in c.caseNotes.entries)
+        for (final MapEntry(:key, :value)
+            in c?.caseNotes.entries ?? const <MapEntry<String, CaseNote>>[])
           if (keys.contains(key) &&
               !value.secret &&
               value.text.trim().isNotEmpty)
@@ -408,12 +510,12 @@ class HatBridge {
       );
 
       clients.add({
-        'MID': c.id,
-        'AD': c.name.isNotEmpty ? c.name : e.name,
-        'KURUM': c.body ? 1 : 0,
+        'MID': c?.id ?? '$unmatchedPrefix${e.key}',
+        'AD': (c?.name ?? '').isNotEmpty ? c!.name : e.name,
+        'KURUM': (c?.body ?? looksLikeBody(e.name)) ? 1 : 0,
         'NUMARALAR': {
-          numberKey(c.phone),
-          numberKey(c.phone2),
+          numberKey(c?.phone ?? ''),
+          numberKey(c?.phone2 ?? ''),
         }.where((n) => n.length == 10).toList(),
         'DOSYA': e.cases.length,
         'ACIK': open,
@@ -554,12 +656,18 @@ class HatBridge {
     required DateTime now,
     String lawyer = '',
   }) {
-    final clientId = '${j['MID'] ?? ''}';
-    final card = db.clientCards().where((c) => c.id == clientId).firstOrNull;
-    if (card == null || card.removed) return false;
     final text = '${j['NOT'] ?? ''}'.trim();
     final remind = '${j['HATIRLAT'] ?? 'yok'}';
     if (text.isEmpty && remind == 'yok') return false;
+    // A client with no card yet (no phone either: matched by name in Hat)
+    // has one made for the note.
+    final card = cardFor(
+      db,
+      '${j['MID'] ?? ''}',
+      now: now,
+      lawyer: lawyer.isEmpty ? null : lawyer,
+    );
+    if (card == null) return false;
     final start = DateTime.fromMillisecondsSinceEpoch(
       j['BASLANGIC_MS'] is int ? j['BASLANGIC_MS']! as int : _ms(now),
     );
@@ -697,6 +805,12 @@ class HatBridge {
       lawyer =
           (LawyerProfile.held ?? await LawyerProfile.load()).lawyer?.titled;
     } catch (_) {}
+    await applyNumbers(
+      db,
+      Directory(p.join(dir.path, 'numara')),
+      now: at,
+      lawyer: lawyer,
+    );
     await apply(
       db,
       Directory(p.join(dir.path, 'gelen')),
@@ -759,9 +873,13 @@ class HatBridgeWriter {
       final wasHere = HatBridge.here;
       if (force || _revision == null) await HatBridge.lookHere(db);
       if (HatBridge.here != wasHere) force = true;
-      final incoming = Directory(p.join(dir.path, 'gelen'));
-      final waiting =
-          await incoming.exists() && !(await incoming.list().isEmpty);
+      var waiting = false;
+      for (final name in const ['gelen', 'numara']) {
+        final incoming = Directory(p.join(dir.path, name));
+        if (await incoming.exists() && !(await incoming.list().isEmpty)) {
+          waiting = true;
+        }
+      }
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
       if (!force && !waiting && db.revision == _revision && today == _day) {
