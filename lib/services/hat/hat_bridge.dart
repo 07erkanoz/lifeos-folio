@@ -14,6 +14,7 @@ import '../office/office_task.dart';
 import '../platform/app_directories.dart';
 import '../portal/portal_database.dart';
 import '../portal/portal_hearing.dart';
+import '../uyap/uyap_mobile_api.dart';
 import '../uyap/uyap_web_service.dart';
 
 /// Hat (com.erkan.hat.telefon, the lawyer's own dialer) and Folio
@@ -36,6 +37,7 @@ class HatBridge {
   static const _notesKey = 'hat_not';
   static const _appliedKey = 'hat_uygulanan';
   static const _hereKey = 'hat_kurulu';
+  static const _lawyerKey = 'hat_avukat';
   static const _channel = MethodChannel('lifeos_evrak/documents');
 
   /// Hat is on this phone, signed as Hat (last asked): the settings, the
@@ -136,6 +138,16 @@ class HatBridge {
     return null;
   }
 
+  /// [number] taken off [card] (its phone or second phone); null when it
+  /// has not got it.
+  static Client? withoutNumber(Client card, String number) {
+    final key = numberKey(number);
+    if (key.length != 10) return null;
+    if (numberKey(card.phone) == key) return card.copyWith(phone: '');
+    if (numberKey(card.phone2) == key) return card.copyWith(phone2: '');
+    return null;
+  }
+
   /// The numbers Hat matched with a contact (`hat/numara/<id>.json`: MID,
   /// NUMARA) put on the clients' cards. How many cards changed.
   static Future<int> applyNumbers(
@@ -164,7 +176,21 @@ class HatBridge {
         }
         continue;
       }
-      if (gives(db)) {
+      if (gives(db) && (j['SIL'] == 1 || j['SIL'] == true)) {
+        // Hat's "Ayır": the number taken off the card it is on; no card is
+        // made for it.
+        final mid = '${j['MID'] ?? ''}';
+        final card = mid.startsWith(unmatchedPrefix)
+            ? null
+            : db.clientCard(mid);
+        final kept = card == null || card.removed
+            ? null
+            : withoutNumber(card, '${j['NUMARA'] ?? ''}');
+        if (kept != null) {
+          db.saveClient(kept);
+          changed++;
+        }
+      } else if (gives(db)) {
         final card = cardFor(db, '${j['MID'] ?? ''}', now: at, lawyer: lawyer);
         final kept = card == null
             ? null
@@ -784,6 +810,34 @@ class HatBridge {
     return true;
   }
 
+  /// The lawyer whose clients they are, as the client list finds them: the
+  /// profile's name, else the name UYAP's session gives (the client page
+  /// does the same), else the last one found here (the background task has
+  /// no session). Without it only the cases told by hand are the lawyer's,
+  /// and most clients would be left out.
+  static Future<String?> lawyerName(PortalDatabase db) async {
+    var name = '';
+    try {
+      name =
+          (LawyerProfile.held ?? await LawyerProfile.load()).lawyer?.titled ??
+          '';
+    } catch (_) {}
+    if (name.trim().isEmpty) {
+      var user = '';
+      try {
+        user = UyapMobileApi.instance.session.value?.user ?? '';
+        if (user == 'UYAP Mobil') user = '';
+        if (user.trim().isEmpty) {
+          user = UyapWebService.instance.session.value?.user ?? '';
+        }
+      } catch (_) {}
+      if (user.trim().isNotEmpty) name = 'Av. ${user.trim()}';
+    }
+    if (name.trim().isEmpty) return db.meta(_lawyerKey);
+    if (db.meta(_lawyerKey) != name) db.setMeta(_lawyerKey, name);
+    return name;
+  }
+
   /// Read and written once, now: the notes waiting kept, then what Hat may
   /// see written. For the background task and the resume of the app.
   static Future<void> runOnce(
@@ -800,11 +854,7 @@ class HatBridge {
       return;
     }
     final at = now ?? DateTime.now();
-    String? lawyer;
-    try {
-      lawyer =
-          (LawyerProfile.held ?? await LawyerProfile.load()).lawyer?.titled;
-    } catch (_) {}
+    final lawyer = await lawyerName(db);
     await applyNumbers(
       db,
       Directory(p.join(dir.path, 'numara')),
