@@ -136,6 +136,16 @@ class HatBridge {
     return null;
   }
 
+  /// [number] taken off [card] (its phone or second phone); null when it
+  /// has not got it.
+  static Client? withoutNumber(Client card, String number) {
+    final key = numberKey(number);
+    if (key.length != 10) return null;
+    if (numberKey(card.phone) == key) return card.copyWith(phone: '');
+    if (numberKey(card.phone2) == key) return card.copyWith(phone2: '');
+    return null;
+  }
+
   /// The numbers Hat matched with a contact (`hat/numara/<id>.json`: MID,
   /// NUMARA) put on the clients' cards. How many cards changed.
   static Future<int> applyNumbers(
@@ -164,7 +174,21 @@ class HatBridge {
         }
         continue;
       }
-      if (gives(db)) {
+      if (gives(db) && (j['SIL'] == 1 || j['SIL'] == true)) {
+        // Hat's "Ayır": the number taken off the card it is on; no card is
+        // made for it.
+        final mid = '${j['MID'] ?? ''}';
+        final card = mid.startsWith(unmatchedPrefix)
+            ? null
+            : db.clientCard(mid);
+        final kept = card == null || card.removed
+            ? null
+            : withoutNumber(card, '${j['NUMARA'] ?? ''}');
+        if (kept != null) {
+          db.saveClient(kept);
+          changed++;
+        }
+      } else if (gives(db)) {
         final card = cardFor(db, '${j['MID'] ?? ''}', now: at, lawyer: lawyer);
         final kept = card == null
             ? null

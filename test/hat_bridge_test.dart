@@ -447,6 +447,16 @@ void main() {
       expect(db.allClientRecords().single.clientId, made.id);
     });
 
+    test('"Ayır" takes the number off the card', () async {
+      db.saveClient(card(phone: '0532 418 22 61'));
+      File(p.join(dir.path, '00000002.json')).writeAsStringSync(
+        jsonEncode({'MID': 'c1', 'NUMARA': '05324182261', 'SIL': 1}),
+      );
+      expect(await HatBridge.applyNumbers(db, dir, now: now), 1);
+      expect(db.clientCard('c1')!.phone, '');
+      expect(client(HatBridge.snapshot(db, now))['NUMARALAR'], isEmpty);
+    });
+
     test('a body is told from a person', () {
       expect(HatBridge.looksLikeBody('DENİZ LOJİSTİK A.Ş.'), isTrue);
       expect(HatBridge.looksLikeBody('Ankara Büyükşehir Belediyesi'), isTrue);
