@@ -116,7 +116,8 @@ class HatSaglayici : ContentProvider() {
     private var okunan = -1L
     private var okunanBekleyen = ""
     private var ozet: JSONObject? = null
-    private var numaralar: Map<String, JSONObject> = emptyMap()
+    /** Numara anahtarı → o numaranın müvekkilleri (bir kişi hem kendisi hem şirketi için müvekkil olabilir). */
+    private var numaralar: Map<String, List<JSONObject>> = emptyMap()
     private var kimlikler: Map<String, JSONObject> = emptyMap()
 
     @Synchronized
@@ -128,7 +129,12 @@ class HatSaglayici : ContentProvider() {
         val imza = b.imza
         if (m == okunan && imza == okunanBekleyen && ozet != null) return ozet
         val j = try { JSONObject(f.readText()) } catch (_: Exception) { return ozet }
-        val n = HashMap<String, JSONObject>()
+        val n = HashMap<String, MutableList<JSONObject>>()
+        fun ekle(a: String, o: JSONObject) {
+            if (a.length != 10) return
+            val l = n.getOrPut(a) { mutableListOf() }
+            if (l.none { it.optString("MID") == o.optString("MID") }) l += o
+        }
         val k = HashMap<String, JSONObject>()
         val liste = j.optJSONArray("muvekkiller") ?: JSONArray()
         for (i in 0 until liste.length()) {
@@ -139,9 +145,9 @@ class HatSaglayici : ContentProvider() {
             val nl = o.optJSONArray("NUMARALAR")
             if (nl != null) for (x in 0 until nl.length()) {
                 val a = anahtar(nl.optString(x))
-                if (a.length == 10 && a !in silinen && !n.containsKey(a)) n[a] = o
+                if (a !in silinen) ekle(a, o)
             }
-            for (a in b.eklenen[mid].orEmpty()) if (a.length == 10 && !n.containsKey(a)) n[a] = o
+            for (a in b.eklenen[mid].orEmpty()) ekle(a, o)
         }
         ozet = j; numaralar = n; kimlikler = k; okunan = m; okunanBekleyen = imza; bekleyen = b
         return j
@@ -173,8 +179,7 @@ class HatSaglayici : ContentProvider() {
             if (j == null || !bilgi) return imlec
             val zaman = j.optLong("GUNCELLEME_MS")
             val istenen = (uri.getQueryParameter("numara") ?: "").split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(200)
-            for (n in istenen) {
-                val o = numaralar[anahtar(n)] ?: continue
+            for (n in istenen) for (o in numaralar[anahtar(n)].orEmpty()) {
                 imlec.addRow(arrayOf<Any?>(
                     n, o.optString("MID"), o.optString("AD"), o.optInt("KURUM"), o.optInt("DOSYA"), o.optInt("ACIK"),
                     o.optInt("ISTINAF"), o.optInt("DURDURULMUS"), zaman,
@@ -207,7 +212,7 @@ class HatSaglayici : ContentProvider() {
     }
 
     /** Numarası olan (bekleyen eşleştirmeler dahil) müvekkil kimlikleri. */
-    private fun numaraliKimlikler(): Set<String> = numaralar.values.map { it.optString("MID") }.toSet()
+    private fun numaraliKimlikler(): Set<String> = numaralar.values.flatten().map { it.optString("MID") }.toSet()
 
     /** Numarası olmayan müvekkiller: Hat bunları rehberdeki adlarla eşleştirmeyi önerir. */
     private fun eslesmemis(j: JSONObject?, bilgi: Boolean): Cursor {
@@ -234,7 +239,7 @@ class HatSaglayici : ContentProvider() {
     private fun eslesmis(j: JSONObject?, bilgi: Boolean): Cursor {
         val imlec = MatrixCursor(ESLESMIS)
         if (j == null || !bilgi) return imlec
-        for ((a, o) in numaralar.entries.sortedBy { it.value.optString("AD") }) {
+        for ((a, o) in numaralar.entries.flatMap { (a, l) -> l.map { a to it } }.sortedBy { it.second.optString("AD") }) {
             val mid = o.optString("MID")
             imlec.addRow(arrayOf<Any?>(mid, o.optString("AD"), a, if (a in bekleyen.eklenen[mid].orEmpty()) 1 else 0))
         }
