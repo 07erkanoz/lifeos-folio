@@ -1,0 +1,8 @@
+{
+  "tr": "Hat ile rehber eşleştirme: UYAP müvekkil telefonu vermediği için Hat müvekkilleri tanıyamıyordu. Artık numarası olmayan müvekkiller de Hat'a verilir; Hat rehberdeki adlardan öneri çıkarır, onayladığınız numara müvekkilin kartına telefon olarak yazılır (doluysa ikinci telefona). Kartı olmayan müvekkilin kartı o anda oluşur. Yalnız \"Hat'a müvekkil bilgisi ver\" açıkken çalışır.",
+  "en": "Matching with Hat's contacts: UYAP gives no client phone numbers, so Hat could not recognise clients. Clients without a number are now given to Hat too; Hat suggests matches from the names in the contacts, and the number you confirm is written to the client's card as its phone (or second phone). A client with no card gets one then. Works only while \"Give client details to Hat\" is on.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.10.56: Hat'ta müvekkilleri rehberle eşleştirme.",
+    "en": "LifeOS Ofis 1.8.10.56: matching clients with the contacts in Hat."
+  }
+}
