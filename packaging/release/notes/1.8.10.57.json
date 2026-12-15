@@ -1,0 +1,8 @@
+{
+  "tr": "Hat eşleştirmesi: Hat'a giden müvekkil listesi artık Folio'nun müvekkil sayfasıyla aynı (avukat profili boşken UYAP oturumundaki ad kullanılır; liste eksik geliyordu). Bir telefon numarası birden çok müvekkile (kişinin kendisi ve şirketi) bağlanabilir. Hat'ta eşleşmiş müvekkiller listelenir; yanlış eşleşme ayrılınca numara karttan da silinir.",
+  "en": "Hat matching: the client list given to Hat now matches Folio's client page (the UYAP session name is used when the lawyer profile is empty; the list was incomplete). One phone number can belong to several clients (a person and their company). Hat lists matched clients; unmatching a wrong match removes the number from the card too.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.10.57: Hat eşleştirmesi düzeltmeleri.",
+    "en": "LifeOS Ofis 1.8.10.57: Hat matching fixes."
+  }
+}
