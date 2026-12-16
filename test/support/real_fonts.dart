@@ -28,3 +28,17 @@ Future<void> loadRealFonts() async {
     '${flutter.path}/artifacts/material_fonts/MaterialIcons-Regular.otf',
   ]);
 }
+
+/// Folio's own words are set in Inter; drawn in Ahem they are a fifth wider
+/// than on any phone.
+Future<void> loadInter() async {
+  final loader = FontLoader('Inter');
+  for (final cut in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+    loader.addFont(
+      Future.value(
+        ByteData.sublistView(File('fonts/ui/Inter-$cut.ttf').readAsBytesSync()),
+      ),
+    );
+  }
+  await loader.load();
+}

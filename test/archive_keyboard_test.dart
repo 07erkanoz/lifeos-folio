@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:evrak_convert/main.dart';
 import 'package:evrak_convert/services/search/library_controller.dart';
@@ -17,21 +16,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     await loadRealFonts();
-    // Folio's own words are set in Inter; Ahem's would be a fifth wider.
-    final inter = FontLoader('Inter');
-    for (final cut in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
-      inter.addFont(
-        Future.value(
-          ByteData.sublistView(
-            File('fonts/ui/Inter-$cut.ttf').readAsBytesSync(),
-          ),
-        ),
-      );
-    }
-    await inter.load();
+    await loadInter();
   });
 
   for (final (w, h) in const [
+    (280.0, 653.0),
     (320.0, 568.0),
     (360.0, 800.0),
     (390.0, 844.0),

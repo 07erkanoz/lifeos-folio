@@ -14,6 +14,7 @@ import '../platform/atomic_file.dart';
 import '../voice/ajan_bridge.dart';
 import 'global_shortcut.dart';
 import 'kwin_palette_rule.dart';
+import 'screen_fit.dart';
 import 'linux_tray.dart';
 
 class DesktopCompanion extends ChangeNotifier
@@ -466,7 +467,10 @@ class DesktopCompanion extends ChangeNotifier
         quick = false;
         _notify();
         await windowManager.setResizable(true);
-        await windowManager.setMinimumSize(const Size(900, 600));
+        // The screen it returns to may be a smaller one than it left.
+        await windowManager.setMinimumSize(
+          await minimumWindowOnScreen(bounds: mainBounds),
+        );
         await windowManager.setBounds(mainBounds);
         if (_wasMaximized) await windowManager.maximize();
         if (_wasFullscreen) await windowManager.setFullScreen(true);

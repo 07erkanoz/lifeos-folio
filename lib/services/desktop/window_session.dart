@@ -26,7 +26,12 @@ class WindowSessionData {
     }
 
     return WindowSessionData(
-      size: Size(dimension('width', 1200, 900), dimension('height', 800, 600)),
+      // No smaller than any window can be: a size kept on a small screen
+      // at a high scale is fitted to the screen it opens on.
+      size: Size(
+        dimension('width', 1200, smallestWindow.width),
+        dimension('height', 800, smallestWindow.height),
+      ),
       maximized: data['maximized'] == true,
       fullscreen: data['fullscreen'] == true,
     );
@@ -80,7 +85,11 @@ class WindowSession with WindowListener {
   }) async {
     suspended = true;
     try {
-      await windowManager.setSize(await fitToPrimaryScreen(data.size));
+      final minimum = await minimumWindowOnScreen();
+      await windowManager.setMinimumSize(minimum);
+      await windowManager.setSize(
+        await fitToPrimaryScreen(data.size, minimum: minimum),
+      );
       if (!maximizedByRunner) {
         await windowManager.center();
         if (data.maximized) {

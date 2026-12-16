@@ -455,4 +455,50 @@ void main() {
       await tester.runAsync(() => dir.delete(recursive: true));
     });
   }
+
+  for (final phone in [true, false]) {
+    testWidgets('the editing tip speaks of '
+        '${phone ? 'touch on a phone' : 'keys on a computer'}', (tester) async {
+      phoneOverride = phone;
+      addTearDown(() => phoneOverride = null);
+      tester.view.physicalSize = phone
+          ? const Size(400, 900)
+          : const Size(1000, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('folio-onboard-tip-'),
+      ))!;
+      final appearance = ThemeController(
+        settingsPath: '${dir.path}/theme.json',
+      );
+      final library = _Library();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OnboardingScreen(
+            library: library,
+            appearance: appearance,
+            store: _Store(),
+            status: const OnboardingStatus(),
+            onDone: () {},
+            loadProfile: () async => const LawyerProfile(),
+            saveProfile: (_) async {},
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.textContaining('Ctrl+S'),
+        phone ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.textContaining('dokunup Kaydet'),
+        phone ? findsOneWidget : findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      appearance.dispose();
+      library.dispose();
+      await tester.runAsync(() => dir.delete(recursive: true));
+    });
+  }
 }

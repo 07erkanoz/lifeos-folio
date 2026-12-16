@@ -115,7 +115,21 @@ void main() {
 
   Future<void> close(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
-    // The models are let go of a while after they were last used.
+    // The models are let go of a while after they were last used. The
+    // three minutes begin only once the microphone has closed, which takes
+    // turns of the real event loop (later on newer Flutter versions):
+    // until then, and three minutes after it.
+    for (
+      var i = 0;
+      i < 10 && Dictation.instance.state != ListenState.idle;
+      i++
+    ) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    await tester.pump(const Duration(minutes: 4));
     await tester.pump(const Duration(minutes: 4));
   }
 

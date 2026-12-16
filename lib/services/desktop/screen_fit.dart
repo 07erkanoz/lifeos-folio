@@ -30,3 +30,49 @@ Future<Size> fitToPrimaryScreen(Size wanted, {Size minimum = Size.zero}) async {
     return wanted;
   }
 }
+
+/// The main window's least size where the screen has room for it.
+const preferredMinimumWindow = Size(900, 600);
+
+/// Below this the window is not made smaller, however small the screen.
+const smallestWindow = Size(640, 420);
+
+/// The main window's least size on [screen]'s free area: 900×600 where it
+/// fits, otherwise the free area itself. A 1366×768 laptop at 150% has
+/// about 911×512 points before its taskbar; a minimum of 600 tall put the
+/// window's bottom, its status line and dialog buttons, off the screen.
+Size minimumWindowFor(Size screen) {
+  if (screen.isEmpty) return preferredMinimumWindow;
+  final free = fitToScreen(preferredMinimumWindow, screen);
+  return Size(
+    math.max(smallestWindow.width, free.width),
+    math.max(smallestWindow.height, free.height),
+  );
+}
+
+/// The display a window's [bounds] are mostly on: the one holding its
+/// centre, else the primary one. Null when there is none.
+Display? displayFor(List<Display> displays, Display? primary, Rect? bounds) {
+  if (bounds != null) {
+    final centre = bounds.center;
+    for (final d in displays) {
+      final origin = d.visiblePosition ?? Offset.zero;
+      if ((origin & (d.visibleSize ?? d.size)).contains(centre)) return d;
+    }
+  }
+  return primary ?? (displays.isEmpty ? null : displays.first);
+}
+
+/// [minimumWindowFor] the display the window is on ([bounds]), or the
+/// primary one before it is placed; 900×600 when no display can be read.
+Future<Size> minimumWindowOnScreen({Rect? bounds}) async {
+  try {
+    final displays = await screenRetriever.getAllDisplays();
+    final primary = await screenRetriever.getPrimaryDisplay();
+    final display = displayFor(displays, primary, bounds);
+    if (display == null) return preferredMinimumWindow;
+    return minimumWindowFor(display.visibleSize ?? display.size);
+  } catch (_) {
+    return preferredMinimumWindow;
+  }
+}

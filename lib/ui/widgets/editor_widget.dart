@@ -143,6 +143,15 @@ import '../../services/uets/notice_matcher.dart';
 List<dynamic> _pdfDeltaJson(DocModel model) =>
     DocDeltaMap.modeldenDelta(model).delta.toJson();
 
+/// The wide toolbar's height: two rows of tools (33 pixels each on the
+/// ribbon, 32 on the plain toolbar), each group's name
+/// under them (10 points, line height 1.5) at the reader's text size, and
+/// the bottom border. Never less than the 88 it has always been, so at
+/// normal type nothing moves; with large type the names are not cut off.
+@visibleForTesting
+double ribbonHeight(TextScaler scaler) =>
+    math.max(88.0, (2 * 33 + scaler.scale(10) * 1.5 + 1).ceilToDouble());
+
 class EditorWidget extends StatefulWidget {
   final String? initialFilePath;
   final EvrakFormat? initialFormat;
@@ -5978,7 +5987,7 @@ class _EditorWidgetState extends State<EditorWidget>
                   height:
                       MediaQuery.sizeOf(context).width >= 1000 &&
                           MediaQuery.sizeOf(context).height >= 550
-                      ? 88
+                      ? ribbonHeight(MediaQuery.textScalerOf(context))
                       : 44,
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   decoration: BoxDecoration(

@@ -25,6 +25,7 @@ import '../services/portal/portal_sync.dart';
 import 'dart:io';
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show DisplayFeatureState, DisplayFeatureType;
 
 import '../services/platform/editor_window.dart';
 import '../services/uyap/uyap_case_links.dart';
@@ -2478,6 +2479,20 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     1.0,
                     MediaQuery.textScalerOf(context).scale(14) / 14,
                   );
+      final hinge = separatingHinge(MediaQuery.of(context));
+      final hingeRoom = hinge == null || mobile
+          ? null
+          : hinge.right - MediaQuery.paddingOf(context).left;
+      // The new-document button's name, by the room the page has at the
+      // reader's text size: in full, shortened, or none (the icon alone).
+      final pageRoom =
+          (constraints.maxWidth - (hingeRoom ?? 0)) /
+          math.max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14);
+      final newLabel = pageRoom >= 900
+          ? 'Yeni belge oluştur'
+          : pageRoom >= 420
+          ? 'Yeni belge'
+          : null;
       return PopScope<Object?>(
         canPop: false,
         onPopInvokedWithResult: (didPop, result) {
@@ -2580,11 +2595,18 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             // over the page while it is looked into.
                             if (!mobile && !hidePanel)
                               AnimatedContainer(
+                                key: const ValueKey('panel-room'),
                                 duration: const Duration(milliseconds: 160),
                                 curve: Curves.easeOutCubic,
-                                width: folded
-                                    ? LibrarySidebar.foldedWidth
-                                    : LibrarySidebar.openWidth,
+                                // A hinge across the window, or a Fold held
+                                // half open like a book: the page starts on
+                                // the far side of it, not under it.
+                                width: math.max(
+                                  folded
+                                      ? LibrarySidebar.foldedWidth
+                                      : LibrarySidebar.openWidth,
+                                  hingeRoom ?? 0,
+                                ),
                               ),
                             Expanded(
                               child: Column(
@@ -2621,13 +2643,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                               ),
                                             ),
                                             const Expanded(
-                                              child: Text(
-                                                'LifeOS Folio',
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.w700,
-                                                  fontSize: 17,
-                                                ),
-                                              ),
+                                              child: _PhoneTitle(),
                                             ),
                                             IconButton(
                                               key: const ValueKey(
@@ -2829,19 +2845,46 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                 ),
                                               ),
                                             SizedBox(width: mobile ? 0 : 12),
+                                            // A tablet's width or large type:
+                                            // the shorter name leaves the
+                                            // page's own name its room.
                                             if (!mobile)
-                                              FilledButton.icon(
-                                                onPressed: _newDocument,
-                                                icon: const Icon(
-                                                  Icons.note_add_outlined,
-                                                  size: 16,
-                                                ),
-                                                label: const Text(
-                                                  'Yeni belge oluştur',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                  ),
-                                                ),
+                                              Tooltip(
+                                                message: 'Yeni belge oluştur',
+                                                child: newLabel == null
+                                                    // Narrower still, beside a
+                                                    // hinge: the icon alone.
+                                                    ? IconButton.filled(
+                                                        key: const ValueKey(
+                                                          'new-document',
+                                                        ),
+                                                        onPressed: _newDocument,
+                                                        icon: const Icon(
+                                                          Icons
+                                                              .note_add_outlined,
+                                                          size: 18,
+                                                        ),
+                                                      )
+                                                    : FilledButton.icon(
+                                                        key: const ValueKey(
+                                                          'new-document',
+                                                        ),
+                                                        onPressed: _newDocument,
+                                                        icon: const Icon(
+                                                          Icons
+                                                              .note_add_outlined,
+                                                          size: 16,
+                                                        ),
+                                                        label: Text(
+                                                          newLabel,
+                                                          maxLines: 1,
+                                                          softWrap: false,
+                                                          style:
+                                                              const TextStyle(
+                                                                fontSize: 12,
+                                                              ),
+                                                        ),
+                                                      ),
                                               ),
                                           ],
                                         ),
@@ -3972,87 +4015,116 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: EdgeInsets.fromLTRB(compact ? 16 : 24, 8, compact ? 12 : 24, 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              _library.query.isEmpty
-                  ? 'EVRAKLAR  ·  ${_library.matches}'
-                  : '${_library.matches} sonuç',
-              style: TextStyle(
-                fontSize: compact ? 11 : 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: _library.query.isEmpty ? .7 : 0,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          if (!compact)
-            DropdownButtonHideUnderline(
-              child: FolioSelect<String>(
-                value: _library.sort,
-                isDense: true,
+      child: LayoutBuilder(
+        builder: (context, box) => Row(
+          children: [
+            Expanded(
+              child: Text(
+                _library.query.isEmpty
+                    ? 'EVRAKLAR  ·  ${_library.matches}'
+                    : '${_library.matches} sonuç',
                 style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 11,
+                  fontSize: compact ? 11 : 12,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: _library.query.isEmpty ? .7 : 0,
                   color: scheme.onSurfaceVariant,
                 ),
-                items: const [
-                  DropdownMenuItem(
-                    value: 'relevance',
-                    child: Text('Alaka sırasına göre'),
+              ),
+            ),
+            if (!compact)
+              // On a narrow phone with large type the order's name is
+              // shortened rather than pushed past the edge.
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth * .6),
+                child: DropdownButtonHideUnderline(
+                  child: FolioSelect<String>(
+                    value: _library.sort,
+                    isDense: true,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'relevance',
+                        child: Text(
+                          'Alaka sırasına göre',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'newest',
+                        child: Text(
+                          'En yeni önce',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'added',
+                        child: Text(
+                          'Son eklenenler',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'oldest',
+                        child: Text(
+                          'En eski önce',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'name',
+                        child: Text(
+                          'Dosya adına göre',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                    onChanged: (value) => _library.filter(ordering: value),
                   ),
-                  DropdownMenuItem(
-                    value: 'newest',
-                    child: Text('En yeni önce'),
+                ),
+              ),
+            if (!compact && _files.isNotEmpty)
+              PopupMenuButton<bool>(
+                tooltip: 'Toplu dönüştür',
+                icon: const Icon(Icons.transform_rounded, size: 18),
+                onSelected: (visual) => _openConvertDialog(
+                  specificFiles: _files
+                      .where(
+                        (f) =>
+                            f.format.isVisual == visual &&
+                            f.conversionTargets.isNotEmpty,
+                      )
+                      .toList(),
+                ),
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: false,
+                    enabled: _files.any(
+                      (f) =>
+                          !f.format.isVisual && f.conversionTargets.isNotEmpty,
+                    ),
+                    child: const Text('Açık belgeleri dönüştür'),
                   ),
-                  DropdownMenuItem(
-                    value: 'added',
-                    child: Text('Son eklenenler'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'oldest',
-                    child: Text('En eski önce'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'name',
-                    child: Text('Dosya adına göre'),
+                  PopupMenuItem(
+                    value: true,
+                    enabled: _files.any(
+                      (f) =>
+                          f.format.isVisual && f.conversionTargets.isNotEmpty,
+                    ),
+                    child: const Text('Açık görselleri dönüştür'),
                   ),
                 ],
-                onChanged: (value) => _library.filter(ordering: value),
               ),
-            ),
-          if (!compact && _files.isNotEmpty)
-            PopupMenuButton<bool>(
-              tooltip: 'Toplu dönüştür',
-              icon: const Icon(Icons.transform_rounded, size: 18),
-              onSelected: (visual) => _openConvertDialog(
-                specificFiles: _files
-                    .where(
-                      (f) =>
-                          f.format.isVisual == visual &&
-                          f.conversionTargets.isNotEmpty,
-                    )
-                    .toList(),
-              ),
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: false,
-                  enabled: _files.any(
-                    (f) => !f.format.isVisual && f.conversionTargets.isNotEmpty,
-                  ),
-                  child: const Text('Açık belgeleri dönüştür'),
-                ),
-                PopupMenuItem(
-                  value: true,
-                  enabled: _files.any(
-                    (f) => f.format.isVisual && f.conversionTargets.isNotEmpty,
-                  ),
-                  child: const Text('Açık görselleri dönüştür'),
-                ),
-              ],
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -5008,4 +5080,68 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         );
     }
   }
+}
+
+/// The phone's heading: one line, and "Folio" alone where large type leaves
+/// no room for the whole name, which a screen reader still reads. Wrapped,
+/// its second line ran under the bar's edge and was lost.
+class _PhoneTitle extends StatelessWidget {
+  const _PhoneTitle();
+
+  static const _style = TextStyle(fontWeight: FontWeight.w700, fontSize: 17);
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      const full = 'LifeOS Folio';
+      final painter = TextPainter(
+        // Measured in the face it is drawn in.
+        text: TextSpan(
+          text: full,
+          style: DefaultTextStyle.of(context).style.merge(_style),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final fits = painter.width <= box.maxWidth;
+      painter.dispose();
+      return Semantics(
+        label: full,
+        excludeSemantics: true,
+        child: Text(
+          fits ? full : 'Folio',
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: _style,
+        ),
+      );
+    },
+  );
+}
+
+/// A hinge that hides part of the window, or a fold held half open like a
+/// book, running from top to bottom: the part of the window it takes, in
+/// the window's coordinates. Null when there is none, or the fold lies flat
+/// (an unfolded Fold): text and buttons can cross a flat fold.
+@visibleForTesting
+Rect? separatingHinge(MediaQueryData media) {
+  for (final feature in media.displayFeatures) {
+    if (feature.type == DisplayFeatureType.cutout) continue;
+    final bounds = feature.bounds;
+    final upright =
+        bounds.height >= media.size.height * .9 &&
+        bounds.width < media.size.width / 4;
+    final separating =
+        bounds.width > 0 ||
+        feature.state == DisplayFeatureState.postureHalfOpened;
+    if (upright &&
+        separating &&
+        bounds.left > 0 &&
+        bounds.right < media.size.width) {
+      return bounds;
+    }
+  }
+  return null;
 }

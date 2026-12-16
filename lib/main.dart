@@ -8,6 +8,7 @@ import 'dart:async';
 import 'services/desktop/desktop_instance.dart';
 import 'services/desktop/mac_quit.dart';
 import 'services/desktop/screen_fit.dart';
+import 'ui/theme/app_text_scaler.dart';
 import 'services/platform/agenda_launch.dart';
 import 'services/portal/lifeos_agenda.dart';
 import 'services/ai/folio_mcp.dart';
@@ -221,7 +222,9 @@ void main(List<String> arguments) async {
         size: await fitToPrimaryScreen(
           windowSession?.data.size ?? const Size(1200, 800),
         ),
-        minimumSize: const Size(900, 600),
+        // Never more than the screen's free area: on a small laptop at a
+        // high scale 900×600 is larger than the screen.
+        minimumSize: await minimumWindowOnScreen(),
         center: true,
         title: 'LifeOS Folio',
       );
@@ -673,8 +676,9 @@ class _EvrakConvertAppState extends State<EvrakConvertApp> {
                   final media = MediaQuery.of(context);
                   return MediaQuery(
                     data: media.copyWith(
-                      textScaler: TextScaler.linear(
-                        media.textScaler.scale(1) * appearance.textScale,
+                      textScaler: AppTextScaler(
+                        media.textScaler,
+                        appearance.textScale,
                       ),
                     ),
                     child: main,
@@ -708,10 +712,16 @@ class _EvrakConvertAppState extends State<EvrakConvertApp> {
               left: 0,
               top: 0,
               width: quick
-                  ? companion!.mainBounds.width.clamp(900, 10000)
+                  ? companion!.mainBounds.width.clamp(
+                      smallestWindow.width,
+                      10000,
+                    )
                   : constraints.maxWidth,
               height: quick
-                  ? companion!.mainBounds.height.clamp(600, 10000)
+                  ? companion!.mainBounds.height.clamp(
+                      smallestWindow.height,
+                      10000,
+                    )
                   : constraints.maxHeight,
               child: Offstage(
                 offstage: quick,

@@ -394,22 +394,30 @@ Widget ribbonBigButton(
       child: SizedBox(
         width: 64,
         height: 64,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 22,
-              color: primary ? ink : scheme.onSurfaceVariant,
+        // With large type a two-line name is taller than the button: the
+        // icon and name are drawn a little smaller instead of cut off.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(
+            width: 64,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 22,
+                  color: primary ? ink : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  style: TextStyle(fontSize: 11, height: 1.15, color: ink),
+                ),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              style: TextStyle(fontSize: 11, height: 1.15, color: ink),
-            ),
-          ],
+          ),
         ),
       ),
     ),

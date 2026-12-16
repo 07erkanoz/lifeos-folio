@@ -800,7 +800,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             _feature(
               Icons.edit_note_rounded,
               'İstediğinizde düzenleyin',
-              'Düzenle düğmesiyle editöre geçin. Ctrl+S ile kaydedin; Ctrl+tekerlek ile yakınlaşın.',
+              // A phone has no Ctrl key or mouse wheel: its way to save.
+              onPhone
+                  ? 'Düzenle düğmesiyle editöre geçin. Kaydetmek için üstteki klasör simgesine (Dosya) dokunup Kaydet’i seçin.'
+                  : 'Düzenle düğmesiyle editöre geçin. Ctrl+S ile kaydedin; Ctrl+tekerlek ile yakınlaşın.',
             ),
           ] else ...[
             OutlinedButton.icon(
