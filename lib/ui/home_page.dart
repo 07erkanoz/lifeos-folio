@@ -24,6 +24,7 @@ import '../services/portal/portal_sync.dart';
 
 import 'dart:io';
 import 'dart:async';
+import 'dart:math' as math;
 
 import '../services/platform/editor_window.dart';
 import '../services/uyap/uyap_case_links.dart';
@@ -2463,6 +2464,20 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (!folded || mobile) _panelPeek = _panelTapped = false;
       final scheme = Theme.of(context).colorScheme;
       final mobileHome = mobile && !_mobileArchive;
+      // Typing on a phone held on its side, or with large type: the keyboard
+      // leaves too little for the heading, the search field, its filters,
+      // the index line and a result. The heading and the index line step
+      // aside until the keyboard goes.
+      final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+      final cramped =
+          mobile &&
+          keyboard > 0 &&
+          MediaQuery.sizeOf(context).height - keyboard <
+              300 *
+                  math.max(
+                    1.0,
+                    MediaQuery.textScalerOf(context).scale(14) / 14,
+                  );
       return PopScope<Object?>(
         canPop: false,
         onPopInvokedWithResult: (didPop, result) {
@@ -2653,6 +2668,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   // the library's bar is not theirs.
                                   if (_showLibrary &&
                                       !mobileHome &&
+                                      !cramped &&
                                       (mobile
                                           ? _group != 'images' &&
                                                 _group != 'buro' &&
@@ -2696,13 +2712,22 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                       ),
                                                     ),
                                               ),
-                                            Text(
-                                              compact
-                                                  ? 'LifeOS Folio'
-                                                  : 'Kütüphane',
-                                              style: const TextStyle(
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.w700,
+                                            // On a narrow phone with large
+                                            // type the name gives way to the
+                                            // buttons, not the other way.
+                                            Flexible(
+                                              flex: 1000,
+                                              child: Text(
+                                                compact
+                                                    ? 'LifeOS Folio'
+                                                    : 'Kütüphane',
+                                                maxLines: 1,
+                                                softWrap: false,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
                                               ),
                                             ),
                                             SizedBox(width: mobile ? 4 : 12),
@@ -2832,7 +2857,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                       !_isFullPage(_group))
                                     FoldingChrome(
                                       enabled: mobile,
-                                      child: _searchArea(compact),
+                                      child: _searchArea(
+                                        compact,
+                                        cramped: cramped,
+                                      ),
                                     ),
                                   if (_showLibrary &&
                                       !mobileHome &&
@@ -3215,6 +3243,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   // phone the office's pages have the screen.
                                   if (_showLibrary &&
                                       !mobileHome &&
+                                      !cramped &&
                                       !(mobile && _isOfficePage(_group)))
                                     _statusBar(),
                                 ],
@@ -3408,10 +3437,12 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (MediaQuery.sizeOf(context).width < 700) Navigator.of(context).pop();
   }
 
-  Widget _searchArea(bool compact) {
+  Widget _searchArea(bool compact, {bool cramped = false}) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 22, 24, 12),
+      padding: cramped
+          ? const EdgeInsets.fromLTRB(16, 8, 16, 4)
+          : const EdgeInsets.fromLTRB(24, 22, 24, 12),
       child: Column(
         children: [
           TextField(
@@ -3469,7 +3500,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: cramped ? 4 : 12),
           SearchControls(library: _library),
           if (_library.sourceId != null)
             Align(
@@ -3755,93 +3786,132 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             )
           : const SizedBox.shrink(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (_library.query.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_library.recentQueries.isNotEmpty) ...[
-                    Row(
-                      children: [
-                        const Icon(Icons.history_rounded, size: 15),
-                        const SizedBox(width: 7),
-                        const Expanded(
-                          child: Text(
-                            'Son aramalar',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: _library.clearHistory,
-                          child: const Text(
-                            'Temizle',
-                            style: TextStyle(fontSize: 11),
-                          ),
-                        ),
-                      ],
-                    ),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final query in _library.recentQueries)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ActionChip(
-                                label: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 240,
-                                  ),
-                                  child: Text(
-                                    query,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // With the keyboard up on a phone, or a phone on its side, what is
+          // left under the search field holds the results or the filters
+          // above them, not both: the filters give way, least used first,
+          // and the results keep their room.
+          final type = math.max(
+            1.0,
+            MediaQuery.textScalerOf(context).scale(14) / 14,
+          );
+          final recent = box.maxHeight >= 190 * type;
+          final ordering = box.maxHeight >= 260 * type;
+          final heading = box.maxHeight >= 120 * type;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Whatever stays above the results never takes their last
+              // lines: on a narrow screen with large type the chips wrap
+              // taller than any guess, and then scroll in their own room.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(0, box.maxHeight - 80 * type),
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_library.query.isEmpty &&
+                          (ordering ||
+                              (recent && _library.recentQueries.isNotEmpty)))
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (recent &&
+                                  _library.recentQueries.isNotEmpty) ...[
+                                Row(
+                                  children: [
+                                    const Icon(Icons.history_rounded, size: 15),
+                                    const SizedBox(width: 7),
+                                    const Expanded(
+                                      child: Text(
+                                        'Son aramalar',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: _library.clearHistory,
+                                      child: const Text(
+                                        'Temizle',
+                                        style: TextStyle(fontSize: 11),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      for (final query
+                                          in _library.recentQueries)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            right: 6,
+                                          ),
+                                          child: ActionChip(
+                                            label: ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: 240,
+                                              ),
+                                              child: Text(
+                                                query,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            onPressed: () {
+                                              _searchController.text = query;
+                                              _library.setQuery(query);
+                                            },
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
-                                onPressed: () {
-                                  _searchController.text = query;
-                                  _library.setQuery(query);
-                                },
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Tüm evraklar'),
-                        showCheckmark: false,
-                        selected: _library.sort != 'added',
-                        onSelected: (_) =>
-                            _library.filter(ordering: 'relevance'),
-                      ),
-                      const SizedBox(width: 8),
-                      ChoiceChip(
-                        label: const Text('Yeni eklenenler'),
-                        showCheckmark: false,
-                        selected: _library.sort == 'added',
-                        onSelected: (_) => _library.filter(ordering: 'added'),
-                      ),
+                                const SizedBox(height: 8),
+                              ],
+                              if (ordering)
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    ChoiceChip(
+                                      label: const Text('Tüm evraklar'),
+                                      showCheckmark: false,
+                                      selected: _library.sort != 'added',
+                                      onSelected: (_) => _library.filter(
+                                        ordering: 'relevance',
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    ChoiceChip(
+                                      label: const Text('Yeni eklenenler'),
+                                      showCheckmark: false,
+                                      selected: _library.sort == 'added',
+                                      onSelected: (_) =>
+                                          _library.filter(ordering: 'added'),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                        ),
+                      if (heading) _resultHeading(false),
                     ],
                   ),
-                ],
+                ),
               ),
-            ),
-          _resultHeading(false),
-          Expanded(child: _results(false)),
-        ],
+              Expanded(child: _results(false)),
+            ],
+          );
+        },
       ),
     );
   }
