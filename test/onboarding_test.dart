@@ -371,4 +371,88 @@ void main() {
       await tester.runAsync(() => dir.delete(recursive: true));
     },
   );
+
+  // A phone or a Fold's cover turned on its side, or large type: the licence,
+  // its checkbox and the buttons crowded each other out, and the buttons slid
+  // over the text. The page now scrolls there, and each part stays usable.
+  for (final (size, type) in const [
+    (Size(844, 390), 1.0),
+    (Size(844, 390), 2.0),
+    (Size(568, 320), 1.0),
+    (Size(568, 320), 1.6),
+    (Size(320, 568), 2.0),
+    (Size(390, 844), 1.0),
+    (Size(1000, 900), 1.0),
+  ]) {
+    testWidgets('the licence fits and is accepted at '
+        '${size.width.toInt()}x${size.height.toInt()}, type x$type', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = type;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('folio-onboard-short-'),
+      ))!;
+      final appearance = ThemeController(
+        settingsPath: '${dir.path}/theme.json',
+      );
+      final library = _Library();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OnboardingScreen(
+            library: library,
+            appearance: appearance,
+            store: _Store(),
+            status: const OnboardingStatus(),
+            onDone: () {},
+            pickFolder: () async => null,
+            loadProfile: () async => const LawyerProfile(),
+            saveProfile: (_) async {},
+          ),
+        ),
+      );
+      await tester.ensureVisible(find.text('Başlayalım'));
+      await tester.runAsync(() => tester.tap(find.text('Başlayalım')));
+      await _io(tester);
+      expect(find.text('02 / KULLANIM LİSANSI'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      // The licence keeps room to be read.
+      final licence = find.byType(Scrollbar).first;
+      expect(tester.getSize(licence).height, greaterThanOrEqualTo(100));
+      // Nothing is drawn over anything else: the checkbox, the privacy
+      // notice and the button each come below the one before.
+      final checkbox = find.byType(CheckboxListTile);
+      final privacy = find.byKey(const ValueKey('onboarding-privacy'));
+      final accept = find.widgetWithText(FilledButton, 'Onayla ve devam et');
+      expect(
+        tester.getTopLeft(checkbox).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(licence).dy),
+      );
+      expect(
+        tester.getTopLeft(privacy).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(checkbox).dy),
+      );
+      expect(
+        tester.getTopLeft(accept).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(privacy).dy),
+      );
+      await tester.ensureVisible(checkbox);
+      await tester.pump();
+      await tester.runAsync(() => tester.tap(checkbox));
+      await tester.pump();
+      await tester.ensureVisible(accept);
+      await tester.pump();
+      await tester.runAsync(() => tester.tap(accept));
+      await _io(tester);
+      expect(find.text('03 / AVUKAT PROFİLİ'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      appearance.dispose();
+      library.dispose();
+      await tester.runAsync(() => dir.delete(recursive: true));
+    });
+  }
 }

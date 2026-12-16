@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -428,176 +429,228 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 constraints: const BoxConstraints(maxWidth: 840),
                 child: Padding(
                   padding: EdgeInsets.all(compact ? 20 : 36),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // A short screen — a phone or a Fold's cover turned on
+                      // its side, or large type — has no room to keep the
+                      // header and the buttons fixed and still show the
+                      // licence between them: the licence came to nothing and
+                      // the buttons slid over it. There the whole page
+                      // scrolls: the licence step is as tall as its parts,
+                      // the others keep a height of their own to scroll in.
+                      final type = math.max(
+                        1.0,
+                        MediaQuery.textScalerOf(context).scale(14) / 14,
+                      );
+                      final short = constraints.maxHeight < 480 * type;
+                      Widget area(Widget child) =>
+                          short ? child : Expanded(child: child);
+                      final stepHeight = math.max(
+                        constraints.maxHeight * .85,
+                        320 * type,
+                      );
+                      final page = Column(
+                        mainAxisSize: short
+                            ? MainAxisSize.min
+                            : MainAxisSize.max,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Image.asset(
-                              'assets/branding/lifeos_folio.png',
-                              width: 46,
-                              height: 46,
-                              cacheWidth:
-                                  (46 * MediaQuery.devicePixelRatioOf(context))
-                                      .ceil(),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Text(
-                              'LifeOS Folio',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w700,
+                          Row(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Image.asset(
+                                  'assets/branding/lifeos_folio.png',
+                                  width: 46,
+                                  height: 46,
+                                  cacheWidth:
+                                      (46 *
+                                              MediaQuery.devicePixelRatioOf(
+                                                context,
+                                              ))
+                                          .ceil(),
+                                ),
                               ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Hakkında',
-                            onPressed: () => showFolioAbout(context),
-                            icon: const Icon(Icons.info_outline_rounded),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 28),
-                      Row(
-                        children: [
-                          for (var i = 0; i < 4; i++)
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 180),
-                                  height: 3,
-                                  decoration: BoxDecoration(
-                                    color: i <= _step
-                                        ? colors.primary
-                                        : colors.outlineVariant,
-                                    borderRadius: BorderRadius.circular(3),
+                              const SizedBox(width: 12),
+                              const Expanded(
+                                child: Text(
+                                  'LifeOS Folio',
+                                  style: TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),
+                              IconButton(
+                                tooltip: 'Hakkında',
+                                onPressed: () => showFolioAbout(context),
+                                icon: const Icon(Icons.info_outline_rounded),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 28),
+                          Row(
+                            children: [
+                              for (var i = 0; i < 4; i++)
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 180,
+                                      ),
+                                      height: 3,
+                                      decoration: BoxDecoration(
+                                        color: i <= _step
+                                            ? colors.primary
+                                            : colors.outlineVariant,
+                                        borderRadius: BorderRadius.circular(3),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 20),
+                          Text(
+                            [
+                              '01 / HOŞ GELDİNİZ',
+                              '02 / KULLANIM LİSANSI',
+                              '03 / AVUKAT PROFİLİ',
+                              '04 / BELGE KÜTÜPHANENİZ',
+                            ][_step],
+                            style: TextStyle(
+                              fontSize: 11,
+                              letterSpacing: 1.5,
+                              fontWeight: FontWeight.w600,
+                              color: colors.primary,
                             ),
+                          ),
+                          const SizedBox(height: 12),
+                          area(
+                            AnimatedSwitcher(
+                              layoutBuilder: (current, previous) => Stack(
+                                alignment: Alignment.topLeft,
+                                children: [...previous, ?current],
+                              ),
+                              duration: MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 180),
+                              child: KeyedSubtree(
+                                key: ValueKey(_step),
+                                child: !short
+                                    ? _content(colors, compact)
+                                    : _step == 1
+                                    ? _content(colors, compact, short: true)
+                                    : SizedBox(
+                                        height: stepHeight,
+                                        child: _content(colors, compact),
+                                      ),
+                              ),
+                            ),
+                          ),
+                          if (_busy) const LinearProgressIndicator(),
+                          if (_error != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                _error!,
+                                style: TextStyle(
+                                  color: colors.error,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          const SizedBox(height: 16),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (_step == 0)
+                                FilledButton.icon(
+                                  onPressed: () => setState(() => _step = 1),
+                                  icon: const Icon(
+                                    Icons.arrow_forward_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Başlayalım'),
+                                ),
+                              if (_step == 1) ...[
+                                FilledButton(
+                                  onPressed:
+                                      !_accepted || !_licenseReady || _busy
+                                      ? null
+                                      : () => _accept(),
+                                  child: const Text('Onayla ve devam et'),
+                                ),
+                                if (widget.externalDocument)
+                                  OutlinedButton(
+                                    onPressed:
+                                        !_accepted || !_licenseReady || _busy
+                                        ? null
+                                        : () => _accept(openDocument: true),
+                                    child: const Text('Onayla, belgeye geç'),
+                                  ),
+                                TextButton(
+                                  onPressed: _busy ? null : _exit,
+                                  child: const Text('Çıkış'),
+                                ),
+                              ],
+                              if (_step == 2) ...[
+                                FilledButton.icon(
+                                  key: const ValueKey(
+                                    'onboarding-profile-next',
+                                  ),
+                                  onPressed: _busy || _filling
+                                      ? null
+                                      : _saveProfile,
+                                  icon: const Icon(
+                                    Icons.arrow_forward_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('Devam et'),
+                                ),
+                                TextButton(
+                                  key: const ValueKey(
+                                    'onboarding-profile-later',
+                                  ),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => setState(() => _step = 3),
+                                  child: const Text('Sonra'),
+                                ),
+                              ],
+                              if (_step == 3) ...[
+                                FilledButton.icon(
+                                  onPressed: _busy ? null : _finish,
+                                  icon: const Icon(
+                                    Icons.arrow_forward_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    widget.externalDocument
+                                        ? 'Belgeyi aç'
+                                        : 'Folio’yu aç',
+                                  ),
+                                ),
+                                if (_folders.isEmpty)
+                                  TextButton(
+                                    onPressed: _busy ? null : _finish,
+                                    child: const Text('Klasörleri sonra ekle'),
+                                  ),
+                              ],
+                            ],
+                          ),
                         ],
-                      ),
-                      const SizedBox(height: 20),
-                      Text(
-                        [
-                          '01 / HOŞ GELDİNİZ',
-                          '02 / KULLANIM LİSANSI',
-                          '03 / AVUKAT PROFİLİ',
-                          '04 / BELGE KÜTÜPHANENİZ',
-                        ][_step],
-                        style: TextStyle(
-                          fontSize: 11,
-                          letterSpacing: 1.5,
-                          fontWeight: FontWeight.w600,
-                          color: colors.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Expanded(
-                        child: AnimatedSwitcher(
-                          layoutBuilder: (current, previous) => Stack(
-                            alignment: Alignment.topLeft,
-                            children: [...previous, ?current],
-                          ),
-                          duration: MediaQuery.disableAnimationsOf(context)
-                              ? Duration.zero
-                              : const Duration(milliseconds: 180),
-                          child: KeyedSubtree(
-                            key: ValueKey(_step),
-                            child: _content(colors, compact),
-                          ),
-                        ),
-                      ),
-                      if (_busy) const LinearProgressIndicator(),
-                      if (_error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            _error!,
-                            style: TextStyle(color: colors.error, fontSize: 12),
-                          ),
-                        ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (_step == 0)
-                            FilledButton.icon(
-                              onPressed: () => setState(() => _step = 1),
-                              icon: const Icon(
-                                Icons.arrow_forward_rounded,
-                                size: 18,
-                              ),
-                              label: const Text('Başlayalım'),
-                            ),
-                          if (_step == 1) ...[
-                            FilledButton(
-                              onPressed: !_accepted || !_licenseReady || _busy
-                                  ? null
-                                  : () => _accept(),
-                              child: const Text('Onayla ve devam et'),
-                            ),
-                            if (widget.externalDocument)
-                              OutlinedButton(
-                                onPressed: !_accepted || !_licenseReady || _busy
-                                    ? null
-                                    : () => _accept(openDocument: true),
-                                child: const Text('Onayla, belgeye geç'),
-                              ),
-                            TextButton(
-                              onPressed: _busy ? null : _exit,
-                              child: const Text('Çıkış'),
-                            ),
-                          ],
-                          if (_step == 2) ...[
-                            FilledButton.icon(
-                              key: const ValueKey('onboarding-profile-next'),
-                              onPressed: _busy || _filling
-                                  ? null
-                                  : _saveProfile,
-                              icon: const Icon(
-                                Icons.arrow_forward_rounded,
-                                size: 18,
-                              ),
-                              label: const Text('Devam et'),
-                            ),
-                            TextButton(
-                              key: const ValueKey('onboarding-profile-later'),
-                              onPressed: _busy
-                                  ? null
-                                  : () => setState(() => _step = 3),
-                              child: const Text('Sonra'),
-                            ),
-                          ],
-                          if (_step == 3) ...[
-                            FilledButton.icon(
-                              onPressed: _busy ? null : _finish,
-                              icon: const Icon(
-                                Icons.arrow_forward_rounded,
-                                size: 18,
-                              ),
-                              label: Text(
-                                widget.externalDocument
-                                    ? 'Belgeyi aç'
-                                    : 'Folio’yu aç',
-                              ),
-                            ),
-                            if (_folders.isEmpty)
-                              TextButton(
-                                onPressed: _busy ? null : _finish,
-                                child: const Text('Klasörleri sonra ekle'),
-                              ),
-                          ],
-                        ],
-                      ),
-                    ],
+                      );
+                      return short
+                          ? SingleChildScrollView(
+                              key: const ValueKey('onboarding-short'),
+                              child: page,
+                            )
+                          : page;
+                    },
                   ),
                 ),
               ),
@@ -608,7 +661,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  Widget _content(ColorScheme colors, bool compact) {
+  Widget _content(ColorScheme colors, bool compact, {bool short = false}) {
     final titleStyle = TextStyle(
       fontSize: compact ? 26 : 34,
       fontWeight: FontWeight.w700,
@@ -617,36 +670,41 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
     if (_step == 2) return _profileStep(colors, titleStyle);
     if (_step == 1) {
+      final licence = Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: colors.outlineVariant),
+        ),
+        child: FutureBuilder<String>(
+          future: _license,
+          builder: (context, snapshot) => snapshot.hasError
+              ? const Text('Kullanım Koşulları yüklenemedi.')
+              : snapshot.hasData
+              ? Scrollbar(
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      snapshot.data!,
+                      style: const TextStyle(fontSize: 13, height: 1.6),
+                    ),
+                  ),
+                )
+              : const Center(child: CircularProgressIndicator()),
+        ),
+      );
+      // Short (see build): the licence gets a box of its own to scroll in,
+      // and the page around it scrolls.
       return Column(
+        mainAxisSize: short ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Kullanımı ücretsiz.\nKontrol sizde.', style: titleStyle),
           const SizedBox(height: 16),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: colors.outlineVariant),
-              ),
-              child: FutureBuilder<String>(
-                future: _license,
-                builder: (context, snapshot) => snapshot.hasError
-                    ? const Text('Kullanım Koşulları yüklenemedi.')
-                    : snapshot.hasData
-                    ? Scrollbar(
-                        child: SingleChildScrollView(
-                          child: SelectableText(
-                            snapshot.data!,
-                            style: const TextStyle(fontSize: 13, height: 1.6),
-                          ),
-                        ),
-                      )
-                    : const Center(child: CircularProgressIndicator()),
-              ),
-            ),
-          ),
+          if (short)
+            SizedBox(height: 220, child: licence)
+          else
+            Expanded(child: licence),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,

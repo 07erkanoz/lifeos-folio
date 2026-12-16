@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show Matrix4;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
@@ -107,6 +108,19 @@ class PdfService {
       for (var i = 0; i < names.length; i++)
         '${names[i].family}-${names[i].face}': loaded[i],
     };
+    // Letters a document's font lacks are drawn from Folio's own Inter: the
+    // Liberation fonts that stand in for Times New Roman, Arial and Courier
+    // New where those are not installed have no ₺, which came out as an
+    // empty box and was lost from the text.
+    for (final face in const ['Regular', 'Bold']) {
+      try {
+        data['$_fallbackKey-$face'] = await rootBundle.load(
+          'fonts/ui/Inter-$face.ttf',
+        );
+      } catch (_) {
+        // Without it the PDF is still written, as it was before.
+      }
+    }
     return (model: model, title: title, data: data);
   }
 
@@ -120,6 +134,9 @@ class PdfService {
       for (final entry in request.data.entries)
         entry.key: pw.Font.ttf(entry.value),
     };
+    List<pw.Font> fallbackFor(bool bold) => [
+      ?fonts['$_fallbackKey-${bold ? 'Bold' : 'Regular'}'],
+    ];
     // Row heights come from the same files the text is drawn with.
     FontLineMetrics lineMetrics(String? family) {
       final data = request.data['${family ?? 'Times New Roman'}-Regular'];
@@ -171,11 +188,22 @@ class PdfService {
       var width = font.stringMetrics(text).advanceWidth;
       if (font is PdfTtfFont) {
         for (final c in text.runes) {
+          if (font.font.charToGlyphIndexMap.containsKey(c)) continue;
           final em = _spaceEms[c];
-          if (em == null || font.font.charToGlyphIndexMap.containsKey(c)) {
+          if (em != null) {
+            width += em - font.glyphMetrics(c).advanceWidth;
             continue;
           }
-          width += em - font.glyphMetrics(c).advanceWidth;
+          // Drawn from a fallback (see [fallbackFor]): measured by it too,
+          // or an amount set flush right would stand off its edge.
+          for (final f in style.fontFallback) {
+            final fallback = f.getFont(measuring);
+            if (!fallback.isRuneSupported(c)) continue;
+            width +=
+                fallback.glyphMetrics(c).advanceWidth -
+                font.glyphMetrics(c).advanceWidth;
+            break;
+          }
         }
       }
       return width * size;
@@ -303,6 +331,7 @@ class PdfService {
               : 0,
           style: pw.TextStyle(
             font: getFont(family, bold, italic),
+            fontFallback: fallbackFor(bold),
             fontSize: superscript || subscript ? size * .75 : size,
             color: color(foreground),
             background: background == null
@@ -314,6 +343,7 @@ class PdfService {
       }
       final plain = pw.TextStyle(
         font: getFont(baseFamily, false, false),
+        fontFallback: fallbackFor(false),
         fontSize: baseSize,
       );
       pw.TextStyle styleAt(int offset) =>
@@ -870,6 +900,8 @@ class PdfService {
   static final _whiteSpace = RegExp(r'\s');
 
   /// The widths of the spaces, in ems, for a font that lacks one.
+  static const _fallbackKey = '_folio-fallback';
+
   static const _spaceEms = <int, double>{
     0x00a0: .25,
     0x2000: .5,
