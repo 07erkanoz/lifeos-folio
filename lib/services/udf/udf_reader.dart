@@ -91,6 +91,10 @@ class UdfReader {
         }
       }
 
+      // Some UDFs are not zipped at all: UYAP's templates and forms saved
+      // from a portal come as the bare content.xml under a .udf name.
+      if (xmlBytes == null && _isBareXml(bytes)) xmlBytes = bytes;
+
       if (xmlBytes == null) return null;
 
       final xmlContent = _smartDecode(xmlBytes);
@@ -105,6 +109,29 @@ class UdfReader {
       debugPrint('UdfReader.readBytes hatası: $e');
       return null;
     }
+  }
+
+  /// Whether [bytes] are a UDF's XML itself rather than a zip holding it:
+  /// after a byte-order mark and white space, `<?xml` or `<template`.
+  static bool _isBareXml(List<int> bytes) {
+    var i = 0;
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xEF &&
+        bytes[1] == 0xBB &&
+        bytes[2] == 0xBF) {
+      i = 3;
+    } else if (bytes.length >= 2 &&
+        ((bytes[0] == 0xFF && bytes[1] == 0xFE) ||
+            (bytes[0] == 0xFE && bytes[1] == 0xFF))) {
+      return true; // UTF-16 text; _smartDecode reads it.
+    }
+    while (i < bytes.length && const [9, 10, 13, 32].contains(bytes[i])) {
+      i++;
+    }
+    final head = String.fromCharCodes(
+      bytes.sublist(i, (i + 9).clamp(0, bytes.length)),
+    );
+    return head.startsWith('<?xml') || head.startsWith('<template');
   }
 
   static Map<String, List<int>> _readZipFromLocalHeaders(List<int> bytes) {
@@ -202,7 +229,9 @@ class UdfReader {
       ]);
     }
     try {
-      return utf8.decode(bytes);
+      final text = utf8.decode(bytes);
+      // A byte-order mark is not XML: the parser stops at it.
+      return text.startsWith('\uFEFF') ? text.substring(1) : text;
     } catch (_) {
       return _decodeWindows1254(bytes);
     }
@@ -518,15 +547,25 @@ class UdfReader {
   /// the end: `<il_Ilce>MANAVGAT</il_Ilce>`. UYAP shows the value. A name
   /// may appear twice, the second time empty; the value is the first one
   /// with anything in it.
+  ///
+  /// A blank inside a table keeps its value under the table's and the row's
+  /// own elements, `<TabloXc><rowXb><kurumAdres>…`: those are walked into,
+  /// and only an element holding no others is a value.
   static Map<String, String> _fieldValues(XmlElement template) {
     final values = <String, String>{};
-    for (final data in template.findElements('data')) {
-      for (final field in data.childElements) {
+    void walk(XmlElement element) {
+      for (final field in element.childElements) {
+        if (field.childElements.isNotEmpty) {
+          walk(field);
+          continue;
+        }
         final name = field.name.local;
         final value = field.innerText;
         if (values[name]?.isNotEmpty != true) values[name] = value;
       }
     }
+
+    template.findElements('data').forEach(walk);
     return values;
   }
 

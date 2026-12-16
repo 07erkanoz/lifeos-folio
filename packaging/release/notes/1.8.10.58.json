@@ -1,0 +1,8 @@
+{
+  "tr": "UYAP portalından inen bazı UDF'ler (ZIP'lenmemiş, düz XML olarak kaydedilmiş formlar ve sözleşmeler) \"Belge okunamadı veya bozuk\" hatasıyla açılmıyordu; artık açılıyor. Bu formlarda tablo içindeki alanlar (adres, telefon, e-posta) adlarıyla değil girilen değerleriyle görünür. Ayrıca: PDF'de ₺ işareti artık kutu olarak çıkmıyor, kısa ve yatay ekranda lisans adımı kaydırılabiliyor, telefonda klavye açıkken arşiv taşmıyor.",
+  "en": "Some UDFs downloaded from the UYAP portal (forms and contracts saved as bare XML rather than zipped) failed to open with \"Document unreadable or damaged\"; they now open. Fields inside tables in these forms (address, phone, e-mail) show their values instead of their names. Also: the ₺ sign no longer comes out as a box in PDFs, the licence step scrolls on short and landscape screens, and the archive no longer overflows with the keyboard up on phones.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.10.58: UYAP portalından inen düz XML UDF'ler artık açılıyor; PDF'de ₺ ve küçük ekran düzeltmeleri.",
+    "en": "LifeOS Ofis 1.8.10.58: bare-XML UDFs from the UYAP portal now open; ₺ in PDFs and small-screen fixes."
+  }
+}
