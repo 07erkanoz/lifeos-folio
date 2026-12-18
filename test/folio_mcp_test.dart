@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:evrak_convert/services/ai/ai_assistant.dart';
 import 'package:evrak_convert/services/ai/folio_mcp.dart';
+import 'package:evrak_convert/services/legal/case_law.dart';
 import 'package:evrak_convert/services/legal/citation.dart';
 import 'package:evrak_convert/services/legal/decision.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -129,6 +130,37 @@ void main() {
     final empty = await mcp.call('atif_dogrula', {'metin': 'Atıf yok.'});
     expect(empty['atiflar'], isEmpty);
   });
+
+  test(
+    'a decision the legal guide names by its page is read from there',
+    () async {
+      final asked = <String>[];
+      final mcp = FolioMcp(
+        laws: () async => laws,
+        courts: () async => courts,
+        caseLaw: CaseLaw(
+          between: Duration.zero,
+          cache: Directory.systemTemp.createTempSync('folio-canli-'),
+          send: (path, body) async {
+            asked.add('$path $body');
+            final page =
+                '<p>YARGITAY 7. Ceza Dairesi Esas No: 2026/1029 Karar No: '
+                '2026/7870</p><p>Oybirliğiyle karar verildi.</p>';
+            return jsonEncode({
+              'data': {'content': base64.encode(utf8.encode(page))},
+            });
+          },
+        ),
+      );
+      final got = await mcp.call('karar_getir', {'kimlik': 'canli:1235344600'});
+      expect(got['durum'], 'bulundu');
+      expect(got['metin'], contains('2026/7870'));
+      expect(asked.single, contains('1235344600'));
+      // Anything else not from this session's search is still refused.
+      final made = await mcp.call('karar_getir', {'kimlik': 'canli:12a'});
+      expect(made['durum'], 'yok');
+    },
+  );
 
   test('a decision with no court, or another court, beside it is said to '
       'be so', () async {

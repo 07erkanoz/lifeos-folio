@@ -718,13 +718,17 @@ class FolioMcp {
       'title': 'Kararın tam metni',
       'description':
           'Bir kararın tam metnini aynen getirir: karar_ara\'nın verdiği '
-          '"kimlik" ya da künye ("Yargıtay 9. HD, 2016/1531 E., 2017/3344 K."). '
+          '"kimlik", hukuk rehberinde yazan "canli:…" kimliği ya da künye '
+          '("Yargıtay 9. HD, 2016/1531 E., 2017/3344 K."). '
           'Uzun metin parçalar halinde gelir; "parca" ile sonrakini iste. '
           'Künye bankada yoksa durum "yok" döner.',
       'inputSchema': {
         'type': 'object',
         'properties': {
-          'kimlik': {'type': 'string', 'description': 'karar_ara kimliği'},
+          'kimlik': {
+            'type': 'string',
+            'description': 'karar_ara kimliği ya da rehberdeki "canli:…"',
+          },
           'kunye': {'type': 'string', 'description': 'Kararın künyesi'},
           'parca': {'type': 'integer', 'minimum': 1},
         },
@@ -1771,7 +1775,21 @@ class FolioMcp {
     Decision? decision;
     var differs = false;
     if (kimlik.isNotEmpty) {
-      final hit = _hits[kimlik];
+      // The guide names its decisions by their page in the official bank,
+      // "canli:1235344600": read from there, its heading in its own text.
+      final page = RegExp(r'^canli:(\d+)$').firstMatch(kimlik.trim())?[1];
+      final hit =
+          _hits[kimlik] ??
+          (page == null
+              ? null
+              : CaseLawHit(
+                  documentId: page,
+                  court: '',
+                  kind: '',
+                  esas: '',
+                  karar: '',
+                  date: '',
+                ));
       if (hit == null) {
         return {
           'durum': 'yok',

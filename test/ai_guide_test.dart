@@ -49,16 +49,25 @@ void main() {
       'canli_ara',
       'dava_evrak',
       'dilekce_yaz',
-      'ceza_hesapla',
+      'dilekce_duzelt',
+      'derleme_ara',
+      'canli_metin',
+      'tam_metin',
+      'karar_tara',
       'sozlesme_playbook',
+      'KAYNAK.md',
       'AvukatOS',
     ]) {
       expect(all, isNot(contains(foreign)), reason: foreign);
     }
-    // Checked against the official text (11 Kasım 2026).
-    expect(guide.topics['icra'], contains('itiraz 7 GÜN (m.62)'));
-    expect(guide.topics['is'], contains('İşK m.20'));
-    expect(guide.topics['kira'], contains('(m.344)'));
+    // Checked against the official text (11 Kasım 2026; Banaozel's review
+    // of December 2026 wrote them anew).
+    expect(
+      guide.topics['icra'],
+      contains('7 GÜN içinde icra DAİRESİNE itiraz (m.62)'),
+    );
+    expect(guide.topics['is'], contains('işe iade davası (m.20/1)'));
+    expect(guide.topics['kira'], contains('(m.344/1)'));
   });
 
   test('the fund crisis has its own topic', () {
@@ -78,7 +87,10 @@ void main() {
     expect(fon, contains('BİR YIL'));
     expect(fon, isNot(contains('500.000 TL')));
     expect(fon, isNot(contains('tazminat istenmedikçe faiz işlemez')));
-    expect(fon, isNot(contains('m.36/a')));
+    // The court is the one 2575 m.24/1-c names; İYUK m.36/a is cited only
+    // as one case's finding on venue.
+    expect(fon, contains('2575'));
+    expect(RegExp(r'm\.36/a').allMatches(fon).length, lessThanOrEqualTo(1));
     // Kept out of an unrelated question.
     expect(guide.topicsIn('Kira bedelinin artırılma oranı'), ['kira']);
   });
@@ -107,11 +119,15 @@ void main() {
         guide.read('fon-tasfiyesi', parts: 'B, E4')['metin'],
         contains('## B.'),
       );
-      // Two large parts, with no core sent again: both fit.
+      // Two parts, with no core sent again: both fit.
       final two =
-          guide.read('fon-tasfiyesi', parts: 'E, E4')['metin']! as String;
-      expect(two, allOf(contains('## E. '), contains('## E4.')));
+          guide.read('fon-tasfiyesi', parts: 'E3, E4')['metin']! as String;
+      expect(two, allOf(contains('## E3.'), contains('## E4.')));
       expect(two.length, lessThanOrEqualTo(LegalGuide.mostOutput));
+      // Two that do not fit together: the second is named to ask for.
+      final over = guide.read('fon-tasfiyesi', parts: 'E, E4');
+      expect(over['metin'], contains('## E. '));
+      expect(over['aciklama'], contains('E4'));
       final all = guide.read('fon', parts: 'tam');
       expect(
         (all['metin']! as String).length,
@@ -162,7 +178,10 @@ void main() {
       'dilekce',
     ]) {
       expect(
-        RegExp(r'^## İspat', multiLine: true).hasMatch(guide.topics[k]!),
+        RegExp(
+          r'^## (İspat|B2\. İSPAT)',
+          multiLine: true,
+        ).hasMatch(guide.topics[k]!),
         isTrue,
         reason: k,
       );
@@ -179,6 +198,53 @@ void main() {
     }
   });
 
+  test('Banaozel\'s topics of December 2026 are all here', () {
+    for (final k in const [
+      'malpraktis',
+      'mal-rejimi',
+      'kadastro',
+      'cinsel-taciz',
+      'kabahatler',
+      'sosyal-guvenlik',
+      'aym-bireysel-basvuru',
+      'kat-mulkiyeti',
+      'kiymetli-evrak',
+      'ceza-muhakemesi',
+      'vergi-davalari',
+      'imar',
+      'konkordato-iflas',
+      'sure',
+    ]) {
+      expect(guide.topics, contains(k));
+    }
+    expect(guide.topicOf('kat mülkiyeti'), 'kat-mulkiyeti');
+    expect(guide.topicOf('idari para cezası'), 'kabahatler');
+    expect(guide.topicOf('adli tatil'), 'sure');
+    // Each guide's decisions are opened by karar_getir with their page.
+    expect(guide.topics['kabahatler'], contains('canli:'));
+  });
+
+  test('what Folio adds to a question stays small', () {
+    // A sectioned topic: its core, which part answers which question and
+    // the list of the rest.
+    final tapu = guide.blockFor(
+      'Tapu iptali ve tescil davası, muris muvazaası',
+    )!;
+    expect(tapu, contains('<rehber konu="tapu">'));
+    expect(tapu, contains('Hangi soruda hangi bölüm'));
+    expect(tapu.length, lessThan(LegalGuide.mostOutput));
+    // A long topic read whole is named, not added.
+    final imar = guide.blockFor('İmar planı iptal davası askı ilanı')!;
+    expect(imar, contains('hukuk_rehber("imar")'));
+    expect(
+      imar,
+      isNot(contains(guide.topics['imar']!.trim().split('\n').first)),
+    );
+    // A short one comes whole.
+    final kira = guide.blockFor('Kira bedelinin artırılma oranı')!;
+    expect(kira, contains(guide.topics['kira']!.trim().split('\n').first));
+  });
+
   test('only the named topics go with a question', () {
     final block = guide.blockFor('Ödeme emrine itiraz kaç gün?')!;
     expect(block, contains('<rehber konu="icra">'));
@@ -191,7 +257,10 @@ void main() {
       'Kasten yaralamada (TCK 86/1) HAGB verilebilir mi, zamanaşımı ne?',
     )!;
     expect(block, contains('ceza_hesapla'));
-    expect(LegalGuide.asksCrime('HÜKMÜN AÇIKLANMASININ GERİ BIRAKILMASI'), isTrue);
+    expect(
+      LegalGuide.asksCrime('HÜKMÜN AÇIKLANMASININ GERİ BIRAKILMASI'),
+      isTrue,
+    );
     expect(LegalGuide.asksCrime('Kira artışı ne kadar olur?'), isFalse);
   });
 

@@ -66,28 +66,133 @@ class LegalGuide {
     return _aliases[k] ?? _aliases[k.replaceAll('-', ' ')];
   }
 
-  /// The large topics, read part by part: the parts always given with any
-  /// ([core]), whether a part is known by its own letter ("A.", "E2.", "C4
-  /// —") or by its place, whether only `##` headings divide it, and whether
-  /// a bare call gives the core and the list rather than the whole. The
+  /// The large topics, read part by part, as Banaozel reads them
+  /// (katip_rehber.py): the parts always given with any ([core]), whether a
+  /// part is known by its own letter ("A.", "E2.", "C4 —") or by its place,
+  /// whether only `##` headings divide it, whether a bare call gives the
+  /// core and the list rather than the whole ([listFirst]), whether the
+  /// core comes again with every part asked for ([coreAlways]: tapu's way
+  /// table is needed by each of its parts) and whether its parts stay out
+  /// of the tool's description ([unlisted]: a bare call lists them). The
   /// rest are read whole: a method's guide is meant to be read through, and
   /// the criminal guide's amendments change rules in its other parts.
   static const sectioned =
-      <String, ({List<String> core, bool letters, bool h2, bool listFirst})>{
+      <
+        String,
+        ({
+          List<String> core,
+          bool letters,
+          bool h2,
+          bool listFirst,
+          bool coreAlways,
+          bool unlisted,
+        })
+      >{
         'el-atma': (
           core: ['A', 'B'],
           letters: true,
           h2: false,
           listFirst: false,
+          coreAlways: false,
+          unlisted: false,
         ),
-        'usul': (core: [], letters: false, h2: false, listFirst: false),
+        'usul': (
+          core: [],
+          letters: false,
+          h2: false,
+          listFirst: false,
+          coreAlways: false,
+          unlisted: false,
+        ),
         'fon-tasfiyesi': (
           core: ['B', 'G'],
           letters: true,
           h2: true,
           listFirst: true,
+          coreAlways: false,
+          unlisted: false,
+        ),
+        'malpraktis': (
+          core: ['A', 'B'],
+          letters: true,
+          h2: false,
+          listFirst: false,
+          coreAlways: false,
+          unlisted: false,
+        ),
+        'mal-rejimi': (
+          core: ['A', 'B'],
+          letters: true,
+          h2: false,
+          listFirst: true,
+          coreAlways: true,
+          unlisted: false,
+        ),
+        'tapu': (
+          core: ['A', 'B', 'B2'],
+          letters: true,
+          h2: false,
+          listFirst: true,
+          coreAlways: true,
+          unlisted: true,
+        ),
+        'miras': (
+          core: ['A', 'B', 'B2'],
+          letters: true,
+          h2: false,
+          listFirst: true,
+          coreAlways: true,
+          unlisted: true,
+        ),
+        'kadastro': (
+          core: ['A', 'B'],
+          letters: true,
+          h2: false,
+          listFirst: true,
+          coreAlways: true,
+          unlisted: true,
         ),
       };
+
+  /// Which part answers which question, given with a bare call's core.
+  static const hints = {
+    'fon-tasfiyesi':
+        'dava/süre sorusunda E, zarar/faiz/hesapta E4, ispatta E2, '
+        'ihtar/başvuruda E3, 7596 ödeme kuralında C, YTM\'de D, '
+        'takas/PBLK\'da F; SPK kararının LAFZI, bülten ilan tarihi ya da '
+        'fonun 17.09 listesinde olup olmadığı için bültenin kendi metni K1 '
+        '(57/1707-1708, 131 fon), K2 (2026/62-67-70-75-77), K3 (76/1903) — '
+        'kullanıcıdan bülten isteme',
+    'mal-rejimi':
+        '2002 öncesi / yabancılık C1, ispat / ziynet C2, değer artış payı / '
+        'denkleştirme C3, kredi C4, mal türleri / devir C5, değerleme tarihi '
+        'C6, usul / artırım / 107-109 / tedbir / harç / takas C7, faiz / '
+        'zamanaşımı C8, ölüm / aile konutu C9, dilekçe D',
+    'tapu':
+        'tapu iptali / ehliyetsizlik / vekâlet / inanç / harici satış / '
+        'm.1007 C1, bozma sonrası / depo / AYM C2, ortaklığın giderilmesi '
+        'C3, önalım C4, el atma / kal / ecrimisil C5, komşuluk / geçit / '
+        'muhdesat C6, usul / harç / tedbir / ıslah / 7589 C7, dilekçe ve '
+        'davalı savunması D',
+    'miras':
+        'muris muvazaası kapsam C1, muris muvazaası usul / ıslah / '
+        'ehliyetsizlik C2, tenkis süre C3, tenkis hesap C4, mirasçılık / '
+        'saklı pay C5, vasiyetname C6, miras ortaklığı / denkleştirme C7, '
+        'paylaşma / ortaklığın giderilmesi C8, mirasçılık belgesi / tereke / '
+        'ret C9, dilekçe D',
+    'kadastro':
+        'tespit / askı C1, görev C2, tespite itiraz usulü C3, m.12/3 on yıl '
+        'C4, zilyetlikle tescil / imar-ihya C5, keşif / bilirkişi C6, '
+        'tapu-vergi kaydı / miktar fazlası C7, mirasçılar / muhdesat C8, '
+        'Hazine / mera / kıyı C9, orman / 2-B / 6292 C10, m.41 / 22-a / '
+        'mükerrer C11, harç / vekâlet / kanun yolu C12, dilekçe ve savunma D',
+  };
+
+  /// The most of a topic's text Folio adds to a question on its own: a
+  /// longer one is named with the way to read it, and a sectioned one gives
+  /// its core and the list, so that two topics named by one question do
+  /// not add some sixty thousand characters to it.
+  static const mostAdded = 20000;
 
   /// The most one call gives, in characters: about 40 KB as the tool's
   /// answer. Claude's program does not hand the model a tool's answer much
@@ -130,7 +235,7 @@ class LegalGuide {
   /// The parts of the large topics, as the tool's description lists them.
   String get index => [
     for (final MapEntry(key: key, value: how) in sectioned.entries)
-      if (topics.containsKey(key))
+      if (topics.containsKey(key) && !how.unlisted)
         '$key'
             '${how.core.isEmpty ? '' : ' (her zaman gelir: ${how.core.join(', ')})'}: '
             '${[for (final p in partsOf(key).parts)
@@ -209,8 +314,12 @@ class LegalGuide {
       ]);
     }
     // A topic listed first gave its core at the bare call: asked for parts,
-    // it is not sent again unless asked for by name.
-    if ((how?.listFirst ?? false) && asked.isNotEmpty && !whole) {
+    // it is not sent again unless asked for by name, or it is needed by
+    // every part ([coreAlways]).
+    if ((how?.listFirst ?? false) &&
+        !(how?.coreAlways ?? false) &&
+        asked.isNotEmpty &&
+        !whole) {
       chosen.removeWhere(
         (id) =>
             how!.core.contains(id) && !asked.any((p) => _fold(p) == _fold(id)),
@@ -231,11 +340,13 @@ class LegalGuide {
       for (final x in all)
         if (!chosen.contains(x.id) && _hasBody(x.text)) '${x.id} ${x.title}',
     ];
+    final hint = asked.isEmpty ? hints[key] : null;
     return {
       'durum': 'bulundu',
       'konu': key,
       'metin': out.toString(),
       if (others.isNotEmpty) 'diger_bolumler': others,
+      if (hint != null) 'hangi_bolum': hint,
       if (left.isNotEmpty)
         'aciklama':
             'Sığmayan bölümler: ${left.join(', ')}. Bunları ayrıca iste.',
@@ -284,13 +395,29 @@ class LegalGuide {
     final crime = asksCrime(text);
     if (found.isEmpty && !crime) return null;
     String block(String k) {
-      final got = read(k);
+      final how = sectioned[k];
+      if (how == null && (topics[k]?.length ?? 0) > mostAdded) {
+        return '<rehber konu="$k">\nBu konunun rehberi uzun; Folio soruya '
+            'eklemedi. Hukuki değerlendirmeden önce hukuk_rehber("$k") ile '
+            'oku.\n</rehber>';
+      }
+      // A long sectioned topic gives its core and the list of the rest:
+      // the whole of one is up to the most a call gives.
+      final got =
+          how != null &&
+              !how.listFirst &&
+              how.core.isNotEmpty &&
+              topics[k]!.length > mostAdded
+          ? read(k, parts: how.core.join(','))
+          : read(k);
+      final hint = got['hangi_bolum'];
       final others = got['diger_bolumler'] as List?;
       return [
         '<rehber konu="$k">\n${got['metin']}',
         if (others != null)
           'Bu konunun diğer bölümleri (hukuk_rehber("$k", bolum) ile oku): '
               '${others.join('; ')}',
+        if (hint != null) 'Hangi soruda hangi bölüm: $hint',
         '</rehber>',
       ].join('\n');
     }
@@ -348,8 +475,11 @@ class LegalGuide {
           'type': 'string',
           'description':
               'Büyük konularda yalnız gereken bölümler, virgülle: "E, E4". '
-              'Boş bırakırsan konu tam gelir; fon-tasfiyesi boşsa çekirdek '
-              've bölüm listesi gelir, tamamı için "tam". Bölümler: $index',
+              'Boş bırakırsan konu tam gelir; '
+              '${[for (final e in sectioned.entries)
+                if (e.value.listFirst) e.key].join(', ')} '
+              'boşsa çekirdek ve bölüm listesi gelir, tamamı için "tam". '
+              'Bölümler: $index',
         },
       },
       'required': ['konu'],
