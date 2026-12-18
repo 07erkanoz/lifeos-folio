@@ -346,7 +346,7 @@ class LegalGuide {
       'konu': key,
       'metin': out.toString(),
       if (others.isNotEmpty) 'diger_bolumler': others,
-      if (hint != null) 'hangi_bolum': hint,
+      'hangi_bolum': ?hint,
       if (left.isNotEmpty)
         'aciklama':
             'Sığmayan bölümler: ${left.join(', ')}. Bunları ayrıca iste.',

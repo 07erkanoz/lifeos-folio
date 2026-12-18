@@ -67,7 +67,7 @@ void scan(WidgetTester tester, String where) {
         'KELİME BÖLÜNDÜ  "$text"  ($where, ${p.size.width.toStringAsFixed(0)} px)',
       );
     } else if (control && lines > 1 && !explicit && !_mayWrap.contains(text)) {
-      found.add('DÜĞME ${lines} SATIR  "$text"  ($where)');
+      found.add('DÜĞME $lines SATIR  "$text"  ($where)');
     }
   }
 }
