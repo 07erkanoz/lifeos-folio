@@ -59,9 +59,9 @@ void main() {
     }
     expect(lock.locked, isFalse);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Ayarlar'));
+    await tester.ensureVisible(find.byKey(const ValueKey('sidebar-settings')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Ayarlar'));
+    await tester.tap(find.byKey(const ValueKey('sidebar-settings')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-nav-profile')));
     await tester.pumpAndSettle();

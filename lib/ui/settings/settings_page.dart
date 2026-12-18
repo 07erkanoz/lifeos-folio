@@ -466,10 +466,21 @@ class _SettingsPageState extends State<SettingsPage> {
                 visualDensity: VisualDensity.compact,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              segments: const [
-                ButtonSegment(value: ThemeMode.system, label: Text('Sistem')),
-                ButtonSegment(value: ThemeMode.light, label: Text('Açık')),
-                ButtonSegment(value: ThemeMode.dark, label: Text('Koyu')),
+              // Each word on one line: with large type on a phone a third
+              // of the row is narrower than "Sistem", which broke in two.
+              segments: [
+                for (final (value, label) in const [
+                  (ThemeMode.system, 'Sistem'),
+                  (ThemeMode.light, 'Açık'),
+                  (ThemeMode.dark, 'Koyu'),
+                ])
+                  ButtonSegment(
+                    value: value,
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(label, maxLines: 1, softWrap: false),
+                    ),
+                  ),
               ],
               selected: {mode},
               onSelectionChanged: (v) => widget.appearance.setMode(v.first),
@@ -865,12 +876,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   key: const ValueKey('settings-hat-money'),
                   icon: Icons.payments_outlined,
                   title: 'Para bilgisini de ver',
-                  subtitle: 'Ücret, ödenen, kalan, geciken taksit ve masraf '
+                  subtitle:
+                      'Ücret, ödenen, kalan, geciken taksit ve masraf '
                       'avansı Hat kartında görünür.',
-                  trailing: settingsSwitch(
-                    _hatMoney,
-                    (v) => _setHat(money: v),
-                  ),
+                  trailing: settingsSwitch(_hatMoney, (v) => _setHat(money: v)),
                 ),
               ),
             _Entry(
@@ -879,7 +888,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 key: const ValueKey('settings-hat-notes'),
                 icon: Icons.edit_note_rounded,
                 title: "Hat'tan görüşme notu al",
-                subtitle: 'Görüşmede Hat\'ta yazılan not, müvekkilin '
+                subtitle:
+                    'Görüşmede Hat\'ta yazılan not, müvekkilin '
                     'kayıtlarına "Telefon görüşmesi" olarak düşer.',
                 trailing: settingsSwitch(_hatNotes, (v) => _setHat(notes: v)),
               ),

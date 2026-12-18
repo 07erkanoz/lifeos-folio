@@ -56,9 +56,11 @@ void main() {
         EvrakConvertApp(library: library, appearance: theme),
       );
       await tester.pump();
-      await tester.ensureVisible(find.text('Ayarlar'));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('sidebar-settings')),
+      );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Ayarlar'));
+      await tester.tap(find.byKey(const ValueKey('sidebar-settings')));
       await tester.pumpAndSettle();
       // The settings are a page in the window now, the folders a page of
       // their own under them.
@@ -137,7 +139,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Menü'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Ayarlar'));
+    await tester.tap(find.byKey(const ValueKey('drawer-settings')));
     await tester.pumpAndSettle();
     // A phone's settings are a page of their own, not a dialog.
     expect(find.text('BAĞLANTILAR'), findsOneWidget);

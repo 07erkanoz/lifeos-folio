@@ -1,5 +1,6 @@
 import '../../services/ai/ai_assistant.dart' show AiAssistant;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
@@ -204,10 +205,26 @@ class LibrarySidebar extends StatelessWidget {
                       : Row(
                           children: [
                             Expanded(
-                              child: FilledButton.icon(
-                                onPressed: pickFiles,
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                                label: const Text('Dosya Aç'),
+                              child: _labelOrIcon(
+                                context,
+                                'Dosya Aç',
+                                // The panel less its margins and the
+                                // folder button beside it.
+                                room: openWidth - 32 - 8 - 42,
+                                padding: 40,
+                                full: FilledButton.icon(
+                                  key: const ValueKey('sidebar-open-file'),
+                                  onPressed: pickFiles,
+                                  icon: const Icon(Icons.add_rounded, size: 18),
+                                  label: const Text('Dosya Aç'),
+                                ),
+                                icon: IconButton.filled(
+                                  key: const ValueKey('sidebar-open-file'),
+                                  tooltip: 'Dosya Aç',
+                                  onPressed: pickFiles,
+                                  icon: const Icon(Icons.add_rounded),
+                                ),
+                                stretch: true,
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -612,6 +629,7 @@ class LibrarySidebar extends StatelessWidget {
                         ),
                       if (compact) ...[
                         IconButton(
+                          key: const ValueKey('sidebar-settings'),
                           tooltip: 'Ayarlar',
                           onPressed: openSettings,
                           icon: const Icon(Icons.settings_outlined, size: 18),
@@ -630,20 +648,53 @@ class LibrarySidebar extends StatelessWidget {
                         const SizedBox(height: 10),
                         Row(
                           children: [
-                            Expanded(
-                              child: TextButton.icon(
+                            // On a phone or tablet the word fell under the
+                            // icon beside the theme switch: the icon alone,
+                            // named by its tooltip.
+                            if (_touchOs)
+                              IconButton(
+                                key: const ValueKey('sidebar-settings'),
+                                tooltip: 'Ayarlar',
                                 onPressed: openSettings,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: scheme.onSurface,
-                                  alignment: Alignment.centerLeft,
-                                ),
                                 icon: Icon(
                                   Icons.settings_outlined,
-                                  size: 18,
                                   color: scheme.onSurfaceVariant,
                                 ),
-                                label: const Text('Ayarlar'),
                               ),
+                            Expanded(
+                              child: _touchOs
+                                  ? const SizedBox.shrink()
+                                  : _labelOrIcon(
+                                      context,
+                                      'Ayarlar',
+                                      // The panel less its margins and the
+                                      // theme switch beside it.
+                                      room: openWidth - 32 - 102,
+                                      padding: 24,
+                                      full: TextButton.icon(
+                                        key: const ValueKey('sidebar-settings'),
+                                        onPressed: openSettings,
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: scheme.onSurface,
+                                          alignment: Alignment.centerLeft,
+                                        ),
+                                        icon: Icon(
+                                          Icons.settings_outlined,
+                                          size: 18,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                        label: const Text('Ayarlar'),
+                                      ),
+                                      icon: IconButton(
+                                        key: const ValueKey('sidebar-settings'),
+                                        tooltip: 'Ayarlar',
+                                        onPressed: openSettings,
+                                        icon: Icon(
+                                          Icons.settings_outlined,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
                             ),
                             SizedBox(
                               width: 102,
@@ -672,6 +723,42 @@ class LibrarySidebar extends StatelessWidget {
       ),
     );
   }
+
+  /// A button with its word where the word fits on one line, else its icon
+  /// alone, named by its tooltip: with large type the word broke in two
+  /// ("Ayar-lar") or the button grew a second line ("Dosya / Aç").
+  static Widget _labelOrIcon(
+    BuildContext context,
+    String label, {
+    required double room,
+    required double padding,
+    required Widget full,
+    required Widget icon,
+    bool stretch = false,
+  }) {
+    // Measured, not laid out: the panel's list asks its children's
+    // heights, which a LayoutBuilder cannot answer; its width is fixed.
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: DefaultTextStyle.of(context).style
+            .merge(Theme.of(context).textTheme.labelLarge),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    // The icon, the gap after it and the button's own [padding].
+    final needed = painter.width + 18 + 8 + padding;
+    painter.dispose();
+    if (needed <= room) return full;
+    return stretch ? icon : Align(alignment: Alignment.centerLeft, child: icon);
+  }
+
+  /// Android and iOS, where the settings button is its icon alone.
+  static bool get _touchOs =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
   /// The app's mark and name at the top of the panel; the mark alone when
   /// it is folded.

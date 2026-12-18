@@ -118,11 +118,16 @@ class SettingsRow extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => stackOnNarrow && trailing != null
+  Widget build(BuildContext context) => trailing != null
       ? LayoutBuilder(
-          builder: (context, box) => box.maxWidth >= 480
-              ? _row(context, narrow: false)
-              : _row(context, narrow: true),
+          builder: (context, box) {
+            // The width as it is in letters: with large type a phone's
+            // row is as narrow as a much smaller one's, and a choice beside
+            // the title split its words ("Yazı boy-utu").
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final room = box.maxWidth / scale;
+            return _row(context, narrow: room < (stackOnNarrow ? 480 : 260));
+          },
         )
       : _row(context, narrow: false);
 

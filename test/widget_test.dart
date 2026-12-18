@@ -14,7 +14,7 @@ void main() {
     await tester.pump();
     expect(find.text('EVRAK KÜTÜPHANENİZ'), findsNothing);
     expect(find.byType(Image), findsNothing);
-    expect(find.text('Dosya Aç'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar-open-file')), findsOneWidget);
     // A folder is added from the square beside it, named by its tooltip.
     expect(find.byTooltip('Klasör Ekle'), findsWidgets);
   });

@@ -4019,15 +4019,23 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         builder: (context, box) => Row(
           children: [
             Expanded(
-              child: Text(
-                _library.query.isEmpty
-                    ? 'EVRAKLAR  ·  ${_library.matches}'
-                    : '${_library.matches} sonuç',
-                style: TextStyle(
-                  fontSize: compact ? 11 : 12,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: _library.query.isEmpty ? .7 : 0,
-                  color: scheme.onSurfaceVariant,
+              // One line, a little smaller where it must: beside the order
+              // on a narrow phone with large type the word broke in two.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  _library.query.isEmpty
+                      ? 'EVRAKLAR  ·  ${_library.matches}'
+                      : '${_library.matches} sonuç',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: compact ? 11 : 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: _library.query.isEmpty ? .7 : 0,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),
