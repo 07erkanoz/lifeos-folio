@@ -103,7 +103,20 @@ class HangingIndent {
       if (opens || held || c == 0x09) at[i] = _join;
     }
     for (final start in starts) {
-      if (start > 0 && start < text.length) at[start] = _break;
+      if (start <= 0 || start >= text.length) continue;
+      // Ahead of the spaces that end the row before, so that they stay at
+      // its end as spaces do (a break after a zero-width space and any
+      // spaces after it, UAX #14 LB8) rather than standing before the mark
+      // as letters: counted as the row's own, they kept a justified row a
+      // space short of the edge and moved a centred one by half a space.
+      var at0 = start;
+      while (at0 > 1 && text.codeUnitAt(at0 - 1) == 0x20) {
+        at0--;
+      }
+      for (var i = at0; i < start; i++) {
+        at.remove(i);
+      }
+      at[at0] = _break;
     }
     return [
       for (final e in at.entries) (offset: e.key, mark: e.value),

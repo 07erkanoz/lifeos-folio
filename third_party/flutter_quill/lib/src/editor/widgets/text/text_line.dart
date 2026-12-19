@@ -882,10 +882,14 @@ class EditableTextLine extends RenderObjectWidget {
     this.cursorCont,
     this.inlineCodeStyle,
     this.decoration, {
+    this.overhang = 0,
     super.key,
   });
 
   final Line line;
+
+  /// FOLIO PATCH: see [QuillLineLayout.overhang].
+  final double overhang;
   final Widget? leading;
   final Widget body;
   final HorizontalSpacing horizontalSpacing;
@@ -919,7 +923,7 @@ class EditableTextLine extends RenderObjectWidget {
       cursorCont,
       inlineCodeStyle,
       decoration,
-    );
+    )..overhang = overhang;
   }
 
   @override
@@ -938,7 +942,8 @@ class EditableTextLine extends RenderObjectWidget {
       ..setDevicePixelRatio(devicePixelRatio)
       ..setCursorCont(cursorCont)
       ..setInlineCodeStyle(inlineCodeStyle)
-      ..setDecoration(decoration);
+      ..setDecoration(decoration)
+      ..overhang = overhang;
   }
 
   EdgeInsetsGeometry _getPadding() {
@@ -987,6 +992,24 @@ class RenderEditableTextLine extends RenderEditableBox with QuillPagedHost {
   InlineCodeStyle inlineCodeStyle;
   BoxDecoration? decoration;
   final Map<TextLineSlot, RenderBox> children = <TextLineSlot, RenderBox>{};
+
+  /// FOLIO PATCH: how much wider than its room the text is laid out; see
+  /// [QuillLineLayout.overhang].
+  double get overhang => _overhang;
+  double _overhang = 0;
+  set overhang(double value) {
+    if (_overhang == value) return;
+    _overhang = value;
+    markNeedsLayout();
+  }
+
+  /// The body's room: the line's, [overhang] wider.
+  BoxConstraints _bodyRoom(BoxConstraints inner) => _overhang <= 0
+      ? inner
+      : inner.copyWith(
+          minWidth: inner.minWidth + _overhang,
+          maxWidth: inner.maxWidth + _overhang,
+        );
 
   Iterable<RenderBox> get _children sync* {
     if (_leading != null) {
@@ -1421,7 +1444,7 @@ class RenderEditableTextLine extends RenderEditableBox with QuillPagedHost {
     final verticalPadding = _resolvedPadding!.top + _resolvedPadding!.bottom;
     if (_body != null) {
       return _body!.getMinIntrinsicHeight(
-            math.max(0, width - horizontalPadding),
+            math.max(0, width - horizontalPadding) + _overhang,
           ) +
           verticalPadding;
     }
@@ -1435,7 +1458,7 @@ class RenderEditableTextLine extends RenderEditableBox with QuillPagedHost {
     final verticalPadding = _resolvedPadding!.top + _resolvedPadding!.bottom;
     if (_body != null) {
       return _body!.getMaxIntrinsicHeight(
-            math.max(0, width - horizontalPadding),
+            math.max(0, width - horizontalPadding) + _overhang,
           ) +
           verticalPadding;
     }
@@ -1553,7 +1576,7 @@ class RenderEditableTextLine extends RenderEditableBox with QuillPagedHost {
       _hostedPages = hosted;
       relayoutPagedDependents();
     }
-    _body!.layout(innerConstraints, parentUsesSize: true);
+    _body!.layout(_bodyRoom(innerConstraints), parentUsesSize: true);
     final above = _pageBreaks();
     (_body!.parentData as BoxParentData).offset = Offset(
       _resolvedPadding!.left,

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
@@ -124,18 +126,34 @@ class EditorTabSpans {
 
   /// Where the rows of [line] start after the first, on a page [pageWidth]
   /// points wide: the rows the printed page lays it out in (ParagraphRows),
-  /// which the editor is then made to break at. None for a heading, a list
-  /// or a line with a picture or table in it, whose rows are left to Quill.
+  /// which the editor is then made to break at. None for a heading or a
+  /// line with a picture or table in it, whose rows are left to Quill. A list
+  /// item is laid out as the page lays it out, as any paragraph: its number
+  /// is drawn in the indent beside it (EditorListMarker) and takes no room.
   static List<int>? rowStarts(Line line, double pageWidth) {
     final attrs = line.style.attributes;
     // A picture or table is taken by that layout as taking no room.
-    if (attrs.containsKey(Attribute.header.key) ||
-        attrs.containsKey(Attribute.list.key) ||
-        line.hasEmbed) {
+    if (attrs.containsKey(Attribute.header.key) || line.hasEmbed) {
       return null;
     }
     return _LineTabs._of(line, _body, pageWidth).rows;
   }
+
+  /// How much wider than its room [line]'s text has to be laid out for
+  /// every row to stay whole, in points; 0 for most lines (see
+  /// [_LineTabs.overhang]).
+  static double overhang(Line line, double pageWidth) =>
+      rowStarts(line, pageWidth) == null
+      ? 0
+      : _LineTabs._of(line, _body, pageWidth).overhang;
+
+  /// [text] as the editor draws it: a carriage return inside a paragraph,
+  /// which UYAP files carry ("31/01/2025\r tarihli"), as nothing. The page
+  /// and UYAP set it in the font's empty return glyph; Flutter drew it as a
+  /// space and a half, so the row broke a word earlier than the preview's.
+  /// One letter for one, so every offset stays where it was.
+  static String shown(String text) =>
+      text.contains('\r') ? text.replaceAll('\r', '\u2060') : text;
 
   /// A paragraph's own style in the page's editor: twelve point Times New
   /// Roman, laid out in points.
@@ -168,6 +186,7 @@ class EditorTabSpans {
     );
     final marks = _marksFor(context, spelling, citations);
     final line = node.parent;
+    text = shown(text);
     if (pageWidth != null &&
         line is Line &&
         rowStarts(line, pageWidth) != null) {
@@ -264,7 +283,7 @@ class EditorTabSpans {
 
 /// Where the tabs of one line end, from the same layout the preview uses.
 class _LineTabs {
-  _LineTabs(this.key, this.widths, this.rows, this.holds);
+  _LineTabs(this.key, this.widths, this.rows, this.holds, [this.overhang = 0]);
 
   final List<Object?> key;
 
@@ -276,6 +295,11 @@ class _LineTabs {
 
   /// Spaces drawn as no-break spaces (see [_holds]).
   final Set<int> holds;
+
+  /// How far, in points, the line's widest row ends past the right edge:
+  /// the printed page keeps a row that fits its width rounded up to a whole
+  /// point, which the editor's box, the width exactly, does not hold.
+  final double overhang;
 
   static final _cache = Expando<_LineTabs>();
 
@@ -360,7 +384,10 @@ class _LineTabs {
           start: offset,
           text: leaf.value,
           painter: TextPainter(
-            text: TextSpan(text: leaf.value, style: style),
+            text: TextSpan(
+              text: EditorTabSpans.shown(leaf.value),
+              style: style,
+            ),
             textDirection: TextDirection.ltr,
           )..layout(),
         ));
@@ -415,7 +442,6 @@ class _LineTabs {
       text: text,
       measure: measure,
       space: space,
-      // A list is laid out by Quill's own leading, which this does not know.
       width: indents == null ? double.infinity : pageWidth ?? double.infinity,
       leftIndent: indents?.left ?? 0,
       rightIndent: indents?.right ?? 0,
@@ -446,6 +472,13 @@ class _LineTabs {
       pageWidth == null || indents == null
           ? const {}
           : _holds(laid, pageWidth - indents.right),
+      pageWidth == null || indents == null
+          ? 0
+          : laid.fold<double>(
+              0,
+              (most, row) =>
+                  math.max(most, row.natural - (pageWidth - indents.right)),
+            ),
     );
   }
 

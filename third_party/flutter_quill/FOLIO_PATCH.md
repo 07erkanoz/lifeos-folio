@@ -77,6 +77,17 @@ girintisi var.
   Flutter birleştiriciye rağmen her boşlukta kırabildiği için, UYAP'ın
   aşağı aldığı ama Flutter'ın sondaki boşluğu taşırarak yukarıda tutacağı
   sözcüğün ardındaki boşluk uygulamada bölünmez boşluk olarak çizilir.
+  Satır başı işareti, önceki satırı bitiren boşlukların önüne konur:
+  Skia sıfır genişlikli boşluğu boşluk saymadığı için arkasında kalan
+  boşluklar satırın içeriği sayılıyor, iki yana yaslı satır kenara bir
+  boşluk eksik yayılıyor, ortalı satır yarım boşluk sola kayıyordu.
+- `QuillLineLayout.overhang`: satırın metni kutusundan bu kadar piksel
+  geniş dizilir (`EditableTextLine.overhang`). Basılı sayfa satırı
+  genişliğin bir üst tam puanına göre tartar; satır kenarı puanın kesri
+  kadar geçebilir. Kutu tam genişlikte kalınca Flutter böyle bir satırın
+  son harflerini alt satıra atıyordu ("ÇERÇEVES" / "İ"). Uygulama bunu
+  yalnız böyle satırı olan paragraflara verir; iki yana yaslı satırları
+  bu kadar daha yayılır.
 - Aynı dosya satırın UYAP gibi yalnız boşluklarda kırılmasını sağlar:
   sözcük içindeki `/`, tire, `!` ve `?`'den sonra ve boşluksuz gelen açılış
   parantezinden önce görünmez sözcük birleştirici (U+2060; "Manavgat/" ile

@@ -920,10 +920,11 @@ class PdfService {
     0x3000: 1,
   };
 
-  /// A line break, and the characters that only steer the text: soft hyphen,
+  /// A line break or a carriage return, and the characters that only steer
+  /// the text: soft hyphen,
   /// zero-width spaces and joiners, direction marks and overrides.
   static final _invisible = RegExp(
-    '[\n\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]',
+    '[\n\r\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]',
   );
 
   static Future<Uint8List> textToPdfBytes(String text, {String? title}) =>

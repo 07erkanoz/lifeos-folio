@@ -764,7 +764,8 @@ class QuillRawEditorState extends EditorState
         MediaQuery.devicePixelRatioOf(context),
         _cursorCont,
         _styles!.inlineCode!,
-        _getDecoration(node, _styles, attrs));
+        _getDecoration(node, _styles, attrs),
+        overhang: layout?.overhang ?? 0);
     return editableTextLine;
   }
 

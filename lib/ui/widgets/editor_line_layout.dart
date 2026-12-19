@@ -230,6 +230,16 @@ class EditorLineLayout {
       rows: pageWidth == null
           ? null
           : EditorTabSpans.rowStarts(line, pageWidth),
+      // A row the printed page keeps whole a hair past the edge stays whole
+      // here too, rather than losing its last letters to the next row.
+      overhang: pageWidth == null
+          ? 0
+          : _overhang(EditorTabSpans.overhang(line, pageWidth)),
     );
   }
+
+  /// A row's overrun as room to lay the text out in: whole pixels and a
+  /// little more, so the row is not weighed again against the edge.
+  static double _overhang(double points) =>
+      points <= 0 ? 0 : (points * _pixelsPerPoint).ceilToDouble() + .5;
 }

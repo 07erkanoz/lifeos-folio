@@ -82,6 +82,10 @@ class ParagraphRow {
 
   int get end => pieces.isEmpty ? start : pieces.last.end;
 
+  /// Where the row's content ended before it was aligned: past the right
+  /// edge by up to a point where the edge is weighed in whole points.
+  double natural = 0;
+
   /// Where the row's content ends, trailing spaces left out.
   double get right {
     for (final p in pieces.reversed) {
@@ -259,6 +263,7 @@ class ParagraphRows {
     close(last: true);
     if (width.isFinite) {
       for (final r in rows) {
+        r.natural = r.right;
         _align(r, limit);
       }
     }

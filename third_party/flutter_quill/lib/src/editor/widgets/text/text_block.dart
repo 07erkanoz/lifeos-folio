@@ -294,7 +294,8 @@ class EditableTextBlock extends StatelessWidget {
           MediaQuery.devicePixelRatioOf(context),
           cursorCont,
           styles!.inlineCode!,
-          null);
+          null,
+          overhang: layout?.overhang ?? 0);
       final nodeTextDirection = getDirectionOfNode(line, textDirection);
       children.add(
         Directionality(

@@ -32,6 +32,7 @@ class QuillLineLayout {
     this.hanging = 0,
     this.width,
     this.rows,
+    this.overhang = 0,
   });
 
   /// Replaces the left/right spacing Quill would give the line when set.
@@ -67,6 +68,14 @@ class QuillLineLayout {
   /// laid out by. The line then breaks there and nowhere else, so the
   /// editor's rows are the page's.
   final List<int>? rows;
+
+  /// How far, in pixels, a row may run past the right edge and still be one
+  /// row. The printed page weighs a row against its width rounded up to a
+  /// whole point, so a row can end a fraction past the edge; Flutter would
+  /// break the last word of such a row letter by letter. The text is laid
+  /// out this much wider; only lines that need it should ask, as a
+  /// justified row is spread this much further.
+  final double overhang;
 }
 
 typedef QuillLineLayoutBuilder = QuillLineLayout? Function(Line line);
