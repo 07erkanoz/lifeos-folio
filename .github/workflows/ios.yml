@@ -168,5 +168,9 @@ jobs:
           key="$RUNNER_TEMP/AuthKey.p8"
           trap 'rm -f "$key"' EXIT
           echo "$ASC_KEY_P8" | base64 --decode > "$key"
+          # An iPhone version can carry several desktop releases: its own
+          # "what's new" (notes/ios/VERSION.json) tells all of them.
+          notes="packaging/release/notes/ios/$VERSION.json"
+          [ -f "$notes" ] || notes="packaging/release/notes/$VERSION.json"
           ASC_KEY_PATH="$key" python3 tool/appstore/asc_release.py submit \
-            "$VERSION" "$BUILD" "packaging/release/notes/$VERSION.json"
+            "$VERSION" "$BUILD" "$notes"
