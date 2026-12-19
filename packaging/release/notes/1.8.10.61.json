@@ -1,0 +1,8 @@
+{
+  "tr": "Editör ile önizleme artık aynı düzeni koruyor: iki yana yaslı satırlar sağ kenara tam oturuyor, ortalı satırlar ortada duruyor, kenarı az geçen satırların son harfi alt satıra düşmüyor, UYAP dosyalarındaki satır başı karakterleri boşluk açmıyor ve iki yana yaslı liste maddeleri sayfadaki yerlerinde kırılıyor. 882 gerçek dilekçede ölçüldü: tamamen aynı görünen belge oranı %14'ten %89'a çıktı.",
+  "en": "The editor and the preview now keep the same layout: justified rows reach the right edge, centred rows stay centred, a row just past the edge no longer drops its last letter to the next row, carriage returns in UYAP files take no room and justified list items break where the page breaks them. Measured on 882 real filings: documents that look identical rose from 14% to 89%.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.10.61: editör satırları önizlemeyle aynı yerde kırılıyor ve hizalanıyor.",
+    "en": "LifeOS Ofis 1.8.10.61: editor rows break and align where the preview's do."
+  }
+}
