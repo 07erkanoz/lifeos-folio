@@ -175,7 +175,17 @@ void main() {
     await settle(tester);
     // What the answer took, said beside who wrote it.
     expect(find.text('Claude · Normal · 1 adım · 1 dk 15 sn'), findsOneWidget);
-    expect(find.text('Yapılan incelemeler (1) · 1 evrak'), findsOneWidget);
+    // What it looked at, folded under that line until it is opened.
+    expect(find.text('Dava dilekçesi'), findsNothing);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('ai-trace-'),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('1 evrak'), findsOneWidget);
     expect(find.text('Belge için metin'), findsOneWidget);
     final insert = find.byWidgetPredicate(
       (w) =>

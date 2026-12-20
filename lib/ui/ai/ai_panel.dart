@@ -1432,7 +1432,7 @@ class _AiPanelState extends State<AiPanel> {
             ? 2
             : 1;
         final wide = columns > 1;
-        final room = (box.maxWidth - 32).clamp(0.0, 900.0);
+        final room = (box.maxWidth - 32).clamp(0.0, column(_textSize));
         final width = wide
             ? ((room - (columns - 1) * 10) / columns).floorToDouble()
             : box.maxWidth - 28;
@@ -1446,7 +1446,7 @@ class _AiPanelState extends State<AiPanel> {
           children: [
             Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
+                constraints: BoxConstraints(maxWidth: column(_textSize)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1776,7 +1776,12 @@ class _AiPanelState extends State<AiPanel> {
       Align(
         alignment: Alignment.centerRight,
         child: Container(
-          margin: const EdgeInsets.only(top: 18, left: 80, bottom: 6),
+          // A question and its answer read as one: room before the next.
+          margin: EdgeInsets.only(
+            top: identical(t, _turns.firstOrNull) ? 12 : 40,
+            left: 80,
+            bottom: 4,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
             color: scheme.surfaceContainerHighest,
@@ -1808,9 +1813,10 @@ class _AiPanelState extends State<AiPanel> {
             child: Text('Seçili metinle soruldu', style: muted),
           ),
         ),
-      Padding(
-        padding: const EdgeInsets.only(top: 8, bottom: 4),
-        child: Row(
+      _byLine(
+        t,
+        Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Container(
               width: 22,
@@ -1826,7 +1832,7 @@ class _AiPanelState extends State<AiPanel> {
               ),
             ),
             const SizedBox(width: 8),
-            Expanded(
+            Flexible(
               child: Text(
                 [
                   t.by,
@@ -1851,6 +1857,7 @@ class _AiPanelState extends State<AiPanel> {
             ),
           ],
         ),
+        scheme,
       ),
       for (final n in t.notes)
         Padding(
@@ -1871,11 +1878,7 @@ class _AiPanelState extends State<AiPanel> {
             ],
           ),
         ),
-      if (t.steps.isNotEmpty ||
-          t.thought.isNotEmpty ||
-          t.recorded.isNotEmpty ||
-          t.requests.isNotEmpty)
-        _trace(t, scheme),
+      if (_traced(t) && _traceOpen(t)) _trace(t, scheme),
       if (t.answer case final a?) ...[
         AiMarkdown(
           a,
@@ -1888,18 +1891,20 @@ class _AiPanelState extends State<AiPanel> {
           block: (language, text) => _belge(language, text, scheme),
         ),
         TextButtonTheme(
-          data: _quiet,
+          data: _muted(scheme),
           child: Wrap(
             spacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              TextButton.icon(
+              _quietIcon(
                 key: ValueKey('ai-copy-${identityHashCode(t)}'),
+                tooltip: 'Kopyala',
+                icon: Icons.copy_rounded,
+                scheme: scheme,
                 onPressed: () {
                   unawaited(Clipboard.setData(ClipboardData(text: a)));
                   _say('Yanıt kopyalandı.');
                 },
-                icon: const Icon(Icons.copy_rounded, size: 15),
-                label: const Text('Kopyala'),
               ),
               // An answer with a text for the document has its button
               // on that text; the whole answer is not offered beside it.
@@ -1932,13 +1937,14 @@ class _AiPanelState extends State<AiPanel> {
                   label: const Text('Belge olarak aç'),
                 ),
               if (t == _turns.last) ...[
-                TextButton.icon(
+                _quietIcon(
                   key: ValueKey('ai-again-${identityHashCode(t)}'),
+                  tooltip: 'Yeniden sor',
+                  icon: Icons.refresh_rounded,
+                  scheme: scheme,
                   onPressed: _busy
                       ? null
                       : () => unawaited(_ask(t.task, t.question, t.tier)),
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('Yeniden sor'),
                 ),
                 if (t.tier == AiTier.normal)
                   TextButton.icon(
@@ -2109,121 +2115,149 @@ class _AiPanelState extends State<AiPanel> {
     );
   }
 
+  /// Whether the program did anything on the way worth showing.
+  static bool _traced(_Turn t) =>
+      t.steps.isNotEmpty ||
+      t.thought.isNotEmpty ||
+      t.recorded.isNotEmpty ||
+      t.requests.isNotEmpty;
+
+  /// Open while it works, folded once the answer came, unless the lawyer
+  /// chose.
+  static bool _traceOpen(_Turn t) =>
+      t.traceOpen ?? (t.answer == null && t.error == null);
+
+  /// Who answers and what it took, one quiet line over the answer; with
+  /// something done on the way the line opens it, a chevron at its end.
+  Widget _byLine(_Turn t, Widget line, ColorScheme scheme) {
+    if (!_traced(t)) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 6),
+        child: line,
+      );
+    }
+    final open = _traceOpen(t);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 2),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: InkWell(
+          key: ValueKey('ai-trace-${identityHashCode(t)}'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => t.traceOpen = !open),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(0, 4, 6, 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: line),
+                const SizedBox(width: 2),
+                Icon(
+                  open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// What the program did on the way, the documents it had downloaded
-  /// among it: folded, one line, unless the lawyer opens it; the line
-  /// under it says what it is doing now.
+  /// among it, opened from the line over the answer ([_byLine]): what it
+  /// looked at, a step a line, and what it thought.
   Widget _trace(_Turn t, ColorScheme scheme) {
-    // Open while it works, folded once the answer came.
-    final open = t.traceOpen ?? (t.answer == null && t.error == null);
     final downloaded = t.requests.where((r) => r.outcome == 'İndirildi').length;
     final steps = t.steps.isNotEmpty
         ? t.steps.values.toList()
         : [for (final (i, l) in t.recorded.indexed) _Told('$i', l)];
     final small = TextStyle(fontSize: 12, color: scheme.onSurfaceVariant);
+    final told = [
+      if (_counted(steps) case final c when c.isNotEmpty) c,
+      if (downloaded > 0) '$downloaded evrak UYAP’tan indirildi',
+    ].join(' · ');
     return Container(
-      margin: const EdgeInsets.only(bottom: 6),
+      margin: const EdgeInsets.only(left: 10, bottom: 8, top: 2),
       decoration: BoxDecoration(
-        border: Border.all(color: scheme.outlineVariant),
-        borderRadius: BorderRadius.circular(8),
+        border: Border(
+          left: BorderSide(color: scheme.outlineVariant, width: 2),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
-            key: ValueKey('ai-trace-${identityHashCode(t)}'),
-            onTap: () => setState(() => t.traceOpen = !open),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
-              child: Row(
-                children: [
-                  Icon(
-                    open
-                        ? Icons.expand_more_rounded
-                        : Icons.chevron_right_rounded,
-                    size: 18,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      [
-                        steps.isEmpty
-                            ? 'Düşünme'
-                            : 'Yapılan incelemeler (${steps.length})',
-                        if (_counted(steps) case final c when c.isNotEmpty) c,
-                        if (downloaded > 0)
-                          '$downloaded evrak UYAP’tan indirildi',
-                      ].join(' · '),
-                      style: small.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
+          if (told.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 2, 10, 4),
+              child: Text(
+                told,
+                style: small.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
-          ),
-          if (open)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 10, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final r in t.requests) _request(r, scheme),
-                  for (final s in steps)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 3),
-                      child: Row(
-                        children: [
-                          s.done
-                              ? Icon(
-                                  Icons.check_rounded,
-                                  size: 14,
-                                  color: scheme.primary,
-                                )
-                              : const SizedBox.square(
-                                  dimension: 12,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 1.6,
-                                  ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 10, 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final r in t.requests) _request(r, scheme),
+                for (final s in steps)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Row(
+                      children: [
+                        s.done
+                            ? Icon(
+                                Icons.check_rounded,
+                                size: 14,
+                                color: scheme.primary,
+                              )
+                            : const SizedBox.square(
+                                dimension: 12,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.6,
                                 ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _opens(s)
-                                ? Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: InkWell(
-                                      key: ValueKey('ai-step-${s.id}'),
-                                      onTapUp: (d) => unawaited(
-                                        _openStep(s, d.globalPosition),
-                                      ),
-                                      onTap: () {},
-                                      child: Text(
-                                        _labelOf(s),
-                                        style: small.copyWith(
-                                          color: scheme.primary,
-                                          decoration: TextDecoration.underline,
-                                          decorationColor: scheme.primary
-                                              .withValues(alpha: .4),
-                                        ),
+                              ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _opens(s)
+                              ? Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: InkWell(
+                                    key: ValueKey('ai-step-${s.id}'),
+                                    onTapUp: (d) => unawaited(
+                                      _openStep(s, d.globalPosition),
+                                    ),
+                                    onTap: () {},
+                                    child: Text(
+                                      _labelOf(s),
+                                      style: small.copyWith(
+                                        color: scheme.primary,
+                                        decoration: TextDecoration.underline,
+                                        decorationColor: scheme.primary
+                                            .withValues(alpha: .4),
                                       ),
                                     ),
-                                  )
-                                : Text(_labelOf(s), style: small),
-                          ),
-                        ],
-                      ),
+                                  ),
+                                )
+                              : Text(_labelOf(s), style: small),
+                        ),
+                      ],
                     ),
-                  if (t.thought.isNotEmpty) ...[
-                    if (steps.isNotEmpty) const SizedBox(height: 6),
-                    Text(
-                      'Düşünme',
-                      style: small.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 2),
-                    AiMarkdown(t.thought.toString().trim(), size: 12),
-                  ],
+                  ),
+                if (t.thought.isNotEmpty) ...[
+                  if (steps.isNotEmpty) const SizedBox(height: 6),
+                  Text(
+                    'Düşünme',
+                    style: small.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  AiMarkdown(t.thought.toString().trim(), size: 12),
                 ],
-              ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -2272,9 +2306,16 @@ class _AiPanelState extends State<AiPanel> {
   /// The answers' type: larger on a wide page, where a line is long.
   double _textSize = 13.5;
 
-  /// How wide the conversation's lines run in [room]: the whole page, a
-  /// narrow margin either side.
-  static double readWidth(double room) => room < 1000 ? room : room - 48;
+  /// The most a line of the conversation runs on a wide page: some ninety
+  /// letters of the answer's type, read without losing the next line's
+  /// start. The question box and an empty conversation's offers keep to it
+  /// too.
+  static double column(double size) => size >= 16 ? 880 : 820;
+
+  /// How wide the conversation's lines run in [room]: all of a narrow one,
+  /// at most [column] of a wide one, in its middle.
+  static double readWidth(double room, [double size = 15]) =>
+      room < 1000 ? room : (room - 48).clamp(0.0, column(size));
 
   /// The documents the program wrote in this conversation, the newest
   /// first; kept with the case's drafts when it is of one.
@@ -2692,6 +2733,33 @@ class _AiPanelState extends State<AiPanel> {
     );
   }
 
+  /// What may be done with an answer, under it: grey, not to be read
+  /// before the answer is.
+  static TextButtonThemeData _muted(ColorScheme scheme) => TextButtonThemeData(
+    style: _quiet.style!.copyWith(
+      foregroundColor: WidgetStatePropertyAll(scheme.onSurfaceVariant),
+    ),
+  );
+
+  /// An answer's everyday action, a grey icon named in its tooltip.
+  Widget _quietIcon({
+    required Key key,
+    required String tooltip,
+    required IconData icon,
+    required ColorScheme scheme,
+    required VoidCallback? onPressed,
+  }) => IconButton(
+    key: key,
+    tooltip: tooltip,
+    onPressed: onPressed,
+    visualDensity: VisualDensity.compact,
+    iconSize: 16,
+    padding: const EdgeInsets.all(6),
+    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+    color: scheme.onSurfaceVariant,
+    icon: Icon(icon),
+  );
+
   /// What may be done with an answer: said small, under it.
   static final _quiet = TextButtonThemeData(
     style: TextButton.styleFrom(
@@ -3059,7 +3127,10 @@ class _AiPanelState extends State<AiPanel> {
                                         : 13.5;
                                     final side =
                                         ((room.maxWidth -
-                                                    readWidth(room.maxWidth)) /
+                                                    readWidth(
+                                                      room.maxWidth,
+                                                      _textSize,
+                                                    )) /
                                                 2)
                                             .clamp(14.0, double.infinity);
                                     return ListView(
@@ -3159,7 +3230,13 @@ class _AiPanelState extends State<AiPanel> {
       padding: EdgeInsets.fromLTRB(side, 0, side, 10),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(),
+          // On a wide page, as wide as the conversation's lines.
+          constraints: BoxConstraints(
+            maxWidth:
+                MediaQuery.sizeOf(context).width >= 1000 && widget.embedded
+                ? column(_textSize)
+                : double.infinity,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
