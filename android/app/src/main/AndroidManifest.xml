@@ -41,10 +41,16 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/outgoing_paths" />
         </provider>
+        <!-- One Folio at a time: a document opened from another app
+             (Dosyalar, WhatsApp) goes to the Folio already open, through
+             onNewIntent. With singleTop it was started anew inside that
+             app's task, a second Flutter engine beside the first, each with
+             its own editors, drafts and claims on documents (20 Aralık
+             2026, measured on the emulator). -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"

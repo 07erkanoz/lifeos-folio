@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import '../platform/app_directories.dart';
 import 'document_lock.dart';
 import '../platform/atomic_file.dart';
+import '../platform/document_write.dart';
 
 class DocumentRevision {
   final String id, document, name, format, kind;
@@ -350,7 +351,8 @@ class DocumentHistory {
     if (await file.exists()) {
       await keep(await file.readAsBytes(), 'before-restore');
     }
-    await file.writeAsBytes(bytes, flush: true);
+    // Written whole, as a save is: a crash halfway leaves the file as it was.
+    await writeDocument(path, bytes);
     await keep(bytes, 'restored');
   }
 

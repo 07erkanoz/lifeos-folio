@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../platform/app_directories.dart';
+import '../platform/atomic_file.dart';
 
 /// The editor's own switches: whether it suggests as the reader types, and
 /// what it may learn from. All on unless the reader turns them off; what is
@@ -62,14 +63,16 @@ class EditorSettings extends ChangeNotifier {
     change();
     notifyListeners();
     try {
-      final file = await _file();
-      await file.parent.create(recursive: true);
-      await file.writeAsString(
-        jsonEncode({
-          'oneri': suggestions,
-          'kaydedilenlerden': learnSaved,
-          'arsivden': learnArchive,
-        }),
+      // Written whole: another window reading it never finds half of it.
+      await replaceFileIfChanged(
+        await _file(),
+        utf8.encode(
+          jsonEncode({
+            'oneri': suggestions,
+            'kaydedilenlerden': learnSaved,
+            'arsivden': learnArchive,
+          }),
+        ),
       );
     } on Object {
       // The setting holds for this run either way.

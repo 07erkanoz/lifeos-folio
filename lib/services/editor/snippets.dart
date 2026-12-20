@@ -6,6 +6,7 @@ import 'package:flutter_quill/quill_delta.dart';
 import 'package:path/path.dart' as p;
 
 import '../platform/app_directories.dart';
+import '../platform/shared_list_file.dart';
 
 /// A passage a lawyer writes over and over.
 ///
@@ -168,16 +169,25 @@ class Snippet {
 /// assets. One file, so it can be copied to another machine or backed up
 /// without knowing anything about the app.
 class SnippetStore extends ChangeNotifier {
-  SnippetStore({required this.file});
+  SnippetStore({required this.file}) : _disk = _diskOf(file);
 
   /// A library that never reaches the disk. Used by tests, where a real
   /// file write never finishes under the fake clock.
   @visibleForTesting
-  SnippetStore.memory() : file = File('') {
+  SnippetStore.memory() : file = File(''), _disk = _diskOf(File('')) {
     _loaded = true;
   }
 
   final File file;
+
+  /// The file, which every Folio window changes as it is on disk.
+  final SharedListFile<Snippet> _disk;
+
+  static SharedListFile<Snippet> _diskOf(File file) => SharedListFile(
+    file,
+    decode: Snippet.fromJson,
+    encode: (one) => one.toJson(),
+  );
   var _all = <Snippet>[];
   var _loaded = false;
 
@@ -215,23 +225,12 @@ class SnippetStore extends ChangeNotifier {
   @visibleForTesting
   static void useShared(SnippetStore store) => _shared = store;
 
+  /// Read from the file, again when another window wrote it since. A
+  /// damaged file must not stop the editor opening: it loads as none, and
+  /// is copied aside before it is written over (SharedListFile).
   Future<void> load() async {
-    if (_loaded) return;
-    try {
-      if (await file.exists()) {
-        final read = jsonDecode(await file.readAsString());
-        if (read is List) {
-          _all = [
-            for (final row in read)
-              if (row is Map) ?Snippet.fromJson(row.cast<String, Object?>()),
-          ];
-        }
-      }
-    } on Object {
-      // A damaged file must not stop the editor opening. It is left on disk
-      // rather than overwritten, so nothing is lost while it is looked at.
-      _all = [];
-    }
+    if (_loaded && !await _disk.stale()) return;
+    _all = await _disk.read();
     _order();
     _loaded = true;
     notifyListeners();
@@ -242,16 +241,16 @@ class SnippetStore extends ChangeNotifier {
     return reached != 0 ? reached : fold(a.name).compareTo(fold(b.name));
   });
 
-  Future<void> _write() async {
-    _order();
-    if (file.path.isEmpty) {
-      notifyListeners();
-      return;
-    }
-    await file.parent.create(recursive: true);
-    await file.writeAsString(
-      jsonEncode([for (final one in _all) one.toJson()]),
-    );
+  /// [change] made to the passages as the file holds them now, what other
+  /// windows kept since among them, and written.
+  Future<void> _change(void Function() change) async {
+    _all = await _disk.change(_all, (fresh) {
+      _all = fresh;
+      change();
+      _order();
+      return _all;
+    });
+    _loaded = true;
     notifyListeners();
   }
 
@@ -287,35 +286,38 @@ class SnippetStore extends ChangeNotifier {
   );
 
   Future<Snippet> add(String name, Delta body) async {
-    final one = Snippet(
-      id: _newId(),
-      name: name.trim().isEmpty ? 'Adsız kalıp' : name.trim(),
-      body: body,
-    );
-    _all = [..._all, one];
-    await _write();
+    late Snippet one;
+    await _change(() {
+      one = Snippet(
+        id: _newId(),
+        name: name.trim().isEmpty ? 'Adsız kalıp' : name.trim(),
+        body: body,
+      );
+      _all = [..._all, one];
+    });
     return one;
   }
 
-  Future<void> remove(String id) async {
+  Future<void> remove(String id) => _change(() {
     _all = [
       for (final one in _all)
         if (one.id != id) one,
     ];
-    await _write();
-  }
+  });
 
-  Future<void> rename(String id, String to) async {
+  Future<void> rename(String id, String to) => _change(() {
     _all = [for (final one in _all) one.id == id ? one.renamed(to) : one];
-    await _write();
-  }
+  });
 
   /// Puts [changed] in place of the passage with its id: name, keyword,
   /// key and body, as the reader edited them.
-  Future<void> update(Snippet changed) async {
-    _all = [for (final one in _all) one.id == changed.id ? changed : one];
-    await _write();
-  }
+  Future<void> update(Snippet changed) => _change(() {
+    // The count as the file has it: another window may have counted since.
+    _all = [
+      for (final one in _all)
+        one.id == changed.id ? changed.copyWith(used: one.used) : one,
+    ];
+  });
 
   /// The passage [word] is the keyword of, folded the way a search is, so
   /// "İHTAR" is found by "ihtar". Null when none is.
@@ -373,45 +375,46 @@ class SnippetStore extends ChangeNotifier {
       throw const FormatException('Bu dosya bir kalıp listesi değil.');
     }
     var added = 0;
-    final seen = {
-      for (final one in _all)
-        '${fold(one.name)}|${jsonEncode(one.body.toJson())}',
-    };
-    for (final row in read) {
-      if (row is! Map) continue;
-      final one = Snippet.fromJson(row.cast<String, Object?>());
-      if (one == null) continue;
-      final key = '${fold(one.name)}|${jsonEncode(one.body.toJson())}';
-      if (!seen.add(key)) continue;
-      final keyword =
-          one.keyword.isNotEmpty && keywordTaken(one.keyword) == null
-          ? one.keyword
-          : '';
-      final hotkey = one.hotkey != null && hotkeyTaken(one.hotkey!) == null
-          ? one.hotkey
-          : null;
-      _all = [
-        ..._all,
-        Snippet(
-          id: _newId(),
-          name: one.name,
-          body: one.body,
-          used: 0,
-          keyword: keyword,
-          hotkey: hotkey,
-        ),
-      ];
-      added++;
-    }
-    if (added > 0) await _write();
+    await _change(() {
+      added = 0;
+      final seen = {
+        for (final one in _all)
+          '${fold(one.name)}|${jsonEncode(one.body.toJson())}',
+      };
+      for (final row in read) {
+        if (row is! Map) continue;
+        final one = Snippet.fromJson(row.cast<String, Object?>());
+        if (one == null) continue;
+        final key = '${fold(one.name)}|${jsonEncode(one.body.toJson())}';
+        if (!seen.add(key)) continue;
+        final keyword =
+            one.keyword.isNotEmpty && keywordTaken(one.keyword) == null
+            ? one.keyword
+            : '';
+        final hotkey = one.hotkey != null && hotkeyTaken(one.hotkey!) == null
+            ? one.hotkey
+            : null;
+        _all = [
+          ..._all,
+          Snippet(
+            id: _newId(),
+            name: one.name,
+            body: one.body,
+            used: 0,
+            keyword: keyword,
+            hotkey: hotkey,
+          ),
+        ];
+        added++;
+      }
+    });
     return added;
   }
 
   /// Counts a use, which is what decides the order next time.
-  Future<void> reached(String id) async {
+  Future<void> reached(String id) => _change(() {
     _all = [for (final one in _all) one.id == id ? one.reached() : one];
-    await _write();
-  }
+  });
 
   /// Folding for searching, which is deliberately more forgiving than
   /// Turkish itself.

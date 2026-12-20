@@ -4314,6 +4314,20 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       return;
     }
+    // An editor window of its own holding the document would be left on
+    // the text it was given, to be saved back over the version restored.
+    if (await DocumentLock.documentHeld(path)) {
+      if (mounted) {
+        showNotice(
+          context,
+          'Belge başka bir pencerede düzenleniyor',
+          detail: 'Sürüme dönmeden önce o pencereyi kapatın.',
+          kind: NoticeKind.error,
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
