@@ -1,0 +1,8 @@
+{
+  "tr": "Birden çok pencere artık birbirini bozmuyor: bir editör ya da önizleme penceresinde eklenen kalıp metinler ve antetler, başka bir pencere yazdığında kaybolmuyor; okunamayan kalıp dosyası üstüne yazılmadan önce yedekleniyor. Android'de Dosyalar'dan ya da paylaşımdan açılan belge ikinci bir Folio başlatmıyor, açık olan Folio'da açılıyor. Başka pencerede düzenlenen belge eski sürüme döndürülemiyor. Yapay zekâ sohbeti daha okunaklı: geniş ekranda rahat okuma sütunu, sade yanıt düğmeleri ve dokununca açılan inceleme özeti.",
+  "en": "Several windows no longer undo each other: passages and letterheads kept in one editor or preview window are not lost when another window writes, and a passages file that cannot be read is kept aside before it is written over. On Android a document opened from Files or shared to Folio no longer starts a second Folio; it opens in the one already running. A document being edited in another window can no longer be rolled back to an earlier version. The AI chat reads better: a comfortable reading column on wide screens, quieter reply buttons and a review summary that opens on tap.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.10.62: birden çok pencere kalıpları ve antetleri birbirine silmiyor; yapay zekâ sohbeti daha okunaklı.",
+    "en": "LifeOS Ofis 1.8.10.62: several windows no longer wipe each other's passages and letterheads; the AI chat reads better."
+  }
+}
