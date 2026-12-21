@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/ai/ai_assistant.dart';
+import '../../services/ai/ai_install.dart';
 import '../../services/ai/ai_login.dart';
 import '../../services/editor/lawyer_profile.dart';
 
@@ -269,6 +270,165 @@ class _LoginDialogState extends State<_LoginDialog> {
             Navigator.pop(context, false);
           },
           child: Text(failed ? 'Kapat' : 'Vazgeç'),
+        ),
+      ],
+    );
+  }
+}
+
+/// [provider]'s program installed by Folio with its maker's own script,
+/// its folder put on the PATH, and the sign-in opened in the browser
+/// right after (Claude, Codex). True when it is installed.
+Future<bool> showAiInstall(BuildContext context, AiProvider provider) async {
+  final installed = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _InstallDialog(provider: provider),
+  );
+  if (installed != true) return false;
+  // Antigravity asks for its sign-in in its own window, the first time it
+  // is run; that opens the browser.
+  if (provider == AiProvider.antigravity) {
+    if (AiAssistant.find(provider.command) case final path?) {
+      await AiInstall.openInTerminal(path);
+    }
+    return true;
+  }
+  if (provider.signsInFromFolio && context.mounted) {
+    final status = await AiAssistant.status(provider);
+    if (status.signedIn != true && context.mounted) {
+      await showAiLogin(context, provider);
+    }
+  }
+  return true;
+}
+
+class _InstallDialog extends StatefulWidget {
+  const _InstallDialog({required this.provider});
+  final AiProvider provider;
+  @override
+  State<_InstallDialog> createState() => _InstallDialogState();
+}
+
+class _InstallDialogState extends State<_InstallDialog> {
+  final _lines = <String>[];
+  final _stop = Completer<void>();
+
+  /// Null while it runs.
+  bool? _done;
+  String? _problem;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_run());
+  }
+
+  Future<void> _run() async {
+    final command = widget.provider.command;
+    var ok = false;
+    try {
+      ok = await AiInstall.run(
+        command,
+        said: (line) {
+          if (!mounted) return;
+          setState(() {
+            _lines.add(line);
+            if (_lines.length > 200) _lines.removeAt(0);
+          });
+        },
+        stop: _stop,
+      );
+    } catch (e) {
+      _problem = Platform.isWindows
+          ? 'PowerShell başlatılamadı.'
+          : 'Kurulum başlatılamadı: bash ve curl gerekiyor.';
+    }
+    final path = AiAssistant.find(command);
+    if (path != null) await AiInstall.onPath(AiInstall.folderOf(path));
+    if (!mounted) return;
+    setState(() {
+      _done = ok && path != null;
+      if (_done != true) {
+        _problem ??= ok
+            ? 'Kurulum bitti ama ${widget.provider.label} bulunamadı.'
+            : 'Kurulum tamamlanamadı. İnternet bağlantınızı denetleyip '
+                  'yeniden deneyin.';
+      }
+    });
+    if (_done == true) {
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (mounted) Navigator.pop(context, true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final label = widget.provider.label;
+    return AlertDialog(
+      key: const ValueKey('ai-install'),
+      title: Text('$label kuruluyor'),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${widget.provider.company}’ın kendi kurulum programı '
+              'çalışıyor; yönetici izni gerekmez. Bittiğinde '
+              '${widget.provider == AiProvider.antigravity ? 'kendi '
+                        'penceresinde açılır; Google hesabınızla girin.' : 'tarayıcınızda oturum açma sayfası açılır.'}',
+              style: const TextStyle(height: 1.45),
+            ),
+            const SizedBox(height: 12),
+            if (_done == null)
+              const LinearProgressIndicator()
+            else if (_done == true)
+              Text(
+                '$label kuruldu.',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF157A52),
+                ),
+              )
+            else
+              Text(_problem!, style: TextStyle(color: scheme.error)),
+            if (_lines.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const ValueKey('ai-install-log'),
+                height: 120,
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: SingleChildScrollView(
+                  reverse: true,
+                  child: SelectableText(
+                    _lines.join('\n'),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            if (_done == null && !_stop.isCompleted) _stop.complete();
+            Navigator.pop(context, false);
+          },
+          child: Text(_done == null ? 'Vazgeç' : 'Kapat'),
         ),
       ],
     );

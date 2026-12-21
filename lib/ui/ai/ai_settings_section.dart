@@ -8,6 +8,7 @@ import '../../services/ai/ai_assistant.dart';
 import '../../services/ai/ai_atolye.dart';
 import '../../services/ai/ai_context.dart';
 import '../../services/ai/ai_external.dart';
+import '../../services/ai/ai_install.dart';
 import '../../services/ai/ai_usage.dart';
 import '../../services/ai/ai_groq.dart';
 import '../../services/voice/ajan_bridge.dart';
@@ -96,6 +97,18 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
     } else if (s.provider.viaAtolye && s.signedIn == false) {
       subtitle = 'Termux’ta kurulu · oturumu Atölye’den açın';
       trailing = const SizedBox.shrink();
+    } else if (!s.installed &&
+        !_store &&
+        AiInstall.offers(s.provider.command)) {
+      subtitle = 'Kurulu değil · Folio kurabilir';
+      trailing = FilledButton.tonal(
+        key: ValueKey('ai-install-${s.provider.name}'),
+        onPressed: () async {
+          await showAiInstall(context, s.provider);
+          await _load();
+        },
+        child: const Text('Kur'),
+      );
     } else if (!s.installed) {
       subtitle = 'Kurulu değil';
       trailing = OutlinedButton(

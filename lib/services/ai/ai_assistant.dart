@@ -339,6 +339,8 @@ abstract final class AiAssistant {
         p.windows.join(local, 'Microsoft', 'WinGet', 'Links'),
         p.windows.join(local, 'Volta', 'bin'),
         p.windows.join(local, 'Programs', 'Antigravity', 'bin'),
+        // Antigravity's own install script.
+        p.windows.join(local, 'agy', 'bin'),
         // OpenAI's own Windows setup.
         p.windows.join(local, 'Programs', 'OpenAI', 'Codex', 'bin'),
       ],
