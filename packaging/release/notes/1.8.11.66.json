@@ -1,0 +1,8 @@
+{
+  "tr": "Claude ile sorular artık Opus 5.6 ve Sonnet 5.6 modelleriyle yanıtlanıyor. Bilgisayarınızdaki Claude Code bu modeller için eskiyse Folio soru sorarken güncellemeyi önerir ve kendisi yapar; Ayarlar › Yapay zekâ'daki \"Güncelle\" düğmesiyle de güncelleyebilirsiniz. Yönetici izni gerekmez, oturumunuz açık kalır. Kendi API anahtarınızla kullanımda da bilgisayarda ve telefonda yeni modeller varsayılan oldu.",
+  "en": "Questions to Claude are now answered by Opus 5.6 and Sonnet 5.6. If the Claude Code on your computer is too old for them, Folio offers to update it when you ask a question and does it for you; the \"Update\" button in Settings › AI does the same. No administrator is needed and you stay signed in. With your own API key the new models are the default too, on the computer and on the phone.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.11.66: Folio ile aynı sürüme getirildi.",
+    "en": "LifeOS Ofis 1.8.11.66: brought to the same version as Folio."
+  }
+}
