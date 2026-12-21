@@ -25,6 +25,32 @@ abstract final class AiInstall {
     return (windows ?? Platform.isWindows) ? '$base.ps1' : '$base.sh';
   }
 
+  /// The oldest version of a program that runs the models Folio asks it
+  /// for: Claude Code's `opus` and `sonnet` lead to Opus 5.6 and Sonnet 5.6
+  /// from 2.1.354 on, to 5.5 before it.
+  static const minimum = {'claude': '2.1.354'};
+
+  /// The version in what a program says of itself ("2.1.354 (Claude Code)").
+  static String? versionIn(String said) =>
+      RegExp(r'\d+\.\d+\.\d+').firstMatch(said)?[0];
+
+  /// [a] against [b], number by number.
+  static int compare(String a, String b) {
+    final x = a.split('.').map(int.parse).toList();
+    final y = b.split('.').map(int.parse).toList();
+    for (var i = 0; i < 3; i++) {
+      if (x[i] != y[i]) return x[i].compareTo(y[i]);
+    }
+    return 0;
+  }
+
+  /// Whether [version] of [command] is older than [minimum]; one that is
+  /// not known is not said to be.
+  static bool outdated(String command, String? version) {
+    final least = minimum[command];
+    return least != null && version != null && compare(version, least) < 0;
+  }
+
   /// Whether Folio installs [command] itself on this computer.
   static bool offers(String command) =>
       (Platform.isWindows || Platform.isLinux) && script(command) != null;

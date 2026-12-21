@@ -59,7 +59,7 @@ enum ApiService {
     'https://api.anthropic.com/v1/messages',
     'https://api.anthropic.com/v1/models',
     'https://platform.claude.com/settings/keys',
-    ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+    ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'],
   );
 
   const ApiService(

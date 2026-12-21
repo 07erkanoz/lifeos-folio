@@ -127,7 +127,7 @@ void main() {
       );
       expect(answer, 'İİK m.62 uyarınca 7 gün.');
       final b = bodies.single;
-      expect(b['model'], 'claude-opus-5-5');
+      expect(b['model'], 'claude-opus-5-6');
       expect(b['output_config'], {'effort': 'high'});
       expect(b['fallbacks'], 'default');
       expect(b['system'], AiPrompts.core);
@@ -157,6 +157,47 @@ void main() {
         'thinking': '',
         'signature': 'imza',
       });
+    });
+
+    test('kept thinking the chat no longer fits is dropped, not a dead end: '
+        'asked again once, and the chat goes on', () async {
+      replies
+        ..add((
+          400,
+          {
+            'type': 'error',
+            'error': {
+              'type': 'invalid_request_error',
+              'message':
+                  'messages.1.content.0: `thinking` block is bound to a '
+                  'different conversation',
+            },
+          },
+        ))
+        ..add((
+          200,
+          turn([
+            {'type': 'text', 'text': 'Evet.'},
+          ], 'end_turn'),
+        ));
+      expect(
+        await AiAssistant.ask(
+          AiProvider.anthropic,
+          'Emin misin?',
+          tier: AiTier.normal,
+        ),
+        'Evet.',
+      );
+      expect(bodies, hasLength(2));
+      expect(bodies.last['model'], 'claude-sonnet-5-6');
+      expect((bodies.first['thinking']! as Map)['block_binding'], isNull);
+      expect((bodies.last['thinking']! as Map)['block_binding'], {
+        'prefix_mismatch_behavior': 'drop_block',
+      });
+      expect(
+        heads.last.value('anthropic-beta'),
+        'server-side-fallback-2026-07-01,thinking-binding-controls-2026-08-01',
+      );
     });
 
     test('Haiku on the light tier, with no server-side fallback', () async {

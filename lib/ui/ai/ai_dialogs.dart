@@ -303,9 +303,77 @@ Future<bool> showAiInstall(BuildContext context, AiProvider provider) async {
   return true;
 }
 
+/// [provider]'s program brought to its newest version with its maker's
+/// own script, in the person's own folder, without an administrator; the
+/// session it has stays. True when it is new enough.
+Future<bool> showAiUpdate(BuildContext context, AiProvider provider) async =>
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _InstallDialog(provider: provider, update: true),
+    ) ==
+    true;
+
+/// Offered once while Folio is open, before a question goes to a program
+/// too old for the model asked for. The question goes on either way: an
+/// old one answers with the models before.
+Future<void> offerAiUpdate(
+  BuildContext context,
+  AiProvider provider,
+  String model,
+) async {
+  if (_updateOffered ||
+      !const {'opus', 'sonnet'}.contains(model) ||
+      !AiInstall.offers(provider.command) ||
+      !await AiAssistant.outdated(provider) ||
+      !context.mounted) {
+    return;
+  }
+  _updateOffered = true;
+  final agreed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      key: const ValueKey('ai-update-offer'),
+      title: Text('${provider.label} güncellensin mi?'),
+      content: const SizedBox(
+        width: 440,
+        child: Text(
+          'Bu bilgisayardaki Claude Code eski olduğu için sorularınızı '
+          'Opus 5.5 ve Sonnet 5.5 yanıtlıyor. Güncellenince Opus 5.6 ve '
+          'Sonnet 5.6 kullanılır. Yönetici izni gerekmez, oturumunuz açık '
+          'kalır.',
+          style: TextStyle(height: 1.45),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('ai-update-later'),
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Şimdi değil'),
+        ),
+        FilledButton(
+          key: const ValueKey('ai-update-accept'),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Güncelle'),
+        ),
+      ],
+    ),
+  );
+  if (agreed == true && context.mounted) await showAiUpdate(context, provider);
+}
+
+bool _updateOffered = false;
+
+/// The offer made again, in a test.
+@visibleForTesting
+void resetAiUpdateOffer() => _updateOffered = false;
+
 class _InstallDialog extends StatefulWidget {
-  const _InstallDialog({required this.provider});
+  const _InstallDialog({required this.provider, this.update = false});
   final AiProvider provider;
+
+  /// A newer version of an installed program, not its first.
+  final bool update;
   @override
   State<_InstallDialog> createState() => _InstallDialogState();
 }
@@ -345,15 +413,23 @@ class _InstallDialogState extends State<_InstallDialog> {
           : 'Kurulum başlatılamadı: bash ve curl gerekiyor.';
     }
     final path = AiAssistant.find(command);
-    if (path != null) await AiInstall.onPath(AiInstall.folderOf(path));
+    // An update leaves the PATH as the person has it: Folio takes the
+    // newest copy itself.
+    if (path != null && !widget.update) {
+      await AiInstall.onPath(AiInstall.folderOf(path));
+    }
+    final old = widget.update && await AiAssistant.outdated(widget.provider);
     if (!mounted) return;
     setState(() {
-      _done = ok && path != null;
+      _done = ok && path != null && !old;
       if (_done != true) {
-        _problem ??= ok
+        _problem ??= ok && old
+            ? 'Kurulum programı bitti ama ${widget.provider.label} hâlâ eski '
+                  'sürümde. Biraz sonra yeniden deneyin.'
+            : ok
             ? 'Kurulum bitti ama ${widget.provider.label} bulunamadı.'
-            : 'Kurulum tamamlanamadı. İnternet bağlantınızı denetleyip '
-                  'yeniden deneyin.';
+            : '${widget.update ? 'Güncelleme' : 'Kurulum'} tamamlanamadı. '
+                  'İnternet bağlantınızı denetleyip yeniden deneyin.';
       }
     });
     if (_done == true) {
@@ -368,7 +444,7 @@ class _InstallDialogState extends State<_InstallDialog> {
     final label = widget.provider.label;
     return AlertDialog(
       key: const ValueKey('ai-install'),
-      title: Text('$label kuruluyor'),
+      title: Text('$label ${widget.update ? 'güncelleniyor' : 'kuruluyor'}'),
       content: SizedBox(
         width: 480,
         child: Column(
@@ -377,9 +453,11 @@ class _InstallDialogState extends State<_InstallDialog> {
           children: [
             Text(
               '${widget.provider.company}’ın kendi kurulum programı '
-              'çalışıyor; yönetici izni gerekmez. Bittiğinde '
-              '${widget.provider == AiProvider.antigravity ? 'kendi '
-                        'penceresinde açılır; Google hesabınızla girin.' : 'tarayıcınızda oturum açma sayfası açılır.'}',
+              'çalışıyor; yönetici izni gerekmez. ${switch (widget) {
+                _InstallDialog(update: true) => 'Oturumunuz açık kalır.',
+                _InstallDialog(provider: AiProvider.antigravity) => 'Bittiğinde kendi penceresinde açılır; Google hesabınızla girin.',
+                _ => 'Bittiğinde tarayıcınızda oturum açma sayfası açılır.',
+              }}',
               style: const TextStyle(height: 1.45),
             ),
             const SizedBox(height: 12),
@@ -387,7 +465,7 @@ class _InstallDialogState extends State<_InstallDialog> {
               const LinearProgressIndicator()
             else if (_done == true)
               Text(
-                '$label kuruldu.',
+                '$label ${widget.update ? 'güncellendi' : 'kuruldu'}.',
                 style: const TextStyle(
                   fontWeight: FontWeight.w600,
                   color: Color(0xFF157A52),

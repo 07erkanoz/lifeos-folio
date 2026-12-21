@@ -134,6 +134,28 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
               child: const Text('Oturum aç'),
             )
           : const SizedBox.shrink();
+    } else if (s.outdated && AiInstall.offers(s.provider.command)) {
+      subtitle =
+          'Sürüm ${s.version} eski: Opus 5.6 ve Sonnet 5.6 yerine 5.5 '
+          'modelleri çalışıyor. Folio güncelleyebilir.';
+      trailing = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!chosen)
+            TextButton(
+              onPressed: () => _save(_settings.copyWith(provider: s.provider)),
+              child: const Text('Bunu kullan'),
+            ),
+          FilledButton.tonal(
+            key: ValueKey('ai-update-${s.provider.name}'),
+            onPressed: () async {
+              await showAiUpdate(context, s.provider);
+              await _load();
+            },
+            child: const Text('Güncelle'),
+          ),
+        ],
+      );
     } else {
       subtitle = switch (s) {
         AiStatus(account: final a?) => 'Oturum açık · $a',
@@ -154,6 +176,7 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
       icon: Icons.smart_toy_outlined,
       title: s.provider.label,
       subtitle: subtitle,
+      stackOnNarrow: s.outdated,
       status: s.usable ? const Color(0xFF157A52) : Colors.grey,
       trailing: trailing,
     );
@@ -181,7 +204,7 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
           'eğitmek için kullanılmaz.',
     ApiService.anthropic =>
       'Anahtarı Claude Console’dan (API Keys) alın. Güçlü düzeyde Claude '
-          'Opus 5.5, Normal’de Sonnet 5.5, Hafif’te Haiku 5.5 çalışır. API '
+          'Opus 5.6, Normal’de Sonnet 5.6, Hafif’te Haiku 5.5 çalışır. API '
           'ile gönderilen veriler, siz izin vermedikçe Anthropic’in '
           'modellerini eğitmek için kullanılmaz.',
   };

@@ -20,6 +20,7 @@ import 'ai_atolye.dart';
 import 'ai_events.dart';
 import 'ai_case.dart';
 import 'ai_groq.dart';
+import 'ai_install.dart';
 import 'ai_usage.dart';
 import 'ai_prompts.dart';
 import 'folio_mcp.dart';
@@ -187,8 +188,8 @@ enum AiProvider {
     (AiProvider.openai, AiTier.strong) => 'gpt-6.1-sol',
     (AiProvider.openai, AiTier.normal) => 'gpt-6-luna',
     (AiProvider.openai, AiTier.light) => 'gpt-6.1-terra',
-    (AiProvider.anthropic, AiTier.strong) => 'claude-opus-5-5',
-    (AiProvider.anthropic, AiTier.normal) => 'claude-sonnet-5-5',
+    (AiProvider.anthropic, AiTier.strong) => 'claude-opus-5-6',
+    (AiProvider.anthropic, AiTier.normal) => 'claude-sonnet-5-6',
     (AiProvider.anthropic, AiTier.light) => 'claude-haiku-5-5',
     (AiProvider.atolyeClaude, _) => AiProvider.claude.defaultModel(tier),
     (AiProvider.atolyeCodex, _) => AiProvider.codex.defaultModel(tier),
@@ -197,7 +198,13 @@ enum AiProvider {
 
 /// What Folio found of one [AiProvider].
 class AiStatus {
-  const AiStatus(this.provider, {this.path, this.signedIn, this.account});
+  const AiStatus(
+    this.provider, {
+    this.path,
+    this.signedIn,
+    this.account,
+    this.version,
+  });
 
   final AiProvider provider;
 
@@ -211,7 +218,16 @@ class AiStatus {
   /// The account, when the program names it.
   final String? account;
 
+  /// The program's version, where Folio needs one of at least
+  /// [AiInstall.minimum].
+  final String? version;
+
   bool get installed => path != null;
+
+  /// Installed, but too old for the models Folio asks it for: it answers
+  /// still, with the models before them.
+  bool get outdated =>
+      installed && AiInstall.outdated(provider.command, version);
 
   /// Whether it is worth offering: installed, and not known to be signed
   /// out.
@@ -348,27 +364,101 @@ abstract final class AiAssistant {
   }
 
   static String? find(String command, [Map<String, String>? environment]) {
+    if (environment == null) {
+      if (_newest[command] case final path? when File(path).existsSync()) {
+        return path;
+      }
+    }
+    return findAll(command, environment).firstOrNull;
+  }
+
+  /// The copy of a program [newest] chose among several.
+  static final _newest = <String, String>{};
+
+  /// Versions already asked for, by the file they were asked of.
+  static final _versions = <String, String?>{};
+
+  /// The version [path] says it is; asked again only when its file changes.
+  static Future<String?> _version(String path) async {
+    try {
+      final file = await File(path).resolveSymbolicLinks();
+      final stat = await File(file).stat();
+      final key = '$file|${stat.modified.microsecondsSinceEpoch}|${stat.size}';
+      if (_versions.containsKey(key)) return _versions[key];
+      final r = await Process.run(path, [
+        '--version',
+      ], environment: environment()).timeout(const Duration(seconds: 15));
+      final said = AiInstall.versionIn('${r.stdout}');
+      // One that did not say is asked again the next time.
+      return said == null ? null : _versions[key] = said;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The newest of [command]'s copies on this computer, which [find] gives
+  /// from then on: a system package may stay behind the one the maker's
+  /// script put in the person's own folder. Only for a program Folio needs
+  /// a version of.
+  static Future<({String path, String? version})?> newest(
+    String command,
+  ) async {
+    ({String path, String? version})? best;
+    for (final path in findAll(command)) {
+      final version = await _version(path);
+      final than = best?.version;
+      if (best == null ||
+          (version != null &&
+              (than == null || AiInstall.compare(version, than) > 0))) {
+        best = (path: path, version: version);
+      }
+    }
+    if (best == null) {
+      _newest.remove(command);
+    } else {
+      _newest[command] = best.path;
+    }
+    return best;
+  }
+
+  /// Whether [provider]'s program here is too old for the models Folio asks
+  /// it for ([AiStatus.outdated]).
+  static Future<bool> outdated(AiProvider provider) async {
+    if (!AiInstall.minimum.containsKey(provider.command)) return false;
+    if (statusesForTest case final test?) {
+      return test.any((s) => s.provider == provider && s.outdated);
+    }
+    final found = await newest(provider.command);
+    return AiInstall.outdated(provider.command, found?.version);
+  }
+
+  /// Every copy of [command] on this computer, in the order it is taken.
+  static List<String> findAll(
+    String command, [
+    Map<String, String>? environment,
+  ]) {
     final dirs = searchPath(environment ?? Platform.environment);
     if (!Platform.isWindows) {
-      for (final dir in dirs) {
-        final file = File(p.join(dir, command));
-        if (file.existsSync()) return file.path;
-      }
-      return null;
+      return [
+        for (final dir in dirs)
+          if (File(p.join(dir, command)) case final file
+              when file.existsSync())
+            file.path,
+      ];
     }
     // The program itself first: a `.cmd` runs through cmd.exe, whose
     // command line is cut at 8191 characters (Folio's rules alone are
     // longer) and which reads quotes and `%` its own way.
-    for (final dir in dirs) {
-      final exe = File(p.join(dir, '$command.exe'));
-      if (exe.existsSync()) return exe.path;
-    }
-    for (final dir in dirs) {
-      final cmd = File(p.join(dir, '$command.cmd'));
-      if (!cmd.existsSync()) continue;
-      return npmProgram(cmd, command) ?? cmd.path;
-    }
-    return null;
+    return [
+      for (final dir in dirs)
+        if (File(p.join(dir, '$command.exe')) case final exe
+            when exe.existsSync())
+          exe.path,
+      for (final dir in dirs)
+        if (File(p.join(dir, '$command.cmd')) case final cmd
+            when cmd.existsSync())
+          npmProgram(cmd, command) ?? cmd.path,
+    ];
   }
 
   /// The program an npm shortcut (`codex.cmd`) stands for, when its package
@@ -464,6 +554,9 @@ abstract final class AiAssistant {
           : AiStatus(provider, path: api.endpoint, signedIn: true);
     }
     if (provider.viaAtolye) return _atolyeStatus(provider);
+    final version = AiInstall.minimum.containsKey(provider.command)
+        ? (await newest(provider.command))?.version
+        : null;
     final path = find(provider.command);
     if (path == null) return AiStatus(provider);
     try {
@@ -475,12 +568,15 @@ abstract final class AiAssistant {
             '--json',
           ], environment: environment()).timeout(const Duration(seconds: 20));
           final json = jsonDecode('${r.stdout}');
-          if (json is! Map) return AiStatus(provider, path: path);
+          if (json is! Map) {
+            return AiStatus(provider, path: path, version: version);
+          }
           return AiStatus(
             provider,
             path: path,
             signedIn: json['loggedIn'] == true,
             account: json['email'] as String?,
+            version: version,
           );
         case AiProvider.codex:
           Future<bool> asked() async {
@@ -510,7 +606,7 @@ abstract final class AiAssistant {
           return AiStatus(provider, path: path);
       }
     } catch (_) {
-      return AiStatus(provider, path: path);
+      return AiStatus(provider, path: path, version: version);
     }
   }
 
@@ -1132,6 +1228,9 @@ abstract final class AiAssistant {
         cancel: cancel,
         thread: thread,
       );
+    }
+    if (AiInstall.minimum.containsKey(provider.command)) {
+      await newest(provider.command);
     }
     final path = find(provider.command);
     if (path == null) {

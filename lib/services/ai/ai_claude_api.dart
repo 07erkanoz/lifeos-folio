@@ -17,11 +17,16 @@ import 'ai_usage.dart';
 /// no tools in the last steps, an empty answer asked for again.
 ///
 /// Thinking is adaptive on the current models (it cannot be turned off on
-/// Opus 5.5); its depth is the tier's effort. Each assistant turn is kept
+/// Opus 5.6); its depth is the tier's effort. Each assistant turn is kept
 /// as it came, thinking blocks and all, and sent back unchanged. A request
 /// the safety classifiers decline ends with stop_reason "refusal"; Opus and
-/// Sonnet 5.5 are let fall back to another model on the server
+/// Sonnet are let fall back to another model on the server
 /// ("fallbacks": "default"); Haiku has no server-side fallback.
+///
+/// A kept chat may go on under other rules or tools than it began with (a
+/// newer Folio, a case opened since). Opus and Sonnet 5.6 then refuse the
+/// thinking kept in it with a 400; it is asked again with that thinking
+/// dropped ([_request]), the words of the chat staying.
 abstract final class ClaudeApiChat {
   static const mostSteps = 16;
   static const lastSteps = 2;
@@ -31,8 +36,19 @@ abstract final class ClaudeApiChat {
   @visibleForTesting
   static String? endpointForTest;
 
-  static bool _fallsBack(String model) =>
-      model == 'claude-opus-5-5' || model == 'claude-sonnet-5-5';
+  static bool _fallsBack(String model) => const {
+    'claude-opus-5-6',
+    'claude-sonnet-5-6',
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+  }.contains(model);
+
+  /// Kept thinking that no longer fits the chat dropped, not refused.
+  static const _dropping = {
+    'type': 'adaptive',
+    'display': 'summarized',
+    'block_binding': {'prefix_mismatch_behavior': 'drop_block'},
+  };
 
   static Future<String> ask(
     String prompt, {
@@ -80,7 +96,7 @@ abstract final class ClaudeApiChat {
       ];
       final known = {for (final t in declared) '${t['name']}'};
       final done = <String>{};
-      var empty = 0, budget = false;
+      var empty = 0, budget = false, dropping = false;
       for (var step = 0; step < mostSteps; step++) {
         if (stopped) throw const AiFailure('Durduruldu.');
         final last = declared.isEmpty || step >= mostSteps - lastSteps;
@@ -108,7 +124,9 @@ abstract final class ClaudeApiChat {
           },
           // Thinking as it adapts to the question; its summary shown under
           // "Düşünme" (the blocks go back as they came, in the history).
-          'thinking': {'type': 'adaptive', 'display': 'summarized'},
+          'thinking': dropping
+              ? _dropping
+              : {'type': 'adaptive', 'display': 'summarized'},
           if (declared.isNotEmpty) 'tools': declared,
           // The tools stay declared (the history holds their calls); in the
           // last steps none may be called.
@@ -120,6 +138,7 @@ abstract final class ClaudeApiChat {
           'cache_control': {'type': 'ephemeral'},
         };
         final reply = await _request(http, key, body, () => stopped, name);
+        dropping = identical(body['thinking'], _dropping);
         if (reply['usage'] case final Map usage) {
           int n(Object? v) => v is num ? v.toInt() : 0;
           unawaited(
@@ -302,9 +321,12 @@ abstract final class ClaudeApiChat {
         Uri.parse(endpointForTest ?? ApiService.anthropic.endpoint),
       );
       ApiService.anthropic.headers(key).forEach(req.headers.set);
-      if (_fallsBack(model)) {
-        req.headers.set('anthropic-beta', 'server-side-fallback-2026-07-01');
-      }
+      final betas = [
+        if (_fallsBack(model)) 'server-side-fallback-2026-07-01',
+        if (identical(body['thinking'], _dropping))
+          'thinking-binding-controls-2026-08-01',
+      ];
+      if (betas.isNotEmpty) req.headers.set('anthropic-beta', betas.join(','));
       req.headers
         ..set(HttpHeaders.userAgentHeader, 'LifeOS-Folio')
         ..contentType = ContentType.json;
@@ -315,6 +337,12 @@ abstract final class ClaudeApiChat {
         return (jsonDecode(text) as Map).cast<String, Object?>();
       }
       if (stopped()) throw const AiFailure('Durduruldu.');
+      if (res.statusCode == 400 &&
+          text.contains('bound to a different conversation') &&
+          !identical(body['thinking'], _dropping)) {
+        body['thinking'] = _dropping;
+        continue;
+      }
       // Rate limit and overload: a little later, a few times.
       if ((res.statusCode == 429 || res.statusCode == 529) && attempt < 3) {
         await Future<void>.delayed(Duration(seconds: 10 * (attempt + 1)));

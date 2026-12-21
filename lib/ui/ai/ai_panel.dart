@@ -440,6 +440,9 @@ class _AiPanelState extends State<AiPanel> {
     final settings = await AiSettings.load();
     final tier = at ?? (task == AiTask.summary ? task.tier : _tier);
     final model = settings.modelFor(provider, tier);
+    if (!mounted) return;
+    await offerAiUpdate(context, provider, model);
+    if (!mounted || _busy) return;
     final turn = _Turn(
       task == AiTask.summary ? 'Belgeyi özetle' : question.trim(),
       '${provider.label} · ${tier.label}',
