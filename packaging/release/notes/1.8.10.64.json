@@ -1,0 +1,8 @@
+{
+  "tr": "Claude, Codex ve Antigravity artık Folio'dan tek düğmeyle kuruluyor: Ayarlar › Yapay zekâ'da \"Kur\"a basın. Windows'ta ve Linux'ta her şirketin kendi kurulum programı çalışır; yönetici izni, Node ya da terminal gerekmez, PATH ayarı da kendiliğinden yapılır. Kurulum biter bitmez tarayıcıda oturum açma sayfası açılır.",
+  "en": "Claude, Codex and Antigravity now install from Folio with one button: press \"Install\" in Settings › AI. On Windows and Linux each maker's own installer runs; no administrator, Node or terminal is needed, and the PATH is set by itself. As soon as it finishes, the sign-in page opens in the browser.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.10.64: yapay zekâ programları Ayarlar'dan tek düğmeyle kuruluyor.",
+    "en": "LifeOS Ofis 1.8.10.64: AI programs install from Settings with one button."
+  }
+}
