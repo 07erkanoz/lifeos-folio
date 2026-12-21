@@ -134,6 +134,67 @@ void main() {
       expect(script, contains('-RemoteAddress LocalSubnet'));
     });
 
+    test('LifeOS Ofis has a rule of its own: one’s İzin ver keeps the '
+        'other’s', () {
+      const folio =
+          r'C:\Users\Ece\AppData\Local\Programs\LifeOS Folio\lifeos_folio.exe';
+      const ofis =
+          r'C:\Users\Ece\AppData\Local\Programs\LifeOS Ofis\lifeos_ofis.exe';
+      expect(OfficeFirewall.windowsRule(folio), 'LifeOS Folio (Senkron)');
+      expect(OfficeFirewall.windowsRule(ofis), 'LifeOS Ofis (Senkron)');
+      final script = OfficeFirewall.windowsOpen(ofis);
+      expect(script, contains("-DisplayName 'LifeOS Ofis (Senkron)'"));
+      expect(script, isNot(contains('LifeOS Folio (Senkron)')));
+      // Only rules on its own program are taken off, by name too.
+      expect(script, isNot(contains('Remove-NetFirewallRule -DisplayName')));
+    });
+
+    test('what the administrator’s PowerShell did is written down', () {
+      final script = OfficeFirewall.windowsOpen(
+        r'C:\Folio\lifeos_folio.exe',
+        said: r"C:\Users\O'Brien\AppData\Local\Temp\folio.txt",
+      );
+      expect(script, contains('-ErrorAction Stop'));
+      expect(script, contains("'hata: '"));
+      expect(
+        script,
+        contains(r"Set-Content -Encoding UTF8 -Path 'C:\Users\O''Brien"),
+      );
+      expect(
+        OfficeFirewall.windowsReportText(
+          'hata: Erişim engellendi.\nhata: Erişim engellendi.',
+        ),
+        'Windows: Erişim engellendi.',
+      );
+      expect(
+        OfficeFirewall.windowsReportText('tamam'),
+        contains('virüs programı'),
+      );
+      expect(OfficeFirewall.windowsReportText(''), contains('yanıt gelmedi'));
+    });
+
+    test('“Gelen tüm bağlantıları engelle” on that network: kept out, an '
+        'allow rule or not', () {
+      final allowed = look(
+        ['Public'],
+        [
+          {'a': 'Allow', 'p': 'Any'},
+        ],
+      );
+      expect(OfficeFirewall.windowsBlocks(allowed), isFalse);
+      expect(
+        OfficeFirewall.windowsBlocks({...allowed, 'kapali': 'Public'}),
+        isTrue,
+      );
+      expect(
+        OfficeFirewall.windowsShieldsUp({
+          ...allowed,
+          'kapali': ['Private'],
+        }),
+        isFalse,
+      );
+    });
+
     testWidgets('the note says why and offers İzin ver', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(

@@ -26,8 +26,23 @@ class OfficeFirewall {
   /// of the internet.
   static const _local = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
 
-  /// The name of the Windows rule Folio adds.
-  static const windowsRule = 'LifeOS Folio (Senkron)';
+  /// The name of the Windows rule Folio adds for [exe]: LifeOS Ofis's its
+  /// own, so that one's "İzin ver" does not take the other's away.
+  static String windowsRule(String exe) =>
+      p.windows.basename(exe).toLowerCase().contains('ofis')
+      ? 'LifeOS Ofis (Senkron)'
+      : 'LifeOS Folio (Senkron)';
+
+  /// Why "İzin ver" did not open the firewall last time, in Windows' own
+  /// words when it said any; null when it did, or nothing is known.
+  static String? lastProblem;
+
+  /// What Windows' "Gelen tüm bağlantıları engelle" turned off: no rule
+  /// lets anything in on that kind of network (`kapali` in the look).
+  static bool windowsShieldsUp(Map<String, Object?> look) {
+    final shut = _list(look['kapali']).map((s) => '$s').toSet();
+    return _windowsKinds(look).any(shut.contains);
+  }
 
   static const _socketfilterfw =
       '/usr/libexec/ApplicationFirewall/socketfilterfw';
@@ -118,8 +133,17 @@ class OfficeFirewall {
         return true;
       }
       if (Platform.isWindows) {
+        lastProblem = null;
+        // What the administrator's PowerShell did, in a file: its window
+        // is hidden and Start-Process says only whether it was approved.
+        final said = File(
+          p.join(
+            Directory.systemTemp.path,
+            'folio-guvenlik-duvari-${DateTime.now().microsecondsSinceEpoch}.txt',
+          ),
+        );
         final inner = base64Encode(
-          _utf16(windowsOpen(Platform.resolvedExecutable)),
+          _utf16(windowsOpen(Platform.resolvedExecutable, said: said.path)),
         );
         // Start-Process -Verb RunAs: Windows' own approval window (UAC).
         // Refused there, Start-Process fails and so does this.
@@ -131,8 +155,18 @@ class OfficeFirewall {
               "-ArgumentList '-NoProfile -ExecutionPolicy Bypass "
               "-EncodedCommand $inner'",
         ]);
-        if (r.exitCode != 0) return false;
-        return !await blocks(at: at);
+        if (r.exitCode != 0) {
+          lastProblem = 'Yönetici onayı verilmedi.';
+          return false;
+        }
+        var report = '';
+        try {
+          report = (await said.readAsString()).trim();
+          await said.delete();
+        } catch (_) {}
+        if (!await blocks(at: at)) return true;
+        lastProblem = await _windowsWhy(report);
+        return false;
       }
       if (Platform.isMacOS) {
         final app = macApp.replaceAll("'", "'\\''");
@@ -164,7 +198,7 @@ class OfficeFirewall {
         'firewall-cmd --permanent --add-service=mdns',
         'firewall-cmd --reload',
       ],
-      'windows' => [windowsRuleCommand(Platform.resolvedExecutable)],
+      'windows' => [windowsOpen(Platform.resolvedExecutable)],
       'macos' => [
         "$_socketfilterfw --add '$macApp'",
         "$_socketfilterfw --unblockapp '$macApp'",
@@ -211,13 +245,17 @@ $ErrorActionPreference = 'SilentlyContinue'
 $exe = $env:FOLIO_EXE
 $nets = @(Get-NetConnectionProfile | ForEach-Object { [string]$_.NetworkCategory })
 $on = @{}
-Get-NetFirewallProfile | ForEach-Object { $on[[string]$_.Name] = ([string]$_.Enabled -eq 'True') }
+$shut = @()
+Get-NetFirewallProfile | ForEach-Object {
+  $on[[string]$_.Name] = ([string]$_.Enabled -eq 'True')
+  if ([string]$_.Enabled -eq 'True' -and [string]$_.AllowInboundRules -eq 'False') { $shut += [string]$_.Name }
+}
 $rules = @(Get-NetFirewallApplicationFilter -All |
   Where-Object { $_.Program -and ([Environment]::ExpandEnvironmentVariables($_.Program) -ieq $exe) } |
   Get-NetFirewallRule |
   Where-Object { [string]$_.Direction -eq 'Inbound' -and [string]$_.Enabled -eq 'True' } |
   ForEach-Object { @{ a = [string]$_.Action; p = [string]$_.Profile } })
-@{ ag = $nets; acik = $on; kural = $rules } | ConvertTo-Json -Depth 4 -Compress
+@{ ag = $nets; acik = $on; kural = $rules; kapali = $shut } | ConvertTo-Json -Depth 4 -Compress
 ''';
 
   /// Whether, by what [_windowsLook] read, Windows keeps the others out of
@@ -226,22 +264,14 @@ $rules = @(Get-NetFirewallApplicationFilter -All |
   /// default).
   @visibleForTesting
   static bool windowsBlocks(Map<String, Object?> look) {
-    List<Object?> list(Object? v) => v is List ? v : (v == null ? [] : [v]);
-    final nets = list(look['ag']).map((n) => '$n').toList();
-    final on = look['acik'] is Map ? look['acik'] as Map : const {};
+    if (windowsShieldsUp(look)) return true;
     final rules = [
-      for (final r in list(look['kural']))
+      for (final r in _list(look['kural']))
         if (r is Map) (action: '${r['a']}', profile: '${r['p']}'),
     ];
     bool covers(String profile, String kind) =>
         profile == 'Any' || profile.split(', ').contains(kind);
-    for (final net in nets) {
-      final kind = switch (net) {
-        'DomainAuthenticated' => 'Domain',
-        'Private' => 'Private',
-        _ => 'Public',
-      };
-      if (on[kind] == false) continue;
+    for (final kind in _windowsKinds(look)) {
       final here = rules.where((r) => covers(r.profile, kind));
       if (here.any((r) => r.action == 'Block')) return true;
       if (!here.any((r) => r.action == 'Allow')) return true;
@@ -249,30 +279,112 @@ $rules = @(Get-NetFirewallApplicationFilter -All |
     return false;
   }
 
-  /// The administrator's PowerShell for [exe]: Windows' own "engelle" rules
-  /// on Folio taken off (a block wins over any allow), and Folio let in
-  /// from the local subnet on every kind of network.
+  static List<Object?> _list(Object? v) =>
+      v is List ? v : (v == null ? [] : [v]);
+
+  /// The kinds of network the computer is on (Domain, Private, Public)
+  /// where the firewall is on, by what [_windowsLook] read.
+  static Iterable<String> _windowsKinds(Map<String, Object?> look) {
+    final on = look['acik'] is Map ? look['acik'] as Map : const {};
+    return {
+      for (final net in _list(look['ag']))
+        switch ('$net') {
+          'DomainAuthenticated' => 'Domain',
+          'Private' => 'Private',
+          _ => 'Public',
+        },
+    }.where((kind) => on[kind] != false);
+  }
+
+  /// Why the firewall still keeps the others out after the administrator
+  /// approved: "Gelen tüm bağlantıları engelle", or what Windows said when
+  /// the rule was added ([report], from the administrator's PowerShell).
+  static Future<String> _windowsWhy(String report) async {
+    try {
+      final r = await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          _windowsLook,
+        ],
+        environment: {'FOLIO_EXE': Platform.resolvedExecutable},
+      );
+      final json = jsonDecode('${r.stdout}'.trim());
+      if (json is Map && windowsShieldsUp(json.cast<String, Object?>())) {
+        return windowsShieldsUpText;
+      }
+    } catch (_) {}
+    return windowsReportText(report);
+  }
+
+  /// What the person is told when Windows turns away all that comes in.
+  static const windowsShieldsUpText =
+      'Windows bu ağda gelen tüm bağlantıları engelliyor; izin verilen '
+      'uygulamalar da bağlanamaz. Windows Güvenliği › Güvenlik duvarı ve ağ '
+      'koruması › bağlı ağ › “Gelen tüm bağlantıları engeller” kutusunu '
+      'kapatın.';
+
+  /// [report], as the administrator's PowerShell wrote it ("tamam", or
+  /// "hata: …" and Windows' words), told to the person.
   @visibleForTesting
-  static String windowsOpen(String exe) {
+  static String windowsReportText(String report) {
+    if (report.isEmpty) {
+      return 'Yönetici onayından sonra Windows’tan yanıt gelmedi; kural '
+          'eklenemedi. Bir virüs programı güvenlik duvarını yönetiyorsa '
+          'Folio’ya orada izin verin.';
+    }
+    final said = report
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.startsWith('hata: '))
+        .map((l) => l.substring(6))
+        .toSet()
+        .join(' ');
+    if (said.isEmpty) {
+      return 'Kural eklendi ama Windows hâlâ engelliyor. Bir virüs programı '
+          'ya da kurumunuzun ayarları güvenlik duvarını yönetiyor olabilir.';
+    }
+    return 'Windows: $said';
+  }
+
+  /// The administrator's PowerShell for [exe]: Windows' own "engelle" rules
+  /// on Folio and Folio's earlier rule taken off (a block wins over any
+  /// allow), and Folio let in from the local subnet on every kind of
+  /// network. What it did written to [said]: "tamam", and "hata: …" for
+  /// what Windows refused.
+  @visibleForTesting
+  static String windowsOpen(String exe, {String? said}) {
     final path = exe.replaceAll("'", "''");
+    final name = windowsRule(exe);
     return [
       "\$exe = '$path'",
+      '\$errs = @()',
       'Get-NetFirewallApplicationFilter -All | Where-Object { \$_.Program -and '
           '([Environment]::ExpandEnvironmentVariables(\$_.Program) -ieq \$exe) } '
           '| Get-NetFirewallRule | Where-Object { [string]\$_.Direction -eq '
-          "'Inbound' -and [string]\$_.Action -eq 'Block' } "
-          '| Remove-NetFirewallRule',
-      "Remove-NetFirewallRule -DisplayName '$windowsRule' "
-          '-ErrorAction SilentlyContinue',
-      windowsRuleCommand(exe),
+          "'Inbound' -and ([string]\$_.Action -eq 'Block' -or "
+          "\$_.DisplayName -eq '$name') } "
+          '| Remove-NetFirewallRule -ErrorAction SilentlyContinue '
+          '-ErrorVariable +errs',
+      'try { ${windowsRuleCommand(exe)} -ErrorAction Stop | Out-Null; '
+          "\$done = 'tamam' } catch { \$errs += \$_ }",
+      if (said != null)
+        '@(\$done) + @(\$errs | ForEach-Object { \'hata: \' + '
+            '(\$_.Exception.Message -replace \'\\s+\', \' \') }) '
+            "| Set-Content -Encoding UTF8 -Path '${said.replaceAll("'", "''")}'",
     ].join('\n');
   }
 
   /// The one rule Folio adds on Windows.
   @visibleForTesting
   static String windowsRuleCommand(String exe) =>
-      "New-NetFirewallRule -DisplayName '$windowsRule' -Direction Inbound "
-      "-Action Allow -Program '${exe.replaceAll("'", "''")}' -Profile Any "
+      "New-NetFirewallRule -DisplayName '${windowsRule(exe)}' "
+      "-Direction Inbound -Action Allow "
+      "-Program '${exe.replaceAll("'", "''")}' -Profile Any "
       '-RemoteAddress LocalSubnet';
 
   /// Whether the Mac's application firewall keeps others out of Folio:

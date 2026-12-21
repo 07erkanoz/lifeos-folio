@@ -487,6 +487,18 @@ class _FirewallNoteState extends State<FirewallNote> {
               onPressed: _busy ? null : () => unawaited(_open()),
               child: Text(_busy ? 'Bekleniyor…' : 'İzin ver'),
             ),
+          if (_failed && OfficeFirewall.lastProblem != null) ...[
+            const SizedBox(height: 8),
+            SelectableText(
+              OfficeFirewall.lastProblem!,
+              key: const ValueKey('firewall-problem'),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: ink,
+              ),
+            ),
+          ],
           if (_failed) ...[
             const SizedBox(height: 8),
             Text(
