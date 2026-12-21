@@ -1,0 +1,8 @@
+{
+  "tr": "Windows'ta Senkron izni artık kalıcı: LifeOS Ofis ile Folio güvenlik duvarında ayrı izin alıyor, birinin \"İzin ver\"i ötekinin iznini silmiyor. Windows gelen tüm bağlantıları engelliyorsa ya da izni reddederse Folio nedenini ve ne yapılacağını söylüyor. Dosya sayfasında evrak listesi küçük ekranda ilk ekranda başlıyor: alçak pencerede başlık tek satır, telefonda taraflar başlıkta tek satır, özetler tek sıra.",
+  "en": "On Windows the Senkron permission now stays: LifeOS Ofis and Folio each get their own firewall rule, and one's \"Allow\" no longer removes the other's. When Windows blocks all incoming connections or refuses the rule, Folio says why and what to do. On the case page the document list now starts on the first screen of a small display: the heading is one line in a low window, and on a phone the parties take one line and the summaries one row.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.10.63: Windows güvenlik duvarında Ofis'in kendi izni var, Folio'nunkini silmiyor; dosya sayfası küçük ekranda evrakları yukarıda gösteriyor.",
+    "en": "LifeOS Ofis 1.8.10.63: Ofis has its own Windows firewall rule and no longer removes Folio's; the case page shows documents higher on small screens."
+  }
+}
