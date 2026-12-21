@@ -497,6 +497,34 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a low window starts the heading in its line, the list given '
+      'the room', (tester) async {
+    await pumpCase(tester, const Size(1366, 680));
+    expect(find.byKey(const ValueKey('case-header-folded')), findsOneWidget);
+    expect(find.byKey(const ValueKey('case-doc-b')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('case-header-details')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('case-header-folded')), findsNothing);
+    expect(find.byKey(const ValueKey('case-parties-strip')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('case-header-fold')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('case-header-folded')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('on a phone the sides are named in the heading and the '
+      'documents start on the first screen', (tester) async {
+    await pumpCase(tester, const Size(390, 844));
+    expect(find.byKey(const ValueKey('case-parties-strip')), findsOneWidget);
+    expect(find.text('BİZİM TARAF · 1'), findsNothing);
+    final tabs = find.byKey(const ValueKey('case-tab-documents'));
+    // Two cards for the sides and two rows of boxes kept them past 900.
+    expect(tester.getTopLeft(tabs).dy, lessThan(700));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('on a phone a document opens on a page of its own, the next '
       'one beside it', (tester) async {
     await pumpCase(tester, const Size(390, 844));

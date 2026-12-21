@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -211,15 +212,19 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
   /// laid out: a document asked for opens there, else on its own page.
   bool _splitNow = false;
 
-  /// The whole heading shown while a document is open beside the list:
-  /// asked for with "Ayrıntılar", or the list scrolled up. Kept from case
-  /// to case while Folio runs.
+  /// The whole heading shown while a document is open beside the list, or
+  /// in a low window: asked for with "Ayrıntılar" (the list scrolled up
+  /// shows it beside a document too). Kept from case to case while Folio
+  /// runs.
   static bool _detailsWanted = false;
   bool _scrolledUp = false;
 
   /// The list scrolled down with no document beside it: the heading
   /// folded to a line, to give the list the room; open again scrolled up.
   bool _scrolledDown = false;
+
+  /// The window is too low for the whole heading beside the list.
+  bool _short = false;
 
   bool _closePreview() {
     if (!mounted || !_previewShowing) return false;
@@ -639,12 +644,15 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
           // window and only the list scrolls.
           final split = _splitNow =
               box.maxWidth >= 1100 && box.maxHeight >= 520;
+          // A laptop's window: the whole heading would leave the list a
+          // row or two, so it starts in its line (Ayrıntılar opens it).
+          _short = box.maxHeight < 800;
           _previewShowing =
               split &&
               _previewOpen &&
               _tab == _Tab.documents &&
               _c.record != null;
-          if (split) return _splitPage(context, kase);
+          if (split) return _splitPage(context, kase, box.maxHeight);
           final pad = wide ? 28.0 : 12.0;
           return CustomScrollView(
             slivers: [
@@ -652,13 +660,13 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
                 padding: EdgeInsets.fromLTRB(pad, 16, pad, 0),
                 sliver: SliverList.list(
                   children: [
-                    _header(context, kase, wide),
+                    // The sides named in the heading, as on a wide page:
+                    // the documents come up the screen.
+                    _header(context, kase, wide, parties: true),
                     if (_c.busy != null || _c.error != null) ...[
                       const SizedBox(height: 8),
                       _status(context),
                     ],
-                    const SizedBox(height: 12),
-                    _partyCards(context, wide),
                     const SizedBox(height: 12),
                     _summaries(context, wide),
                     const SizedBox(height: 12),
@@ -706,86 +714,96 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
   /// in a line, and the tabs filling the rest; in Evraklar the list on the
   /// left, the document shown on the right (docs/design/
   /// evrak-onizleme-taslak.png).
-  Widget _splitPage(BuildContext context, PortalCase kase) => Padding(
-    padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // A document open beside the list: the heading in a line, the
-        // document given its room; the whole of it again when asked for
-        // or when the list is scrolled up, as the app's other pages do.
-        // Without a document beside the list, the heading folds as the
-        // list is scrolled down, to give it the room, and opens again as
-        // it is scrolled back up.
-        AnimatedSize(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child:
-              (_previewShowing
-                  ? !_detailsWanted && !_scrolledUp
-                  : _scrolledDown)
-              ? _foldedHeader(context, kase)
-              : _header(context, kase, true, facts: true),
-        ),
-        if (_c.busy != null || _c.error != null) ...[
-          const SizedBox(height: 8),
-          _status(context),
-        ],
-        const SizedBox(height: 10),
-        Expanded(
-          child: NotificationListener<ScrollUpdateNotification>(
-            onNotification: (n) {
-              if (n.metrics.axis != Axis.vertical) return false;
-              final delta = n.scrollDelta ?? 0;
-              final up = delta < -6 || n.metrics.pixels <= 0;
-              final down = delta > 6 && n.metrics.pixels > 0;
-              if (_previewShowing) {
-                if (up && !_scrolledUp) {
-                  setState(() => _scrolledUp = true);
-                } else if (down && _scrolledUp) {
-                  setState(() => _scrolledUp = false);
-                }
-                return false;
-              }
-              // Folded only where there is more than the heading's height
-              // to scroll: a short list would fold and unfold by turns.
-              if (down &&
-                  !_scrolledDown &&
-                  n.metrics.pixels > 40 &&
-                  n.metrics.maxScrollExtent > 220) {
-                setState(() => _scrolledDown = true);
-              } else if (up && _scrolledDown) {
-                setState(() => _scrolledDown = false);
-              }
-              return false;
-            },
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: _card(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _tabBar(context),
-                    Expanded(
-                      child: _tab == _Tab.documents && _c.record != null
-                          ? _documentsSplit(context)
-                          // A conversation fills the room it has.
-                          : _tab == _Tab.ai
-                          ? _aiTab()
-                          : SingleChildScrollView(
-                              child: _tabBody(context, true),
-                            ),
+  Widget _splitPage(BuildContext context, PortalCase kase, double height) =>
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // A document open beside the list: the heading in a line, the
+            // document given its room; the whole of it again when asked for
+            // or when the list is scrolled up, as the app's other pages do.
+            // Without a document beside the list, the heading folds as the
+            // list is scrolled down, to give it the room, and opens again as
+            // it is scrolled back up.
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child:
+                  (_previewShowing
+                      ? !_detailsWanted && !_scrolledUp
+                      : _scrolledDown || (_short && !_detailsWanted))
+                  ? _foldedHeader(context, kase)
+                  // Never more than the window less the list's least: a low
+                  // window scrolls the heading rather than lose the list.
+                  : ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: math.max(120, height - 300),
+                      ),
+                      child: SingleChildScrollView(
+                        child: _header(context, kase, true, facts: true),
+                      ),
                     ),
-                  ],
+            ),
+            if (_c.busy != null || _c.error != null) ...[
+              const SizedBox(height: 8),
+              _status(context),
+            ],
+            const SizedBox(height: 10),
+            Expanded(
+              child: NotificationListener<ScrollUpdateNotification>(
+                onNotification: (n) {
+                  if (n.metrics.axis != Axis.vertical) return false;
+                  final delta = n.scrollDelta ?? 0;
+                  final up = delta < -6 || n.metrics.pixels <= 0;
+                  final down = delta > 6 && n.metrics.pixels > 0;
+                  if (_previewShowing) {
+                    if (up && !_scrolledUp) {
+                      setState(() => _scrolledUp = true);
+                    } else if (down && _scrolledUp) {
+                      setState(() => _scrolledUp = false);
+                    }
+                    return false;
+                  }
+                  // Folded only where there is more than the heading's height
+                  // to scroll: a short list would fold and unfold by turns.
+                  if (down &&
+                      !_scrolledDown &&
+                      n.metrics.pixels > 40 &&
+                      n.metrics.maxScrollExtent > 220) {
+                    setState(() => _scrolledDown = true);
+                  } else if (up && _scrolledDown) {
+                    setState(() => _scrolledDown = false);
+                  }
+                  return false;
+                },
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: _card(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _tabBar(context),
+                        Expanded(
+                          child: _tab == _Tab.documents && _c.record != null
+                              ? _documentsSplit(context)
+                              // A conversation fills the room it has.
+                              : _tab == _Tab.ai
+                              ? _aiTab()
+                              : SingleChildScrollView(
+                                  child: _tabBody(context, true),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 
   /// The heading in a line, a document open beside the list: the case,
   /// its court and kind, the next hearing, and the way to the rest.
@@ -892,6 +910,7 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
                 _detailsWanted = true;
               } else {
                 _scrolledDown = false;
+                if (_short) _detailsWanted = true;
               }
             }),
             icon: const Icon(Icons.expand_more_rounded, size: 18),
@@ -1556,6 +1575,7 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
     PortalCase kase,
     bool wide, {
     bool facts = false,
+    bool parties = false,
   }) {
     final kind = CaseKind.of(kase);
     final record = _c.record;
@@ -1577,7 +1597,10 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
     final actions = [
       // The whole heading asked for beside an open document: back to its
       // line.
-      if (facts && _previewShowing && (_detailsWanted || _scrolledUp))
+      if (facts &&
+          (_previewShowing
+              ? _detailsWanted || _scrolledUp
+              : _short && _detailsWanted))
         TextButton.icon(
           key: const ValueKey('case-header-fold'),
           onPressed: () => setState(() {
@@ -1879,7 +1902,7 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
                     Wrap(spacing: 8, runSpacing: 8, children: actions),
                   ],
                 ),
-                if (facts) _partyStrip(context),
+                if (facts || parties) _partyStrip(context),
               ],
             )
           : Column(
@@ -1899,6 +1922,7 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
                 ),
                 const SizedBox(height: 10),
                 Wrap(spacing: 8, runSpacing: 8, children: actions),
+                if (parties) _partyStrip(context, narrow: true),
               ],
             ),
     );
@@ -2061,7 +2085,8 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
   /// The sides in the heading when the page has no room for their cards:
   /// whom the lawyer stands for and against whom, with their roles and
   /// counsel; the rest a tap away in Taraflar.
-  Widget _partyStrip(BuildContext context) {
+  /// [narrow]: a phone's heading, the sides one under the other.
+  Widget _partyStrip(BuildContext context, {bool narrow = false}) {
     final scheme = Theme.of(context).colorScheme;
     final lawyer = widget.lawyer.isNotEmpty
         ? widget.lawyer
@@ -2155,47 +2180,51 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
       );
     }
 
+    final client = [
+      if (widget.onOpenClient != null)
+        TextButton.icon(
+          key: const ValueKey('case-client-card'),
+          onPressed: () => widget.onOpenClient!(ours.first.name),
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+          ),
+          icon: const Icon(Icons.people_alt_outlined, size: 16),
+          label: const Text('Müvekkil kartı'),
+        ),
+    ];
+    final mine = side(
+      'MÜVEKKİL',
+      tone(const Color(0xFF157A52)),
+      ours,
+      counsel: false,
+    );
+    final theirs = side('KARŞI', tone(const Color(0xFFB7791F)), others);
     return Container(
       key: const ValueKey('case-parties-strip'),
-      margin: const EdgeInsets.only(top: 12, left: 54),
+      margin: EdgeInsets.only(top: 12, left: narrow ? 0 : 54),
       padding: const EdgeInsets.only(top: 10),
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: scheme.outlineVariant)),
       ),
       child: ours.isEmpty
           ? side('TARAFLAR', AgendaColors.muted, others)
+          : narrow
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [mine, ...client, const SizedBox(height: 4), theirs],
+            )
           : Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      side(
-                        'MÜVEKKİL',
-                        tone(const Color(0xFF157A52)),
-                        ours,
-                        counsel: false,
-                      ),
-                      if (widget.onOpenClient != null)
-                        TextButton.icon(
-                          key: const ValueKey('case-client-card'),
-                          onPressed: () =>
-                              widget.onOpenClient!(ours.first.name),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                          ),
-                          icon: const Icon(Icons.people_alt_outlined, size: 16),
-                          label: const Text('Müvekkil kartı'),
-                        ),
-                    ],
+                    children: [mine, ...client],
                   ),
                 ),
                 const SizedBox(width: 24),
-                Expanded(
-                  child: side('KARŞI', tone(const Color(0xFFB7791F)), others),
-                ),
+                Expanded(child: theirs),
               ],
             ),
     );
@@ -2226,172 +2255,6 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
         ),
       ],
     ),
-  );
-
-  Widget _partyCards(BuildContext context, bool wide) {
-    final parties = _c.record?.parties ?? const <UyapParty>[];
-    final lawyer = widget.lawyer.isNotEmpty
-        ? widget.lawyer
-        : UyapMobileApi.instance.session.value?.user ?? '';
-    final (ours, others) = splitParties(parties, lawyer, said: _said);
-    Widget person(UyapParty party, {required bool mine}) {
-      final name = titleName(party.name);
-      final institution = party.kind.toLowerCase().contains('kurum');
-      final initials = name
-          .split(RegExp(r'\s+'))
-          .where((w) => w.isNotEmpty)
-          .take(2)
-          .map((w) => w.substring(0, 1))
-          .join();
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: tone(const Color(0xFFEEF1F5)),
-                shape: BoxShape.circle,
-              ),
-              child: institution
-                  ? Icon(
-                      Icons.apartment_rounded,
-                      size: 16,
-                      color: tone(const Color(0xFF4B5465)),
-                    )
-                  : Text(
-                      initials,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: tone(const Color(0xFF4B5465)),
-                      ),
-                    ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    party.lawyer.trim().isEmpty
-                        ? 'vekili yok'
-                        : 'Vekil: ${titleName(party.lawyer.trim())}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: AgendaColors.muted),
-                  ),
-                ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: tone(const Color(0xFFEEF1F5)),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Text(
-                '${titleName(party.role)}${mine ? ' · müvekkil' : ''}',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: tone(const Color(0xFF4B5465)),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    Widget side(String title, Color top, List<UyapParty> list, bool mine) =>
-        _card(
-          // The side's colour as a band along the top, inside the rounded card:
-          // a border of two colours cannot be rounded.
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(11),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(height: 3, color: top),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 9, 16, 10),
-                  child: _sideBody(title, list, mine, person),
-                ),
-              ],
-            ),
-          ),
-        );
-    final mine = side(
-      ours.isEmpty ? 'TARAFLAR' : 'BİZİM TARAF',
-      tone(const Color(0xFF157A52)),
-      ours.isEmpty ? others : ours,
-      ours.isNotEmpty,
-    );
-    if (ours.isEmpty) return mine;
-    final theirs = side(
-      'KARŞI TARAF',
-      tone(const Color(0xFFE0A23B)),
-      others,
-      false,
-    );
-    return wide
-        ? IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: mine),
-                const SizedBox(width: 12),
-                Expanded(child: theirs),
-              ],
-            ),
-          )
-        : Column(children: [mine, const SizedBox(height: 12), theirs]);
-  }
-
-  Widget _sideBody(
-    String title,
-    List<UyapParty> list,
-    bool mine,
-    Widget Function(UyapParty party, {required bool mine}) person,
-  ) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(
-        '$title · ${list.length}',
-        style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w800,
-          letterSpacing: .8,
-          color: AgendaColors.muted,
-        ),
-      ),
-      const SizedBox(height: 4),
-      if (list.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(
-            'Taraf bilgisi UYAP’tan tazelenince gelir.',
-            style: TextStyle(fontSize: 12.5, color: AgendaColors.muted),
-          ),
-        ),
-      for (final party in list.take(4)) person(party, mine: mine),
-      if (list.length > 4)
-        Text(
-          '+${list.length - 4} taraf daha',
-          style: TextStyle(fontSize: 12, color: AgendaColors.muted),
-        ),
-    ],
   );
 
   /// The documents newest first, sorted once a record, not at each frame.
@@ -2599,27 +2462,22 @@ class _CaseDetailPageState extends State<CaseDetailPage> {
               ],
             ],
           )
-        // Two by two, as tall as their words: a set height cut them.
-        : Column(
-            children: [
-              for (var i = 0; i < boxes.length; i += 2) ...[
-                if (i > 0) const SizedBox(height: 10),
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(child: boxes[i]),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: i + 1 < boxes.length
-                            ? boxes[i + 1]
-                            : const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
+        // One row, as tall as their words, the third peeking in at the
+        // edge: two rows of them kept the documents below the screen.
+        : SingleChildScrollView(
+            key: const ValueKey('case-summaries'),
+            scrollDirection: Axis.horizontal,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, b) in boxes.indexed) ...[
+                    if (i > 0) const SizedBox(width: 10),
+                    SizedBox(width: 168, child: b),
+                  ],
+                ],
+              ),
+            ),
           );
   }
 
