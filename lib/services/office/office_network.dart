@@ -2001,8 +2001,9 @@ class OfficeNetwork extends ChangeNotifier {
         if (packed == null) {
           whole = false;
         } else {
-          if (await _ownCame(_unpack(packed), from, said, failed: failed))
+          if (await _ownCame(_unpack(packed), from, said, failed: failed)) {
             changed = true;
+          }
           await ch.send({
             't': 'senkron-ek',
             'tamam': true,
