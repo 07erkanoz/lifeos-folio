@@ -15,6 +15,24 @@ import 'package:evrak_convert/services/office/task_package.dart';
 import 'package:evrak_convert/services/security/secret_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// Known devices kept on a disk that is slow for the device [slow] names.
+class _Known extends KnownDevices {
+  _Known({required Future<File> Function() file})
+    : _at = file,
+      super(file: file);
+  final Future<File> Function() _at;
+  static String? slow;
+
+  @override
+  Future<void> remember(KnownDevice device) async {
+    final slow = _Known.slow;
+    if (slow != null && (await _at()).path.contains(slow)) {
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+    }
+    await super.remember(device);
+  }
+}
+
 class _Store extends SecretStore {
   final kept = <String, Map<String, Object?>>{};
   @override
@@ -36,7 +54,7 @@ void main() {
   Future<OfficeNetwork> folio(String name, String device) async {
     final net = OfficeNetwork(
       settings: () async => File('${dir.path}/$device/buro.json'),
-      known: KnownDevices(file: () async => File('${dir.path}/$device/k.json')),
+      known: _Known(file: () async => File('${dir.path}/$device/k.json')),
       ledger: OfficeLedger(
         file: () async => File('${dir.path}/$device/d.json'),
       ),
@@ -288,6 +306,29 @@ void main() {
     expect(offer.state, TransferState.failed);
     expect(offer.reason, contains('yazılamadı'));
     expect(t.state, TransferState.failed);
+  });
+
+  test('the person\'s key reaches a device still writing down whom it came '
+      'to know', () async {
+    final one = await folio('Av. Deniz Yılmaz', 'bir4');
+    final two = await folio('Av. Deniz Yılmaz', 'iki4');
+    // The one that is given the key is slow at its disk.
+    final taker = one.self!.userId.compareTo(two.self!.userId) < 0
+        ? 'iki4'
+        : 'bir4';
+    _Known.slow = '/$taker/';
+    addTearDown(() => _Known.slow = null);
+    one.seenForTesting(two.self!);
+    two.seenForTesting(one.self!);
+    final asking = one.pair(two.self!)!;
+    await until(() => two.incoming.value?.code != null && asking.code != null);
+    final answering = two.incoming.value!;
+    answering.confirm();
+    asking.confirm();
+    await until(() => asking.keyed != null && answering.keyed != null);
+    expect(asking.keyed, isTrue);
+    expect(answering.keyed, isTrue);
+    expect(one.self!.userId, two.self!.userId);
   });
 
   test('a part that could not be taken is not said to be alike', () async {

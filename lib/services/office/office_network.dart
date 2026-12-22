@@ -3059,7 +3059,7 @@ class OfficeNetwork extends ChangeNotifier {
         : identity.userId.compareTo(other.userId) < 0;
     if (!keep) {
       // Given by the other: told once it came, or did not.
-      for (var i = 0; i < 100; i++) {
+      for (var i = 0; i < 150; i++) {
         if (_identity?.userId == other.userId) {
           pairing.markKeyed(true);
           return;
@@ -3069,12 +3069,32 @@ class OfficeNetwork extends ChangeNotifier {
       pairing.markKeyed(false);
       return;
     }
+    // The other may still be writing down whom it came to know, and turns
+    // the key away till then: given again, not once.
     var ok = false;
+    final until = DateTime.now().add(const Duration(seconds: 20));
+    for (var i = 1; !ok; i++) {
+      ok = await _giveKey(identity, other);
+      if (ok ||
+          !identical(_identity, identity) ||
+          DateTime.now().isAfter(until)) {
+        break;
+      }
+      await Future<void>.delayed(
+        Duration(milliseconds: i < 5 ? 300 * i : 1500),
+      );
+    }
+    pairing.markKeyed(ok);
+  }
+
+  /// This person's key given to [other], their own device just known: true
+  /// once it says it kept it.
+  Future<bool> _giveKey(OfficeIdentity identity, OfficePeer other) async {
     try {
       final seen = _peers[other.deviceId] ?? other;
       final host = seen.host;
       final trusted = await _trusted(other.deviceId);
-      if (host == null || seen.port == 0 || trusted == null) return;
+      if (host == null || seen.port == 0 || trusted == null) return false;
       final ch = await OfficeChannel.open(
         identity: identity,
         peer: trusted,
@@ -3087,8 +3107,8 @@ class OfficeNetwork extends ChangeNotifier {
           't': 'kullanici',
           'tohum': base64Encode(await identity.userSeed()),
         });
-        final back = await said.within(const Duration(seconds: 15));
-        if (back?['t'] != 'kullanici-tamam') return;
+        final back = await said.within(const Duration(seconds: 10));
+        if (back?['t'] != 'kullanici-tamam') return false;
         // Counted as this person's only once it took the key.
         await _knownNow(
           KnownDevice(
@@ -3102,13 +3122,12 @@ class OfficeNetwork extends ChangeNotifier {
             code: trusted.code,
           ),
         );
-        ok = true;
+        return true;
       } finally {
         await ch.close();
       }
     } catch (_) {
-    } finally {
-      pairing.markKeyed(ok);
+      return false;
     }
   }
 
@@ -3116,9 +3135,11 @@ class OfficeNetwork extends ChangeNotifier {
   Future<bool> _adopt(OfficeChannel ch, Object? seed) async {
     final identity = _identity, self = _self;
     if (identity == null || self == null || seed is! String) return false;
-    if (!_ownConsent.remove(ch.peer.deviceId)) return false;
     final bytes = base64Decode(seed);
     if (bytes.length != 32) return false;
+    // Taken already, and the word that it was did not reach the giver.
+    if (listEquals(bytes, await identity.userSeed())) return true;
+    if (!_ownConsent.remove(ch.peer.deviceId)) return false;
     final next = await identity.adoptUser(bytes);
     // Not kept where this device's keys are kept: not taken, the other
     // told nothing was. With no keyring at all, keys are this run's alike.
@@ -4813,10 +4834,16 @@ class OwnPart {
 /// [within] a time counted from when it is asked, given up after.
 class _Next {
   _Next(Stream<Map<String, Object?>> messages) {
-    _sub = messages.listen((m) {
-      if (!_got.isCompleted) _got.complete(m);
-      cancel();
-    });
+    _sub = messages.listen(
+      (m) {
+        if (!_got.isCompleted) _got.complete(m);
+        cancel();
+      },
+      onDone: () {
+        // Shut with nothing said: known now, not after the whole wait.
+        if (!_got.isCompleted) _got.complete(null);
+      },
+    );
   }
 
   /// One that never comes.
@@ -4824,7 +4851,7 @@ class _Next {
     _sub = null;
   }
 
-  final _got = Completer<Map<String, Object?>>();
+  final _got = Completer<Map<String, Object?>?>();
   StreamSubscription<Map<String, Object?>>? _sub;
 
   void cancel() => unawaited(_sub?.cancel());
@@ -4833,11 +4860,8 @@ class _Next {
   /// never comes.
   Future<Map<String, Object?>?> within(Duration time) => _sub == null
       ? Future.value(null)
-      : _got.future
-            .timeout(time)
-            .then<Map<String, Object?>?>((m) => m)
-            .catchError((Object _) {
-              cancel();
-              return null;
-            });
+      : _got.future.timeout(time).catchError((Object _) {
+          cancel();
+          return null;
+        });
 }
