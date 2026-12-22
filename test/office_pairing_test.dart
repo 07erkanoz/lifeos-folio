@@ -15,6 +15,8 @@ import 'package:evrak_convert/ui/office/office_pairing_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/clear.dart';
+
 class _Store extends SecretStore {
   final kept = <String, Map<String, Object?>>{};
   @override
@@ -64,7 +66,7 @@ void main() {
     a = await folio('Av. Deniz Kaya', 'deniz-pc');
     b = await folio('Av. Mert Yıldız', 'mert-pc');
   });
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() => clear(dir));
 
   test(
     'the same code on both screens, both say so: each knows the other',

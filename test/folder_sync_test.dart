@@ -11,10 +11,12 @@ import 'package:evrak_convert/services/security/secret_store.dart';
 import 'package:evrak_convert/services/sync/folder_sync.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/clear.dart';
+
 void main() {
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('folio_folders_'));
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() => clear(dir));
 
   Future<OfficeNetwork> folio(String device) async {
     final net = OfficeNetwork(
@@ -70,6 +72,7 @@ void main() {
       );
       phone.incoming.value!.confirm();
       asking.confirm();
+      await until(() => asking.keyed != null, 'anahtar verildi');
       await until(() => pc.self!.userId == phone.self!.userId, 'aynı kişi');
       pc.seenForTesting(phone.self!);
       phone.seenForTesting(pc.self!);
@@ -202,6 +205,7 @@ void main() {
       );
       other.incoming.value!.confirm();
       asking.confirm();
+      await until(() => asking.keyed != null, 'anahtar verildi');
       await until(() => pc.self!.userId == other.self!.userId, 'aynı kişi');
       near(pc, other);
     }

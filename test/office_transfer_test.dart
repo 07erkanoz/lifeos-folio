@@ -32,6 +32,8 @@ import 'package:evrak_convert/services/uyap/uyap_mobile_api.dart';
 import 'package:evrak_convert/services/uyap/uyap_web_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/clear.dart';
+
 class _Store extends SecretStore {
   final kept = <String, Map<String, Object?>>{};
   @override
@@ -104,7 +106,7 @@ void main() {
     );
     a.seenForTesting(b.self!);
   });
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() => clear(dir));
 
   test('files go in pieces, sealed, and come whole', () async {
     // Larger than the window of pieces, and an empty one.
@@ -1111,7 +1113,7 @@ void main() {
       });
       final phoneHas = _Sessions({});
       final dir2 = Directory.systemTemp.createTempSync('folio_own_');
-      addTearDown(() => dir2.deleteSync(recursive: true));
+      addTearDown(() => clear(dir2));
       OwnSync own(OfficeNetwork net, _Sessions s, String name, bool isPhone) =>
           OwnSync(
             network: net,
@@ -1216,7 +1218,7 @@ void main() {
       ]),
     );
     final dir2 = Directory.systemTemp.createTempSync('folio_own_');
-    addTearDown(() => dir2.deleteSync(recursive: true));
+    addTearDown(() => clear(dir2));
     final onPc = OwnSync(
       network: pc,
       database: () async => pcDb,

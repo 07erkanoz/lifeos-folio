@@ -16,6 +16,8 @@ import 'package:evrak_convert/services/sync/sync_generation.dart';
 import 'package:evrak_convert/services/sync/sync_migration.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/clear.dart';
+
 class _Store extends SecretStore {
   final kept = <String, Map<String, Object?>>{};
   @override
@@ -190,7 +192,7 @@ void main() {
   group('the generation (R2)', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('folio_nesil_'));
-    tearDown(() => dir.deleteSync(recursive: true));
+    tearDown(() => clear(dir));
 
     test('a database put back from a backup taken while Folio ran writes '
         'after every version made before it', () async {
@@ -320,7 +322,7 @@ void main() {
   group('the migration (R0)', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('folio_goc_'));
-    tearDown(() => dir.deleteSync(recursive: true));
+    tearDown(() => clear(dir));
 
     test('each step once, in order, after a copy is put aside; run again it '
         'does nothing', () {
@@ -423,7 +425,7 @@ void main() {
 
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('folio_yetenek_'));
-    tearDown(() => dir.deleteSync(recursive: true));
+    tearDown(() => clear(dir));
 
     Future<void> until(bool Function() done) async {
       for (var i = 0; i < 1500 && !done(); i++) {

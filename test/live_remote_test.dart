@@ -26,6 +26,7 @@ import 'package:flutter_quill/quill_delta.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../tool/canli_relay/relay.dart';
+import 'support/clear.dart';
 
 void main() {
   late RelayServer relay;
@@ -44,7 +45,7 @@ void main() {
   tearDown(() async {
     await relay.close();
     LiveRelay.server = server;
-    dir.deleteSync(recursive: true);
+    await clear(dir);
   });
 
   OfficeNetwork network() => OfficeNetwork(

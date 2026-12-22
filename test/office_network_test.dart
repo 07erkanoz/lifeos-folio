@@ -8,6 +8,8 @@ import 'package:evrak_convert/ui/office/office_network_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/clear.dart';
+
 /// A safe store in memory; or one that keeps nothing, as a Linux without a
 /// keyring does.
 class _Store extends SecretStore {
@@ -139,7 +141,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final dir = Directory.systemTemp.createTempSync('folio_office_');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => clear(dir));
     final net = OfficeNetwork(settings: () async => File('${dir.path}/b.json'));
     await tester.pumpWidget(
       MaterialApp(
@@ -170,7 +172,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final dir = Directory.systemTemp.createTempSync('folio_office_');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => clear(dir));
     final net = OfficeNetwork(settings: () async => File('${dir.path}/b.json'));
     net.seenForTesting(
       peer('p3', ''),
@@ -193,7 +195,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final dir = Directory.systemTemp.createTempSync('folio_office_');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => clear(dir));
     final net = OfficeNetwork(settings: () async => File('${dir.path}/b.json'));
     net.seenForTesting(
       peer('p3', 'Av. Deniz Kaya Yılmazoğulları'),

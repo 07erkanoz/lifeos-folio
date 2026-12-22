@@ -9,12 +9,14 @@ import 'package:evrak_convert/services/sync/uyap_documents_sync.dart';
 import 'package:evrak_convert/services/uyap/uyap_case_store.dart';
 import 'package:evrak_convert/services/uyap/uyap_web_service.dart';
 
+import 'support/clear.dart';
+
 const _court = 'Antalya 3. Asliye Hukuk Mahkemesi';
 
 void main() {
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('folio-docs-sync-'));
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() => clear(dir));
 
   Future<UyapCaseStore> storeOf(String name) async {
     final store = UyapCaseStore(

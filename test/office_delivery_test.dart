@@ -15,6 +15,8 @@ import 'package:evrak_convert/services/office/task_package.dart';
 import 'package:evrak_convert/services/security/secret_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/clear.dart';
+
 /// Known devices kept on a disk that is slow for the device [slow] names.
 class _Known extends KnownDevices {
   _Known({required Future<File> Function() file})
@@ -106,7 +108,7 @@ void main() {
     );
     a.seenForTesting(b.self!);
   });
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() => clear(dir));
 
   Future<void> office() async {
     b.seenForTesting(a.self!);
@@ -155,6 +157,9 @@ void main() {
     final talk = (await a.privateChat(b.self!.deviceId))!;
     await a.post(talk, text: 'ilk');
     await until(() => b.chats.of(talk.id)?.messages.length == 1);
+    // Its sending done, else what is written next would go with it.
+    await until(() => a.chats.pending.isEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 800));
     a.lostForTesting(b.self!.deviceId);
     b.lostForTesting(a.self!.deviceId);
     for (var i = 0; i < 25; i++) {

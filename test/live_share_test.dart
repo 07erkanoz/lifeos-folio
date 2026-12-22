@@ -22,11 +22,13 @@ import 'package:evrak_convert/ui/live/live_share_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/clear.dart';
+
 void main() {
   late Directory dir;
   final identities = <OfficeNetwork, OfficeIdentity>{};
   setUp(() => dir = Directory.systemTemp.createTempSync('folio_live_'));
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() => clear(dir));
 
   Future<OfficeNetwork> folio(
     String device, {

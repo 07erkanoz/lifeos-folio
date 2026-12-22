@@ -20,6 +20,7 @@ import 'package:flutter_quill/quill_delta.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../tool/canli_relay/relay.dart';
+import 'support/clear.dart';
 
 class _Store extends SecretStore {
   final kept = <String, Map<String, Object?>>{};
@@ -49,7 +50,7 @@ void main() {
   tearDown(() async {
     await relay.close();
     LiveRelay.server = server;
-    dir.deleteSync(recursive: true);
+    await clear(dir);
   });
 
   Future<void> until(bool Function() done, [String? what]) async {
