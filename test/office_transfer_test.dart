@@ -884,6 +884,7 @@ void main() {
         expect(asking.mine, isTrue);
         y.incoming.value!.confirm();
         asking.confirm();
+        await until(() => asking.keyed != null);
         await until(() => x.self!.userId == y.self!.userId);
       }
 
@@ -1014,6 +1015,7 @@ void main() {
     );
     phone.incoming.value!.confirm();
     asking.confirm();
+    await until(() => asking.keyed != null);
     await until(() => laptop.self!.userId == phone.self!.userId);
     final pcDb = PortalDatabase.memory(), phoneDb = PortalDatabase.memory();
     addTearDown(pcDb.dispose);
@@ -1100,6 +1102,7 @@ void main() {
       );
       phone.incoming.value!.confirm();
       asking.confirm();
+      await until(() => asking.keyed != null);
       await until(() => pc.self!.userId == phone.self!.userId);
       pc.seenForTesting(phone.self!);
       phone.seenForTesting(pc.self!);
@@ -1156,6 +1159,7 @@ void main() {
     );
     phone.incoming.value!.confirm();
     asking.confirm();
+    await until(() => asking.keyed != null);
     await until(() => pc.self!.userId == phone.self!.userId);
     pc.seenForTesting(phone.self!);
     phone.seenForTesting(pc.self!);

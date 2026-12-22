@@ -79,25 +79,30 @@ class UpdateCheck {
   /// Looks once. Quiet on every failure: no network, nothing published yet,
   /// a manifest that does not verify. None of those is the reader's concern.
   Future<UpdateManifest?> check() async {
-    final platform = _platform;
-    if (platform == null) return null;
     try {
-      final text = await _fetch(UpdateManifest.addressFor(platform));
-      if (text == null) return null;
-      final manifest = await UpdateManifest.verify(
-        text,
-        platform: platform,
-        key: _key,
-      );
-      final newer = manifest.build > await _currentBuild();
-      // Put off, never refused: a newer release is offered at every check.
-      available.value = newer ? manifest : null;
-      ready.value = available.value;
-      return available.value;
+      return await look();
     } catch (e) {
       debugPrint('Güncelleme denetimi: $e');
       return null;
     }
+  }
+
+  /// Looks once, for one who asked: null when this is the newest, and an
+  /// error when that could not be learned.
+  Future<UpdateManifest?> look() async {
+    final platform = _platform;
+    if (platform == null) return null;
+    final text = await _fetch(UpdateManifest.addressFor(platform));
+    if (text == null) return null;
+    final manifest = await UpdateManifest.verify(
+      text,
+      platform: platform,
+      key: _key,
+    );
+    final newer = manifest.build > await _currentBuild();
+    // Put off, never refused: a newer release is offered at every check.
+    available.value = newer ? manifest : null;
+    return ready.value = available.value;
   }
 
   /// Puts the card away until the next check; the settings keep it.

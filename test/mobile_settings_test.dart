@@ -1,4 +1,5 @@
 import 'package:evrak_convert/services/editor/lawyer_profile.dart';
+import 'package:evrak_convert/services/platform/phone_document_save.dart';
 import 'package:evrak_convert/services/search/library_controller.dart';
 import 'package:evrak_convert/services/uyap/uyap_mobile_api.dart';
 import 'package:evrak_convert/ui/mobile/lawyer_profile_page.dart';
@@ -34,6 +35,28 @@ void main() {
     expect(filled.phone, '0532 000 00 00');
     expect(filled.email, 'deniz@ornek.av.tr');
     expect(filled.address, 'Muratpaşa');
+  });
+
+  testWidgets('on Android the documents and the save folder are two '
+      'sections, their titles in Turkish capitals', (tester) async {
+    tester.view.physicalSize = const Size(390, 9000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    PhoneSaveFolder.availableForTest = true;
+    addTearDown(() => PhoneSaveFolder.availableForTest = null);
+    final library = LibraryController(watchFolders: false);
+    addTearDown(library.dispose);
+    final appearance = ThemeController();
+    addTearDown(appearance.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsPage(library: library, appearance: appearance),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('BELGELER VE ARŞİV'), findsOne);
+    expect(find.text('KAYIT KLASÖRÜ'), findsOne);
   });
 
   for (final size in const [Size(360, 760), Size(390, 844)]) {

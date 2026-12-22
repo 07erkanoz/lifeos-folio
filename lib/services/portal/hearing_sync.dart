@@ -146,11 +146,18 @@ Future<HearingSyncResult> syncHearings(
   final found = <String, PortalHearing>{};
   final cases = <String, PortalCase>{};
   final errors = <String>[];
+  // Rows that could not be read: a hearing of theirs is not taken for one
+  // UYAP lists no more.
+  final unread = <String>{};
   for (final (start, end) in hearingWindows(from, to, days: windowDays)) {
     try {
       for (final row in await query(start, end)) {
         final one = parseHearing(row, channel, asked);
-        if (one != null) found[one.key] = found[one.key]?.merge(one) ?? one;
+        if (one != null) {
+          found[one.key] = found[one.key]?.merge(one) ?? one;
+        } else {
+          unread.add('${row['dosyaNo'] ?? ''}'.split(' - ').first.trim());
+        }
         final kase = caseOfHearing(row, channel, asked);
         if (kase != null) {
           cases[kase.key] = cases[kase.key]?.merge(kase) ?? kase;
@@ -168,7 +175,9 @@ Future<HearingSyncResult> syncHearings(
     from,
     DateTime(to.year, to.month, to.day + 1),
     found.values.toList(),
-    complete: complete,
+    // One that does not even say whose it is may be any of them.
+    complete: complete && !unread.contains(''),
+    unread: unread,
   );
   return HearingSyncResult(found.length, complete, errors);
 }

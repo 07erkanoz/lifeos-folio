@@ -244,13 +244,13 @@ class Chat {
     ChatKind.broadcast => name.isEmpty ? 'Büro duyuruları' : name,
   };
 
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> toJson({Iterable<ChatMessage>? part}) => {
     'id': id,
     'tur': kind.name,
     'kim': by,
     'ad': name,
     'uyeler': members,
-    'mesajlar': [for (final m in messages) m.toJson()],
+    'mesajlar': [for (final m in part ?? messages) m.toJson()],
   };
 
   static Chat? fromJson(Object? j) {
@@ -281,6 +281,25 @@ class Chat {
   static String newId() => _newId();
 }
 
+/// Of [messages], the newest that go in one message to another device: a
+/// long talk whole would be longer than a line may be (OfficeLink.maxLine)
+/// and nothing of it would come. At least one.
+List<ChatMessage> chatPage(Iterable<ChatMessage> messages, {int? limit}) {
+  final newest = messages.toList()..sort((a, b) => b.at.compareTo(a.at));
+  final out = <ChatMessage>[];
+  var size = 0;
+  for (final m in newest) {
+    size += utf8.encode(jsonEncode(m.toJson())).length + 1;
+    if (out.isNotEmpty && size > (limit ?? chatPageBytes)) break;
+    out.add(m);
+  }
+  return out.reversed.toList();
+}
+
+/// See [chatPage]; under half of what a line holds once sealed, the rest
+/// for the ids the talk's messages are asked after by.
+int chatPageBytes = 320 * 1024;
+
 /// The talks this device is in, and where their files came to.
 class OfficeChats {
   OfficeChats({Future<File> Function()? file}) : _file = file ?? _default;
@@ -298,8 +317,13 @@ class OfficeChats {
   /// message id → device ids.
   final _pending = <String, Set<String>>{};
 
-  /// Last read message time per talk, for the unread counts.
+  /// Last read message time per talk, as older Folios counted the unread.
   final _read = <String, DateTime>{};
+
+  /// Talk → the messages of others that came and were not seen yet. Not by
+  /// their times: one written before the last read and come after it (its
+  /// writer was away, or their clock is behind) is unread all the same.
+  final _fresh = <String, Set<String>>{};
   bool _loaded = false;
 
   List<Chat> get all => _chats.values.toList()
@@ -313,14 +337,10 @@ class OfficeChats {
   Map<String, Set<String>> get pending => _pending;
 
   int unread(Chat c, String me) {
-    final seen = _read[c.id];
+    final fresh = _fresh[c.id];
+    if (fresh == null || fresh.isEmpty) return 0;
     return c.messages
-        .where(
-          (m) =>
-              !m.isCorrection &&
-              m.by != me &&
-              (seen == null || m.at.isAfter(seen)),
-        )
+        .where((m) => !m.isCorrection && m.by != me && fresh.contains(m.id))
         .length;
   }
 
@@ -331,6 +351,7 @@ class OfficeChats {
     final last = c.last;
     if (last == null) return;
     _read[c.id] = last.at;
+    _fresh.remove(c.id);
     await _save();
   }
 
@@ -356,6 +377,21 @@ class OfficeChats {
         final at = DateTime.tryParse('$v');
         if (at != null) _read['$k'] = at;
       });
+      final fresh = j['okunmamis'];
+      if (fresh is Map) {
+        fresh.forEach(
+          (k, v) => _fresh['$k'] = {for (final m in v as List) '$m'},
+        );
+      } else {
+        // Kept by an older Folio: what it counted unread, once.
+        for (final c in _chats.values) {
+          final seen = _read[c.id];
+          _fresh[c.id] = {
+            for (final m in c.messages)
+              if (seen == null || m.at.isAfter(seen)) m.id,
+          };
+        }
+      }
     } catch (_) {}
   }
 
@@ -375,6 +411,7 @@ class OfficeChats {
         'okundu': {
           for (final e in _read.entries) e.key: e.value.toIso8601String(),
         },
+        'okunmamis': {for (final e in _fresh.entries) e.key: e.value.toList()},
       }),
       flush: true,
     );
@@ -484,6 +521,7 @@ class OfficeChats {
       for (final m in theirs.messages.where(allowed)) {
         if (await real(m)) kept.messages.add(m);
       }
+      _fresh[kept.id] = {for (final m in kept.messages) m.id};
       await put(kept);
       kept.messages.forEach(added ?? (_) {});
       return true;
@@ -493,6 +531,7 @@ class OfficeChats {
     for (final m in theirs.messages) {
       if (seen.contains(m.id) || !allowed(m) || !await real(m)) continue;
       mine.messages.add(m);
+      (_fresh[mine.id] ??= {}).add(m.id);
       added?.call(m);
       changed = true;
     }

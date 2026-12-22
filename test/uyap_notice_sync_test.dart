@@ -18,8 +18,12 @@ void main() {
   final asked = <String>[];
   var rows = <Map<String, Object?>>[];
 
+  // The pages after the first, by the message they are asked after.
+  final older = <String, List<Map<String, Object?>>>{};
+
   setUp(() async {
     asked.clear();
+    older.clear();
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((r) async {
       await utf8.decoder.bind(r).join();
@@ -33,7 +37,7 @@ void main() {
       } else if (path == 'mobile/bildirim/bildirimlerim/null') {
         answer = {'bildirimler': rows};
       } else if (path.startsWith('mobile/bildirim/bildirimlerim/')) {
-        answer = {'bildirimler': const []};
+        answer = {'bildirimler': older[path.split('/').last] ?? const []};
       } else if (path.startsWith('mobile/bildirim/bildirimmesaj/')) {
         final id = path.split('/').last;
         answer = {
@@ -111,6 +115,26 @@ void main() {
     asked.clear();
     await sync.syncNotices();
     expect(asked, isEmpty);
+  });
+
+  test('after a long time away every page is read, back to one that is '
+      'known', () async {
+    rows = [row('eski', 'Gerekçeli Karar', now(9000))];
+    await sync.syncNotices(force: true);
+    // Five pages of two, then the known one.
+    rows = [
+      row('p0a', 'Evrak Eklendi', now(1)),
+      row('p0b', 'Evrak Eklendi', now(2)),
+    ];
+    for (var i = 1; i < 5; i++) {
+      older['msg-p${i - 1}b'] = [
+        row('p${i}a', 'Evrak Eklendi', now(i * 10)),
+        row('p${i}b', 'Evrak Eklendi', now(i * 10 + 1)),
+      ];
+    }
+    older['msg-p4b'] = [row('eski', 'Gerekçeli Karar', now(9000))];
+    await sync.syncNotices(force: true);
+    expect(db.uyapNoticeRows(), hasLength(11));
   });
 
   test('read is Folio’s own: UYAP is not told', () async {

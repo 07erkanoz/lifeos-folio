@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../services/legal/citation.dart' show upperTr;
 import '../tools/interest_page.dart';
 import '../../services/clients/client.dart';
 import '../../services/hat/hat_bridge.dart';
@@ -1059,8 +1060,7 @@ class _ClientLine extends StatelessWidget {
                                 '${g!.open} açık',
                               if ((entry.client?.group ?? '').isNotEmpty)
                                 entry.client!.group,
-                              if (entry.client?.hatOff ?? false)
-                                "Hat'ta gizli",
+                              if (entry.client?.hatOff ?? false) "Hat'ta gizli",
                             ].join(' · '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1125,7 +1125,7 @@ class ClientInitials extends StatelessWidget {
   Widget build(BuildContext context) {
     final letters = [
       for (final w in name.trim().split(RegExp(r'\s+')).take(2))
-        if (w.isNotEmpty) w.characters.first.toUpperCase(),
+        if (w.isNotEmpty) upperTr(w.characters.first),
     ].join();
     return Container(
       width: size,
@@ -4487,17 +4487,17 @@ class _ContactDialogState extends State<_ContactDialog> {
             ),
             // Only where Hat (the dialer) is on this phone.
             if (HatBridge.here || !_hat)
-            SwitchListTile(
-              key: const ValueKey('contact-hat'),
-              contentPadding: EdgeInsets.zero,
-              value: _hat,
-              onChanged: (v) => setState(() => _hat = v),
-              title: const Text("Arayınca Hat'ta göster"),
-              subtitle: const Text(
-                'Bu müvekkil aradığında Hat dosyaları, duruşmaları, süreleri '
-                've yapılacak işleri gösterir. Gizli notlar hiç gitmez.',
+              SwitchListTile(
+                key: const ValueKey('contact-hat'),
+                contentPadding: EdgeInsets.zero,
+                value: _hat,
+                onChanged: (v) => setState(() => _hat = v),
+                title: const Text("Arayınca Hat'ta göster"),
+                subtitle: const Text(
+                  'Bu müvekkil aradığında Hat dosyaları, duruşmaları, süreleri '
+                  've yapılacak işleri gösterir. Gizli notlar hiç gitmez.',
+                ),
               ),
-            ),
             Text(
               'Bilgiler alan alan eşitlenir: bir cihazda telefonu, ötekinde '
               'adresi değiştirirseniz ikisi de korunur.',

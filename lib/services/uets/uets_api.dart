@@ -481,6 +481,7 @@ class UetsApi {
   static const maxDownloadBytes = 200 * 1024 * 1024;
 
   Future<Uint8List> _bytes(String path) async {
+    final token = _token;
     final request = await _request('GET', path, null, authorized: true);
     final response = await request.close().timeout(const Duration(seconds: 90));
     _keepCookies(response);
@@ -506,6 +507,7 @@ class UetsApi {
       _refuse(
         response.statusCode,
         utf8.decode(bytes.toBytes(), allowMalformed: true),
+        token: token,
       );
     }
     return bytes.toBytes();
@@ -517,17 +519,20 @@ class UetsApi {
     Map<String, Object?>? body, {
     bool authorized = true,
   }) async {
+    final token = _token;
     final answer = await _sendRaw(method, path, body, authorized: authorized);
     if (answer.code != 200 && answer.code != 201) {
-      _refuse(answer.code, answer.body);
+      _refuse(answer.code, answer.body, token: token);
     }
     return _json(answer.body);
   }
 
-  Never _refuse(int code, String body) {
+  /// [token]: the one it was asked with. A refusal of one asked before a
+  /// new login does not end the new session.
+  Never _refuse(int code, String body, {required String? token}) {
     // 401 (602): the session is over; 403 (603): alive, but not allowed.
     if (code == 401) {
-      logout();
+      if (token == _token) logout();
       throw StateError('UETS oturumu sona erdi. Yeniden bağlanın.');
     }
     if (code == 403 || code == 404) {

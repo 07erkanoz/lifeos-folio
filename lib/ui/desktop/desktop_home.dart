@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../../services/legal/citation.dart' show upperTr;
 import '../../models/evrak_file.dart';
 import '../../services/portal/portal_channel.dart';
 import '../../services/portal/portal_database.dart';
@@ -1710,7 +1711,7 @@ class _DesktopHomeState extends State<DesktopHome> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _kicker(
-            'BUGÜN · ${now.day} ${_months[now.month - 1].toUpperCase()}',
+            'BUGÜN · ${now.day} ${upperTr(_months[now.month - 1])}',
             link: 'Ajanda',
             onLink: widget.onAgenda,
             key: const ValueKey('home-agenda'),

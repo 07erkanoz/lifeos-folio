@@ -246,6 +246,14 @@ extension PortalClients on PortalDatabase {
         !r.locked) {
       r = r.copyWith(locked: true);
     }
+    // Written after the one kept, whatever this device's clock says: one
+    // that came from a device whose clock is ahead would else win over the
+    // change made of it here, everywhere.
+    if (kept != null && !r.updated.isAfter(kept.updated)) {
+      r = r.copyWith(
+        updated: kept.updated.add(const Duration(milliseconds: 1)),
+      );
+    }
     _putRecord(r);
     if (r.kind == ClientRecordKind.enforcement) rebuildLedger(r.id);
     _notifyChanged();

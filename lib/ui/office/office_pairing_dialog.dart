@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'qr_pairing.dart' show notKeyed;
 import '../../services/office/office_pairing.dart';
 import '../agenda/agenda_page.dart' show AgendaColors;
 
@@ -97,6 +98,10 @@ class OfficePairingDialog extends StatelessWidget {
                 style: TextStyle(fontSize: 12.5, color: AgendaColors.muted),
               ),
           ],
+        ),
+        PairingState.done when pairing.keyed == false => Text(
+          notKeyed,
+          style: TextStyle(color: scheme.error),
         ),
         PairingState.done => Row(
           children: [

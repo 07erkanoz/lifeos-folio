@@ -916,6 +916,11 @@ class LiveShareHost {
         code: guest != null ? code : null,
       ),
     ];
+    if (office) {
+      _members.add(deviceId);
+    } else {
+      _members.remove(deviceId);
+    }
     var tried = await _net.openStream(
       deviceId,
       liveKind,
@@ -1008,6 +1013,9 @@ class LiveShareHost {
       }
     });
   }
+
+  /// Those shown it as members of the office: no more once they are not.
+  final _members = <String>{};
 
   /// Those shown it from another office, over the relay (live_remote.dart).
   final _remote = <String>{};
@@ -1269,6 +1277,11 @@ class LiveShareHost {
     for (final e in _viewers.entries.toList()) {
       if (now.difference(e.value.heard) > heartbeat * 3.5) {
         unawaited(_drop(e.key, e.value.channel));
+        continue;
+      }
+      // Taken off the office meanwhile, by this manager or another.
+      if (_members.contains(e.key) && _net.ledger.member(e.key) == null) {
+        unawaited(remove(e.key));
         continue;
       }
       _enqueue(e.value, const {'tip': 'nabiz'});

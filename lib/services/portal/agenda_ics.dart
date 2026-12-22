@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../notes/secret_notes.dart';
+import '../legal/deadlines/legal_day.dart';
 import 'portal_database.dart';
 import 'portal_hearing.dart';
 
@@ -209,31 +210,38 @@ String calendarFile(
     'X-WR-CALNAME:Folio ajanda',
     for (final e in events) ...[
       'BEGIN:VEVENT',
+      if (e.cancelled) 'STATUS:CANCELLED',
       'UID:${e.uid}@lifeos.com.tr',
       'DTSTAMP:$stamp',
       if (e.allDay) ...[
         'DTSTART;VALUE=DATE:${_date(e.start)}',
         'DTEND;VALUE=DATE:${_date(e.start.add(const Duration(days: 1)))}',
       ] else ...[
-        'DTSTART:${_utc(e.start)}',
-        'DTEND:${_utc(e.start.add(Duration(minutes: e.minutes)))}',
+        'DTSTART:${_utc(_instant(e))}',
+        'DTEND:${_utc(_instant(e).add(Duration(minutes: e.minutes)))}',
       ],
       'SUMMARY:${_text(e.title)}',
       if (e.place.isNotEmpty) 'LOCATION:${_text(e.place)}',
       if (e.detail.isNotEmpty) 'DESCRIPTION:${_text(e.detail)}',
-      for (final m in alarms) ...[
-        'BEGIN:VALARM',
-        'ACTION:DISPLAY',
-        'DESCRIPTION:${_text(e.title)}',
-        'TRIGGER:-PT${m}M',
-        'END:VALARM',
-      ],
+      if (!e.cancelled)
+        for (final m in alarms) ...[
+          'BEGIN:VALARM',
+          'ACTION:DISPLAY',
+          'DESCRIPTION:${_text(e.title)}',
+          'TRIGGER:-PT${m}M',
+          'END:VALARM',
+        ],
       'END:VEVENT',
     ],
     'END:VCALENDAR',
   ];
   return '${lines.map(_fold).join('\r\n')}\r\n';
 }
+
+/// When [e] begins: UYAP gives a hearing by Turkey's clock, whatever this
+/// device's is.
+DateTime _instant(CalendarEvent e) =>
+    e.kind == 'durusma' ? turkeyInstant(e.start) : e.start;
 
 String _two(int v) => v.toString().padLeft(2, '0');
 

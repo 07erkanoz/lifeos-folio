@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -49,11 +50,17 @@ void main() {
   final starts = <String?>[];
   // A notice come to the first box after Folio last read it.
   var arrived = false;
+  var logins = 0;
+  // The archive folder does not answer.
+  var broken = false;
+  // Done as a notice's documents are asked for, before the answer.
+  Future<void> Function()? onParts;
 
   setUp(() async {
     asked.clear();
     starts.clear();
-    arrived = false;
+    arrived = broken = false;
+    onParts = null;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((r) async {
       final text = await utf8.decoder.bind(r).join();
@@ -69,7 +76,8 @@ void main() {
         answer = {'status': 'ok'};
       } else if (path == 'clients/_authentication') {
         answer = {
-          'access_token': 't' * 40,
+          // Another at each login, as UETS gives.
+          'access_token': '${'t' * 38}${10 + logins++}',
           'expire_time':
               DateTime.now()
                   .add(const Duration(minutes: 25))
@@ -81,7 +89,9 @@ void main() {
         if (folder == '1' && r.uri.queryParameters['start'] == null) {
           starts.add(r.uri.queryParameters['starttime']);
         }
-        if (folder == '4') {
+        if (broken && folder != '1') {
+          status = 500;
+        } else if (folder == '4') {
           status = 404;
           answer = {'message': 'yok'};
         } else if ((int.tryParse(r.uri.queryParameters['start'] ?? '') ?? 0) >
@@ -105,6 +115,11 @@ void main() {
             },
           ];
         }
+      } else if (path == 'messages/m1/parts' && onParts != null) {
+        final act = onParts!;
+        onParts = null;
+        await act();
+        status = 401;
       } else if (path == 'messages/m1/parts') {
         answer = [
           {'Id': 'p1', 'DosyaAdi': '(1)dosyaBilgileriV1.xml'},
@@ -210,6 +225,45 @@ void main() {
     starts.clear();
     await s.syncUets();
     expect(starts.first, isNotNull, reason: 'then the last weeks');
+    s.dispose();
+  });
+
+  test('a listing that did not end begins again where it began', () async {
+    final s = sync(_MemorySecrets());
+    await login('10000000146');
+    await s.syncUets();
+    broken = true;
+    arrived = true;
+    starts.clear();
+    await s.syncUets();
+    expect(s.state(PortalChannel.uets).problem, isNotNull);
+    final from = starts.first;
+    expect(from, isNotNull);
+    // Newer ones come meanwhile: the folder that failed is still asked from
+    // where it was to be.
+    db.mergeNotices([
+      UetsMessage(id: 'yeni', subject: 'x', sent: DateTime.now().toUtc()),
+    ]);
+    broken = false;
+    starts.clear();
+    await s.syncUets();
+    expect(int.parse(starts.first!), lessThanOrEqualTo(int.parse(from!)));
+    expect(db.meta('uets_yarim_liste'), '');
+    s.dispose();
+  });
+
+  test('the session ended under a sync and opened again: what was left is '
+      'read then', () async {
+    final s = sync(_MemorySecrets());
+    await login('10000000146');
+    onParts = () async {
+      uets.logout();
+      await login('10000000146');
+      unawaited(s.syncUets());
+    };
+    await s.syncUets();
+    expect(db.manifest('m1').state, 'alindi');
+    expect(s.state(PortalChannel.uets).problem, isNull);
     s.dispose();
   });
 

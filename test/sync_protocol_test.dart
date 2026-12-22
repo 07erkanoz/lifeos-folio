@@ -481,6 +481,7 @@ void main() {
         );
         phone.incoming.value!.confirm();
         asking.confirm();
+        await until(() => asking.keyed != null);
         await until(() => laptop.self!.userId == phone.self!.userId);
         final kept = <String, Map<String, Object?>>{
           'dizustu': {},
@@ -557,6 +558,7 @@ void main() {
         );
         next.incoming.value!.confirm();
         asking.confirm();
+        await until(() => asking.keyed != null);
         await until(() => first.self!.userId == next.self!.userId);
         all.add(next);
       }

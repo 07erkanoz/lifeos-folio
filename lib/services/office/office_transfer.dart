@@ -180,6 +180,7 @@ class OfficeTransfer extends ChangeNotifier {
         return _fail('Karşı cihaz anlaşılamadı.');
       }
       _set(TransferState.sending);
+      _stir();
       for (var i = 0; i < files.length; i++) {
         final from = have[i] is int ? have[i] as int : 0;
         await _sendFile(i, from.clamp(0, files[i].size));
@@ -224,7 +225,20 @@ class OfficeTransfer extends ChangeNotifier {
     if (!finished) await ch.send({'t': 'end', 'f': i});
   }
 
+  /// How long the other side may say nothing while files go: a phone put to
+  /// sleep takes the last piece and never answers, and the transfer would
+  /// stand as going on for good, not sent again.
+  static Duration quiet = const Duration(minutes: 3);
+  Timer? _quiet;
+
+  void _stir() {
+    _quiet?.cancel();
+    if (_state != TransferState.sending) return;
+    _quiet = Timer(quiet, () => _fail('Karşı taraf yanıt vermedi.'));
+  }
+
   void _heardBySender(Map<String, Object?> m) {
+    _stir();
     switch (m['t']) {
       case 'ack':
         final f = m['f'];
@@ -338,6 +352,7 @@ class OfficeTransfer extends ChangeNotifier {
     _file = -1;
     _moved = have.fold(0, (a, b) => a + b);
     _set(TransferState.sending);
+    _stir();
     await _channel?.send({'t': 'accept', 'have': have});
   }
 
@@ -350,9 +365,14 @@ class OfficeTransfer extends ChangeNotifier {
   // Written one message at a time, in order.
   Future<void> _writing = Future.value();
 
-  void _heardByReceiver(Map<String, Object?> m) => _writing = _writing.then((
-    _,
-  ) async {
+  void _heardByReceiver(Map<String, Object?> m) => _writing = _writing
+      .then((_) => _take(m))
+      // Not written (the disk full, the folder gone): said, the line shut,
+      // so that the sender tries again and does not wait for an answer.
+      .catchError((Object e) => _fail('Dosya yazılamadı: $e'));
+
+  Future<void> _take(Map<String, Object?> m) async {
+    _stir();
     if (finished || _state != TransferState.sending) return;
     final f = m['f'];
     if (f is! int || f < 0 || f >= files.length) {
@@ -366,6 +386,8 @@ class OfficeTransfer extends ChangeNotifier {
           final part = _partOf(f);
           _partLength = await part.exists() ? await part.length() : 0;
           _part = part.openWrite(mode: FileMode.append);
+          // What goes wrong is told as it is closed, not on its own too.
+          _part!.done.ignore();
           _file = f;
         }
         if (at != _partLength || d is! String) {
@@ -415,7 +437,7 @@ class OfficeTransfer extends ChangeNotifier {
       default:
         _fail('Karşı cihaz anlaşılamadı.');
     }
-  });
+  }
 
   File _unique(String name) {
     final base = p.basenameWithoutExtension(name), ext = p.extension(name);
@@ -451,10 +473,11 @@ class OfficeTransfer extends ChangeNotifier {
     if (finished) return;
     _reason = reason;
     _set(state);
+    _quiet?.cancel();
     _ackWait?.completeError(StateError('ended'));
     _ackWait = null;
     unawaited(_listen?.cancel());
-    unawaited(_part?.close());
+    unawaited(_part?.close().catchError((Object _) => null));
     unawaited(
       Future<void>.delayed(const Duration(milliseconds: 300))
           .then((_) => _channel?.close()),

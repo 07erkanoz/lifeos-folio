@@ -222,6 +222,8 @@ class SharedCases {
           network.ledger.personOf(t.by) != network.me) {
         continue;
       }
+      // Taken back: what it gave to see is taken back with it.
+      if (t.cancelled) continue;
       final to = {for (final d in t.assignees.keys) network.ledger.personOf(d)};
       if (to.contains(person) && t.cases.any((c) => c.caseKey == caseKey)) {
         return true;

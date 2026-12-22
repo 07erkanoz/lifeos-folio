@@ -95,6 +95,7 @@ void main() {
     );
     phone.incoming.value!.confirm();
     asking.confirm();
+    await until(() => asking.keyed != null);
     await until(() => pc.self!.userId == phone.self!.userId);
     return (pc, phone);
   }

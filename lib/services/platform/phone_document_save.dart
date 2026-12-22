@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -131,7 +132,10 @@ class PhoneSaveFolder {
 
   /// Only Android grants a folder for good; an iPhone's Files screen does
   /// not keep one.
-  static bool get available => Platform.isAndroid;
+  static bool get available => availableForTest ?? Platform.isAndroid;
+
+  @visibleForTesting
+  static bool? availableForTest;
 
   static Future<File> _defaultFile() async =>
       File(p.join((await folioSupportDirectory()).path, 'kayit-klasoru.json'));

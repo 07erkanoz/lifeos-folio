@@ -139,4 +139,34 @@ void main() {
     expect(calls, 1);
     expect(result.complete, isFalse);
   });
+
+  test('a row that cannot be read does not take its hearing off; the rest '
+      'still go when UYAP lists them no more', () async {
+    final db = PortalDatabase.memory();
+    addTearDown(db.dispose);
+    final now = DateTime(2026, 10, 6);
+    var rows = [
+      row(at: '07.10.2026 09:20:00', number: '2025/1', id: '1'),
+      row(at: '07.10.2026 10:20:00', number: '2025/2', id: '2'),
+      row(at: '07.10.2026 11:20:00', number: '2025/3', id: '3'),
+    ];
+    Future<void> sync() => syncHearings(
+      web,
+      db,
+      (from, to) async => from.month == 10 && to.day > 6 ? rows : const [],
+      now: now,
+      daysBefore: 0,
+      daysAfter: 20,
+    );
+    Set<String> kept() => {for (final h in db.hearings()) h.number};
+    await sync();
+    expect(kept(), {'2025/1', '2025/2', '2025/3'});
+    rows = [rows[0], row(at: '', number: '2025/2', id: '2')];
+    await sync();
+    expect(kept(), {'2025/1', '2025/2'});
+    // One that does not say whose it is: nothing is taken off.
+    rows = [rows[0], row(at: '', number: '')];
+    await sync();
+    expect(kept(), {'2025/1', '2025/2'});
+  });
 }

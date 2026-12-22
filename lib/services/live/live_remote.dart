@@ -253,6 +253,12 @@ class RelayWire implements OfficeWire {
   /// Done when it is closed, either side.
   Future<void> get done => _ws.done.then((_) {}, onError: (Object _) {});
 
+  /// Long enough for the relay to have shut it, if it was to (no one in
+  /// the room, or one in use): over a phone's line that word is slow, and
+  /// a room taken for open before it came ended the talk half begun.
+  Future<void> settled() =>
+      done.timeout(const Duration(milliseconds: 900), onTimeout: () {});
+
   /// The next thing said; null once it is closed.
   Future<Map<String, Object?>?> next(Duration within) {
     if (_held.isNotEmpty) return Future.value(_held.removeAt(0));

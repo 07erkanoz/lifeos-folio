@@ -212,7 +212,7 @@ class OwnRemote extends ChangeNotifier {
         final wire = await _connect(run, room, 'katilan', person);
         if (wire == null) return null;
         // No room (4404) or one in use (4410): the relay says so at once.
-        await Future<void>.delayed(const Duration(milliseconds: 400));
+        await wire.settled();
         if (!live()) {
           await wire.close();
           return null;
@@ -323,7 +323,7 @@ class OwnRemote extends ChangeNotifier {
       wire = await _inLane(id, () => _connect(run, room, 'katilan', person));
       if (wire == null) return;
       // No room (4404): not there now. The relay says so at once.
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await wire.settled();
       if (wire.closed || run != _run) {
         unawaited(
           RemoteLog.note(

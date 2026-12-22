@@ -93,12 +93,14 @@ class _QrInviteDialogState extends State<QrInviteDialog> {
     final expired = invite != null && !invite.valid && p == null;
     final Widget body;
     if (done) {
-      body = _Result(
-        ok: true,
-        text:
-            'Telefonunuz tanındı: ${p!.other?.device ?? ''}. Artık '
-            'birbirinize kodsuz gönderebilirsiniz.',
-      );
+      body = p!.keyed == false
+          ? const _Result(ok: false, text: notKeyed)
+          : _Result(
+              ok: true,
+              text:
+                  'Telefonunuz tanındı: ${p.other?.device ?? ''}. Artık '
+                  'birbirinize kodsuz gönderebilirsiniz.',
+            );
     } else if (failed) {
       body = _Result(ok: false, text: p!.reason ?? 'Tanıma tamamlanamadı.');
     } else if (p != null) {
@@ -291,12 +293,14 @@ class _ScanPairingDialogState extends State<_ScanPairingDialog> {
             'ağında mı? Bilgisayarda Folio açık kalmalı.',
       );
     } else if (p?.state == PairingState.done) {
-      body = _Result(
-        ok: true,
-        text:
-            'Bilgisayarınız tanındı: ${p!.other?.device ?? ''}. Artık '
-            'birbirinize kodsuz gönderebilirsiniz.',
-      );
+      body = p!.keyed == false
+          ? const _Result(ok: false, text: notKeyed)
+          : _Result(
+              ok: true,
+              text:
+                  'Bilgisayarınız tanındı: ${p.other?.device ?? ''}. Artık '
+                  'birbirinize kodsuz gönderebilirsiniz.',
+            );
     } else if (p != null && p.finished) {
       body = _Result(ok: false, text: p.reason ?? 'Tanıma tamamlanamadı.');
     } else {
@@ -521,3 +525,9 @@ class _FirewallNoteState extends State<FirewallNote> {
     );
   }
 }
+
+/// Known by the code, but the person's key did not go over: not one of
+/// their own devices yet, and Senkron would not work with it.
+const notKeyed =
+    'Cihaz tanındı ama kendi cihazınız olarak eklenemedi; eşitleme '
+    'çalışmaz. İki cihazda da Folio açıkken yeniden tanıtın.';

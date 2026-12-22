@@ -845,7 +845,7 @@ class OfficeNetwork extends ChangeNotifier {
       return null;
     }
     // The relay shuts at once a room no one waits in.
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await wire.settled();
     if (wire.closed || wire.closeCode != null) {
       _remoteBusy = false;
       await wire.close();
@@ -1729,6 +1729,7 @@ class OfficeNetwork extends ChangeNotifier {
     String to,
     SyncSaid said, {
     bool? plain,
+    Set<String>? failed,
   }) async => {
     for (final e in ownParts.entries)
       if (actsOldForTesting ||
@@ -1736,8 +1737,8 @@ class OfficeNetwork extends ChangeNotifier {
               _partWith(to, e.key, said))
         e.key: await e.value.export().then<Object?>(
           (v) => v,
-          onError: (Object e) {
-            if (kDebugMode) debugPrint('Senkron: ${e.runtimeType}: $e');
+          onError: (Object error) {
+            _partFailed(to, e.key, 'verilemedi', error, failed);
             return null;
           },
         ),
@@ -1745,7 +1746,12 @@ class OfficeNetwork extends ChangeNotifier {
 
   /// What [theirs] brings of each part, taken here; true when anything
   /// changed.
-  Future<bool> _ownCame(Object? theirs, String from, SyncSaid said) async {
+  Future<bool> _ownCame(
+    Object? theirs,
+    String from,
+    SyncSaid said, {
+    Set<String>? failed,
+  }) async {
     if (theirs is! Map) return false;
     var changed = false;
     for (final e in ownParts.entries) {
@@ -1755,10 +1761,45 @@ class OfficeNetwork extends ChangeNotifier {
       _ownMerging.add((part: e.key, done: false));
       try {
         if (await e.value.merge(theirs[e.key])) changed = true;
-      } catch (_) {}
+      } catch (error) {
+        _partFailed(from, e.key, 'alınamadı', error, failed);
+      }
       _ownMerging.add((part: e.key, done: true));
     }
     return changed;
+  }
+
+  /// Own device → the parts the last Senkron with it could not take or
+  /// give: it is not said to be alike while there are any.
+  final failedParts = <String, Set<String>>{};
+
+  void _partFailed(
+    String device,
+    String part,
+    String how,
+    Object error,
+    Set<String>? failed,
+  ) {
+    failed?.add(part);
+    if (kDebugMode) debugPrint('Senkron: $part $how: $error');
+    // The kind of error alone: its words may hold what is kept.
+    unawaited(
+      RemoteLog.note(
+        'eşitleme ${RemoteLog.short(device)}: $part $how '
+        '(${error.runtimeType})',
+      ),
+    );
+  }
+
+  /// Every step came and went with [device]: alike, but for [failed].
+  void _keptAlike(String device, Set<String> failed) {
+    if (failed.isEmpty) {
+      failedParts.remove(device);
+      synced[device] = DateTime.now();
+    } else {
+      failedParts[device] = failed;
+    }
+    notifyListeners();
   }
 
   final _ownMerging = StreamController<({String part, bool done})>.broadcast();
@@ -1825,6 +1866,7 @@ class OfficeNetwork extends ChangeNotifier {
     // step. Kept alike only when every step came.
     var whole = false;
     var changed = false;
+    final failed = <String>{};
     // Where a keeping alike stopped, for uzak-senkron.log.
     void why(String s) =>
         unawaited(RemoteLog.note('eşitleme ${RemoteLog.short(deviceId)}: $s'));
@@ -1839,6 +1881,7 @@ class OfficeNetwork extends ChangeNotifier {
         peer.deviceId,
         SyncCaps.nothing,
         plain: true,
+        failed: failed,
       );
       final first = await _sendPacked(
         ch,
@@ -1860,10 +1903,20 @@ class OfficeNetwork extends ChangeNotifier {
         why('karşının parçaları alınamadı');
         return false;
       }
-      changed = await _ownCame(_unpack(theirs), peer.deviceId, said);
+      changed = await _ownCame(
+        _unpack(theirs),
+        peer.deviceId,
+        said,
+        failed: failed,
+      );
       whole = first.sent;
       if (!old && said.protocol >= SyncCaps.protocol) {
-        final more = await _ownParts(peer.deviceId, said, plain: false);
+        final more = await _ownParts(
+          peer.deviceId,
+          said,
+          plain: false,
+          failed: failed,
+        );
         // What did not fit the first message goes now.
         if (!first.sent) more.addAll(plain);
         final second = await _sendPacked(
@@ -1879,6 +1932,10 @@ class OfficeNetwork extends ChangeNotifier {
             ack != null &&
             ack['t'] == 'senkron-ek' &&
             ack['tamam'] == true;
+        // What it could not take there.
+        if (ack?['alinmayan'] case final List parts) {
+          failed.addAll([for (final x in parts) '$x']);
+        }
         if (!whole) {
           why(
             !second.sent
@@ -1899,8 +1956,7 @@ class OfficeNetwork extends ChangeNotifier {
     }
     _cameChanged(changed);
     if (!whole) return false;
-    synced[peer.deviceId] = DateTime.now();
-    notifyListeners();
+    _keptAlike(peer.deviceId, failed);
     return true;
   }
 
@@ -1917,12 +1973,13 @@ class OfficeNetwork extends ChangeNotifier {
     final said = _heard(from, m);
     final old = actsOldForTesting;
     var changed = false;
+    final failed = <String>{};
     var whole = false;
     _Next? next;
     try {
       final theirs = await _receivePacked(ch, m, 'parcalar');
       if (theirs == null) return false;
-      changed = await _ownCame(_unpack(theirs), from, said);
+      changed = await _ownCame(_unpack(theirs), from, said, failed: failed);
       // What it said it can do is known now: all that may go, in
       // pieces when it said it can join them. The second step comes
       // when both said what they can do; it follows the answer, and is
@@ -1931,7 +1988,7 @@ class OfficeNetwork extends ChangeNotifier {
         ch,
         {'t': 'senkron', ..._said},
         'parcalar',
-        _pack(await _ownParts(from, said)),
+        _pack(await _ownParts(from, said, failed: failed)),
         canSplit: _splits(said),
       );
       whole = answer.sent;
@@ -1944,8 +2001,13 @@ class OfficeNetwork extends ChangeNotifier {
         if (packed == null) {
           whole = false;
         } else {
-          if (await _ownCame(_unpack(packed), from, said)) changed = true;
-          await ch.send({'t': 'senkron-ek', 'tamam': true});
+          if (await _ownCame(_unpack(packed), from, said, failed: failed))
+            changed = true;
+          await ch.send({
+            't': 'senkron-ek',
+            'tamam': true,
+            if (failed.isNotEmpty) 'alinmayan': failed.toList(),
+          });
           // Shut while the last word went: not said, not done.
           if (ch.closed) whole = false;
         }
@@ -1953,8 +2015,7 @@ class OfficeNetwork extends ChangeNotifier {
         answer.then.cancel();
       }
       if (whole) {
-        synced[from] = DateTime.now();
-        notifyListeners();
+        _keptAlike(from, failed);
       }
     } catch (_) {
       // Not kept alike this time; the channel is shut all the same.
@@ -2342,9 +2403,30 @@ class OfficeNetwork extends ChangeNotifier {
         }
         final mine = theirs == null ? null : chats.of(theirs.id);
         // A talk's words only to who is in it: its id is no secret.
+        final hears = mine != null && _mayHear(mine, from);
+        final has = m['var'] is List
+            ? {for (final id in m['var'] as List) '$id'}
+            : null;
+        final here = {for (final x in mine?.messages ?? const []) x.id};
+        // What it lacks; to an older Folio, that says not what it has, the
+        // whole, or of a long talk its newest.
+        final lacks = !hears
+            ? const <ChatMessage>[]
+            : [
+                for (final x in mine.messages)
+                  if (has == null || !has.contains(x.id)) x,
+              ];
+        final page = chatPage(lacks);
         await ch.send({
           't': 'sohbet',
-          'sohbet': mine != null && _mayHear(mine, from) ? mine.toJson() : null,
+          'sohbet': hears ? mine.toJson(part: page) : null,
+          if (has != null && hears) ...{
+            'eksik': [
+              for (final id in has)
+                if (!here.contains(id)) id,
+            ],
+            if (page.length < lacks.length) 'dahasi': true,
+          },
         });
         await Future<void>.delayed(const Duration(milliseconds: 200));
         await ch.close();
@@ -2937,6 +3019,7 @@ class OfficeNetwork extends ChangeNotifier {
       if (pairing.keepLink) return;
       unawaited(
         _unify(
+          pairing,
           other,
           mine: pairing.ownCount,
           theirs: pairing.theirOwnCount,
@@ -2952,6 +3035,7 @@ class OfficeNetwork extends ChangeNotifier {
   /// Two devices of one person, each with a key of its own: the smaller
   /// key's id is kept, and given to the other over a sealed channel.
   Future<void> _unify(
+    OfficePairing pairing,
     OfficePeer other, {
     required int mine,
     required int theirs,
@@ -2959,7 +3043,11 @@ class OfficeNetwork extends ChangeNotifier {
     bool memberThere = false,
   }) async {
     final identity = _identity;
-    if (identity == null || other.userId == identity.userId) return;
+    if (identity == null) return;
+    if (other.userId == identity.userId) {
+      pairing.markKeyed(true);
+      return;
+    }
     // An office member's key is kept, the office knowing them by it; else
     // the key shared by more devices; else the smaller id's. Both devices
     // say what they know of it, so both decide alike.
@@ -2968,39 +3056,59 @@ class OfficeNetwork extends ChangeNotifier {
         : mine != theirs
         ? mine > theirs
         : identity.userId.compareTo(other.userId) < 0;
-    if (!keep) return;
-    final seen = _peers[other.deviceId] ?? other;
-    final host = seen.host;
-    final trusted = await _trusted(other.deviceId);
-    if (host == null || seen.port == 0 || trusted == null) return;
+    if (!keep) {
+      // Given by the other: told once it came, or did not.
+      for (var i = 0; i < 100; i++) {
+        if (_identity?.userId == other.userId) {
+          pairing.markKeyed(true);
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      pairing.markKeyed(false);
+      return;
+    }
+    var ok = false;
     try {
+      final seen = _peers[other.deviceId] ?? other;
+      final host = seen.host;
+      final trusted = await _trusted(other.deviceId);
+      if (host == null || seen.port == 0 || trusted == null) return;
       final ch = await OfficeChannel.open(
         identity: identity,
         peer: trusted,
         host: host,
         port: seen.port,
       );
-      // Counted as one of this person's devices before the key is sent,
-      // so that a next pairing finds it so.
-      await _knownNow(
-        KnownDevice(
-          deviceId: trusted.deviceId,
-          userId: identity.userId,
-          publicKey: trusted.publicKey,
-          name: trusted.name,
-          device: trusted.device,
-          platform: trusted.platform,
-          knownAt: trusted.knownAt,
-          code: trusted.code,
-        ),
-      );
-      await ch.send({
-        't': 'kullanici',
-        'tohum': base64Encode(await identity.userSeed()),
-      });
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      await ch.close();
-    } catch (_) {}
+      try {
+        final said = _next(ch);
+        await ch.send({
+          't': 'kullanici',
+          'tohum': base64Encode(await identity.userSeed()),
+        });
+        final back = await said.within(const Duration(seconds: 15));
+        if (back?['t'] != 'kullanici-tamam') return;
+        // Counted as this person's only once it took the key.
+        await _knownNow(
+          KnownDevice(
+            deviceId: trusted.deviceId,
+            userId: identity.userId,
+            publicKey: trusted.publicKey,
+            name: trusted.name,
+            device: trusted.device,
+            platform: trusted.platform,
+            knownAt: trusted.knownAt,
+            code: trusted.code,
+          ),
+        );
+        ok = true;
+      } finally {
+        await ch.close();
+      }
+    } catch (_) {
+    } finally {
+      pairing.markKeyed(ok);
+    }
   }
 
   /// A person's key from their own device that both said is theirs.
@@ -3271,8 +3379,10 @@ class OfficeNetwork extends ChangeNotifier {
       if (parts == null) continue;
       final (taskId, caseKey, device) = parts;
       if (taskId != task.id || (only != null && device != only)) continue;
-      // A case only to one it is still given to, still of the office.
-      if (!task.assignees.containsKey(ledger.personOf(device)) ||
+      // A case only to one it is still given to, still of the office, and
+      // of a task still on: one taken back sends nothing more.
+      if (!task.open ||
+          !task.assignees.containsKey(ledger.personOf(device)) ||
           ledger.member(device) == null) {
         packages.pending.remove(key);
         await packages.save();
@@ -3285,11 +3395,38 @@ class OfficeNetwork extends ChangeNotifier {
       if (prepare != null && !await prepare(packages.pending[key]!, caseKey)) {
         continue;
       }
-      await send(
-        peer,
-        packages.pending[key]!,
-        meta: {'gorev': task.id, 'dosya': caseKey},
-      );
+      final paths = packages.pending[key];
+      if (paths == null) continue;
+      // The same id for the same files, so that one cut off goes on where
+      // it stopped, and none is written twice; others, once made anew.
+      final marks = <String>[];
+      for (final path in paths) {
+        final st = await File(path).stat();
+        marks.add('$path|${st.size}|${st.modified.millisecondsSinceEpoch}');
+      }
+      final id = sha256
+          .convert(utf8.encode([key, ...marks].join('\n')))
+          .toString()
+          .substring(0, 32);
+      if (!_sending.add(id)) continue;
+      try {
+        // On its way, or refused there: not pressed on them.
+        if (transfers.any(
+          (t) =>
+              t.id == id && (!t.finished || t.state == TransferState.declined),
+        )) {
+          continue;
+        }
+        transfers.removeWhere((t) => t.id == id);
+        await send(
+          peer,
+          paths,
+          id: id,
+          meta: {'gorev': task.id, 'dosya': caseKey},
+        );
+      } finally {
+        _sending.remove(id);
+      }
     }
   }
 
@@ -3325,6 +3462,7 @@ class OfficeNetwork extends ChangeNotifier {
           percent: percent,
           itemId: itemId,
           files: files,
+          after: task.last?.at,
         ),
       ),
     );
@@ -3392,10 +3530,13 @@ class OfficeNetwork extends ChangeNotifier {
     }
   }
 
-  Future<void> _syncTask(OfficePeer peer, OfficeTask task) async {
+  /// Whether [peer] was reached.
+  Future<bool> _syncTask(OfficePeer peer, OfficeTask task) async {
     final identity = _identity, host = peer.host;
     final trusted = await _trustedFor(peer);
-    if (identity == null || host == null || trusted == null) return;
+    if (identity == null || host == null || trusted == null) return false;
+    // Until it answers: a step taken while this goes is owed anew.
+    (_owedTasks[peer.deviceId] ??= {}).remove(task.id);
     try {
       final ch = await OfficeChannel.open(
         identity: identity,
@@ -3425,7 +3566,11 @@ class OfficeNetwork extends ChangeNotifier {
           )) {
         notifyListeners();
       }
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      (_owedTasks[peer.deviceId] ??= {}).add(task.id);
+      return false;
+    }
   }
 
   /// Something another member wrote, for the notifications to tell.
@@ -3588,7 +3733,7 @@ class OfficeNetwork extends ChangeNotifier {
     await chats.add(
       chat,
       m,
-      waiting: files.isEmpty ? const {} : to,
+      waiting: to,
       files: {
         for (var i = 0; i < files.length; i++) attachments[i].name: files[i],
       },
@@ -3627,7 +3772,7 @@ class OfficeNetwork extends ChangeNotifier {
     final m = unsigned.signed(
       await _identity!.signAsDevice(unsigned.signedOf(chat.id)),
     );
-    await chats.add(chat, m);
+    await chats.add(chat, m, waiting: _audience(chat));
     if (delete) {
       // Taken back: its files go nowhere more, not even to one away now.
       await chats.dropPending(original.id);
@@ -3662,39 +3807,104 @@ class OfficeNetwork extends ChangeNotifier {
     final trusted = await _trustedFor(peer);
     if (identity == null || host == null || trusted == null) return;
     try {
-      final ch = await OfficeChannel.open(
-        identity: identity,
-        peer: trusted,
-        host: host,
-        port: peer.port,
-      );
-      unawaited(_metOwn(ch));
-      final Map<String, Object?> m;
-      try {
-        final reply = ch.messages.first.timeout(const Duration(seconds: 10))
-          ..ignore();
-        await ch.send({'t': 'sohbet', 'sohbet': chat.toJson()});
-        m = await reply;
-      } finally {
-        await ch.close();
-      }
-      final theirs = Chat.fromJson(m['sohbet']);
-      if (theirs != null &&
-          await chats.merge(
-            theirs,
-            from: ledger.personOf(peer.deviceId),
-            mayBroadcast: ledger.isManager,
-            added: (msg) => _messageCame(theirs.id, msg),
-            authentic: _messageAuthentic,
-            me: me,
-          )) {
-        notifyListeners();
+      // The newest first, a page at a time; then what the other says it
+      // lacks, until neither lacks any. An older Folio says nothing of it,
+      // and gives its whole talk at once.
+      final sent = <String>{};
+      var wanted = [...chat.messages];
+      for (var round = 0; round < 500; round++) {
+        final page = chatPage(wanted);
+        final ch = await OfficeChannel.open(
+          identity: identity,
+          peer: trusted,
+          host: host,
+          port: peer.port,
+        );
+        unawaited(_metOwn(ch));
+        final Map<String, Object?> m;
+        try {
+          final reply = ch.messages.first.timeout(const Duration(seconds: 10))
+            ..ignore();
+          await ch.send({
+            't': 'sohbet',
+            'sohbet': chat.toJson(part: page),
+            'var': _chatIds(chat),
+          });
+          m = await reply;
+        } finally {
+          await ch.close();
+        }
+        final theirs = Chat.fromJson(m['sohbet']);
+        final came =
+            theirs != null &&
+            await chats.merge(
+              theirs,
+              from: ledger.personOf(peer.deviceId),
+              mayBroadcast: ledger.isManager,
+              added: (msg) => _messageCame(theirs.id, msg),
+              authentic: _messageAuthentic,
+              me: me,
+            );
+        sent.addAll([for (final msg in page) msg.id]);
+        final lacks = m['eksik'] is List
+            ? {for (final id in m['eksik'] as List) '$id'}
+            : null;
+        await _wordsReached(peer, chat, {
+          for (final id in lacks == null ? sent : _chatIds(chat).toSet())
+            if (lacks == null || !lacks.contains(id)) id,
+        });
+        if (came) notifyListeners();
+        if (lacks == null) break;
+        wanted = [
+          for (final msg in chat.messages)
+            if (lacks.contains(msg.id) && !sent.contains(msg.id)) msg,
+        ];
+        if (wanted.isEmpty && !(m['dahasi'] == true && came)) break;
       }
     } catch (_) {
       // Not reached, though it seemed there: tried again when next heard.
       _ledgerSynced.remove(peer.deviceId);
     }
     await _sendPending(peer, chat);
+  }
+
+  /// How many of [chat]'s people [m], this device's words, reached on none
+  /// of their devices yet.
+  int notReached(Chat chat, ChatMessage m) {
+    final left = chats.pending[m.id];
+    if (left == null || m.device != _self?.deviceId) return 0;
+    final by = <String, bool>{};
+    for (final id in _audience(chat)) {
+      final person = ledger.personOf(id);
+      if (person == me) continue;
+      by[person] = (by[person] ?? true) && left.contains(id);
+    }
+    return by.values.where((waits) => waits).length;
+  }
+
+  /// The ids of [chat]'s messages, said to the other device so that it
+  /// gives what is not among them; the newest, of a talk of tens of
+  /// thousands.
+  static List<String> _chatIds(Chat chat) {
+    const most = 18000;
+    final ids = [for (final m in chat.messages) m.id];
+    return ids.length <= most ? ids : ids.sublist(ids.length - most);
+  }
+
+  /// [ids] of [chat] are on [peer]: this device's words, with no files
+  /// still to go, wait for it no more.
+  Future<void> _wordsReached(
+    OfficePeer peer,
+    Chat chat,
+    Set<String> ids,
+  ) async {
+    for (final m in [...chat.messages]) {
+      if (m.attachments.isEmpty &&
+          ids.contains(m.id) &&
+          (chats.pending[m.id]?.contains(peer.deviceId) ?? false)) {
+        await chats.delivered(m.id, peer.deviceId);
+      }
+    }
   }
 
   /// This device's files of [chat] that have not yet reached [peer]. A copy
@@ -3720,6 +3930,7 @@ class OfficeNetwork extends ChangeNotifier {
         await chats.delivered(msg.id, peer.deviceId);
         continue;
       }
+      if (msg.attachments.isEmpty) continue;
       final paths = [
         for (final a in msg.attachments) chats.fileOf(msg.id, a.name),
       ];
@@ -3751,6 +3962,11 @@ class OfficeNetwork extends ChangeNotifier {
     }
   }
 
+  /// Device → the tasks whose last word did not reach it, though it seemed
+  /// to be there: tried again with the files. Not kept: at the next start
+  /// every task is gone through as each device is heard.
+  final _owedTasks = <String, Set<String>>{};
+
   /// The transfers of talks' files being set out now, by id.
   final _sending = <String>{};
 
@@ -3758,12 +3974,30 @@ class OfficeNetwork extends ChangeNotifier {
   /// network, sent again: not only when a device is heard anew, which a
   /// phone that never seemed to leave is not.
   Future<void> _retryPending() async {
-    if (_retrying || chats.pending.isEmpty) return;
+    if (_retrying) return;
     _retrying = true;
     try {
-      final waiting = {for (final v in chats.pending.values) ...v};
+      for (final MapEntry(key: id, value: owed) in {..._owedTasks}.entries) {
+        final peer = _peers[id];
+        if (peer == null || !peer.online || peer.host == null) continue;
+        for (final taskId in {...owed}) {
+          final task = tasks.of(taskId);
+          if (task == null || !_maySee(task, id)) {
+            owed.remove(taskId);
+          } else if (!await _syncTask(peer, task)) {
+            // Not there now: the rest with it, next time.
+            break;
+          }
+        }
+      }
+      for (final taskId in {
+        for (final k in packages.pending.keys) ?taskDeliveryOf(k)?.$1,
+      }) {
+        final task = tasks.of(taskId);
+        if (task != null) await _sendPackages(task);
+      }
       for (final c in chats.all) {
-        if (!c.messages.any((m) => chats.pending.containsKey(m.id))) continue;
+        final waiting = {for (final m in c.messages) ...?chats.pending[m.id]};
         for (final id in waiting) {
           final peer = _peers[id];
           if (peer == null || !peer.online || peer.host == null) continue;

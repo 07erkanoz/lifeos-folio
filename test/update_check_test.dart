@@ -209,6 +209,18 @@ void main() {
       expect(await check(manifest, installed: 6).check(), isNull);
     });
 
+    test('no line is told to one who asked, and quiet otherwise', () async {
+      final offline = UpdateCheck(
+        fetch: (_) async => throw const SocketException('yok'),
+        currentBuild: () async => 4,
+        settings: () async => File('${dir.path}/update.json'),
+        platform: 'linux-x64',
+        key: await publicKey(),
+      );
+      expect(await offline.check(), isNull);
+      await expectLater(offline.look(), throwsA(isA<SocketException>()));
+    });
+
     test('a release put off is offered again at the next check', () async {
       seedKey = await publicKey();
       final first = check(await signed(body(build: 5)));

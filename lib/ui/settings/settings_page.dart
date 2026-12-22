@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../../services/legal/citation.dart' show upperTr;
 import '../../services/ai/ai_assistant.dart';
 import '../ai/ai_settings_section.dart';
 import '../../services/office/office_network.dart';
@@ -258,7 +259,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _update = null;
     });
     try {
-      final newer = await UpdateCheck.instance.check();
+      final newer = await UpdateCheck.instance.look();
       if (!mounted) return;
       setState(() {
         _newer = newer;
@@ -266,11 +267,23 @@ class _SettingsPageState extends State<SettingsPage> {
             ? 'Güncel · son denetim ${_clock(DateTime.now())}'
             : '${newer.version} hazır';
       });
+    } on IOException {
+      _couldNotCheck();
+    } on TimeoutException {
+      _couldNotCheck();
     } catch (e) {
       if (mounted) setState(() => _update = 'Denetlenemedi: $e');
     } finally {
       if (mounted) setState(() => _checking = false);
     }
+  }
+
+  void _couldNotCheck() {
+    if (!mounted) return;
+    setState(
+      () => _update =
+          'Denetlenemedi; internet bağlantınıza bakıp yeniden deneyin.',
+    );
   }
 
   static String _day(DateTime t) =>
@@ -385,10 +398,9 @@ class _SettingsPageState extends State<SettingsPage> {
         .trim()
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
-        .map((w) => w[0])
+        .map((w) => upperTr(w[0]))
         .take(2)
-        .join()
-        .toUpperCase();
+        .join();
     final detail = [
       if ((lawyer?.barName ?? '').isNotEmpty) lawyer!.barName,
       if ((lawyer?.barNumber ?? '').trim().isNotEmpty)
@@ -1171,8 +1183,8 @@ class _SettingsPageState extends State<SettingsPage> {
       ], lead: 'Metindeki kanun ve karar atıfları.'),
       if (PhoneSaveFolder.available)
         _Section(
-          'documents',
-          'Belgeler',
+          'save-folder',
+          'Kayıt klasörü',
           Icons.folder_outlined,
           lead: 'Kaydet ve imzalanan belgeler bu klasöre yazılır.',
           [
@@ -1498,7 +1510,7 @@ class _SettingsPageState extends State<SettingsPage> {
           else
             const SizedBox(height: 10),
         ] else
-          SettingsSection(s.title.toUpperCase()),
+          SettingsSection(upperTr(s.title)),
         group,
       ],
     );

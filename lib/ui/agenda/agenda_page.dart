@@ -1,3 +1,4 @@
+import '../../services/legal/citation.dart' show upperTr;
 import '../../services/portal/agenda_ics.dart';
 import 'ai_deadline_dialog.dart';
 import 'calendar_export.dart';
@@ -2305,7 +2306,7 @@ class _AgendaPageState extends State<AgendaPage> {
         ? 'BUGÜN'
         : _day(h.at) == _day(now).add(const Duration(days: 1))
         ? 'YARIN'
-        : '${h.at.day} ${_short(h.at.month).toUpperCase()}';
+        : '${h.at.day} ${upperTr(_short(h.at.month))}';
     final until = h.at.difference(now);
     final relative = until.isNegative
         ? 'GEÇTİ'

@@ -1207,6 +1207,14 @@ class UyapWebService {
           'baslangicTarihi': day(from),
           'bitisTarihi': day(to),
         });
+        // None is an empty list or nothing at all; anything else is not an
+        // answer, and must not read as "no hearings".
+        if (data is! List &&
+            data != null &&
+            '$data'.trim().isNotEmpty &&
+            !(data is Map && data.isEmpty)) {
+          throw StateError('UYAP duruşma listesini beklenmeyen biçimde verdi.');
+        }
         return [
           if (data is List)
             for (final row in data)

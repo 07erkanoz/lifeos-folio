@@ -25,8 +25,11 @@ const autoPackageWindow = Duration(days: 40);
 /// made, and the envelope's text is read for its directives. [onKept] is
 /// told each notice as it is kept, so that its deadlines are made again
 /// at once, not after the whole box. A package UETS would not give is
-/// asked again a day later; UETS's "ask less often" is waited out.
-Future<void> fetchNoticePackages(
+/// asked again a day later, or at once when the lawyer asks for it by name
+/// ([only]); UETS's "ask less often" is waited out. A line that breaks is
+/// not UETS's refusal: the rest wait for the next sync, nothing said
+/// against them. What cut the fetching short, or null when it was not.
+Future<String?> fetchNoticePackages(
   UetsApi api,
   PortalDatabase db, {
   required String root,
@@ -50,7 +53,8 @@ Future<void> fetchNoticePackages(
           switch (kept[n.message.id]) {
             null => true,
             final e when e.state == 'hata' =>
-              e.fetchedAt == null ||
+              only != null ||
+                  e.fetchedAt == null ||
                   at.difference(e.fetchedAt!) > const Duration(days: 1),
             _ => false,
           })
@@ -58,16 +62,33 @@ Future<void> fetchNoticePackages(
   ];
   final read = readText ?? _pdfText;
   for (var i = 0; i < due.length; i++) {
-    if (!api.connected) return;
+    String left() => due.length - i == 1
+        ? 'bir tebligat paketi'
+        : '${due.length - i} tebligat paketi';
+    if (!api.connected) {
+      return 'UETS oturumu sona erdi; ${left()} yeniden bağlanınca inecek.';
+    }
     progress?.call(i, due.length);
     final n = due[i];
+    final session = api.session.value;
     try {
       final bytes = await _withRetry(() => api.package(n.message.id));
       db.saveEnvelope(
         await _keep(n, bytes, db, root: root, read: read, now: at),
       );
+    } on UetsBusy {
+      return 'UETS yoğun; ${left()} sonraki eşitlemede inecek.';
     } catch (e) {
-      if (!api.connected) return;
+      // Ended, or ended and opened again: not this package's fault.
+      if (!api.connected || !identical(api.session.value, session)) {
+        return 'UETS oturumu sona erdi; ${left()} yeniden bağlanınca inecek.';
+      }
+      if (e is SocketException ||
+          e is TimeoutException ||
+          e is HttpException ||
+          e is HandshakeException) {
+        return 'Bağlantı koptu; ${left()} sonraki eşitlemede inecek.';
+      }
       db.saveEnvelope(
         NoticeEnvelope(
           noticeId: n.message.id,
@@ -83,6 +104,7 @@ Future<void> fetchNoticePackages(
     }
   }
   progress?.call(due.length, due.length);
+  return null;
 }
 
 /// [ask] again after UETS's own wait when it says it is busy, twice.
@@ -91,7 +113,10 @@ Future<T> _withRetry<T>(Future<T> Function() ask) async {
     try {
       return await ask();
     } on UetsBusy catch (busy) {
-      if (attempt >= 2) rethrow;
+      // A long wait is not sat out with the sync held open.
+      if (attempt >= 2 || busy.retryAfter > const Duration(minutes: 2)) {
+        rethrow;
+      }
       await Future<void>.delayed(busy.retryAfter);
     }
   }

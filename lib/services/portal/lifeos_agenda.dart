@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../editor/lawyer_profile.dart';
 import '../platform/app_directories.dart';
+import '../legal/deadlines/legal_day.dart';
 import 'agenda_ics.dart';
 import 'lifeos_inbox.dart';
 import 'portal_database.dart';
@@ -107,7 +108,9 @@ abstract final class LifeosAgenda {
         'uid': uid,
         'kind': e.kind,
         'title': e.name,
-        'start': e.allDay ? dayOf(e.start) : stamp(e.start),
+        'start': e.allDay
+            ? dayOf(e.start)
+            : stamp(e.kind == 'durusma' ? turkeyInstant(e.start) : e.start),
         'allDay': e.allDay,
         if (!e.allDay) 'minutes': e.minutes,
         'court': e.court,

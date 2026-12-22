@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../services/legal/citation.dart' show upperTr;
 import '../../services/editor/suggestions/phrases.dart';
 import '../../services/portal/portal_case.dart';
 import '../../services/portal/portal_database.dart';
@@ -745,7 +746,7 @@ class _UyapNoticesPageState extends State<UyapNoticesPage> {
             children: [
               Text(
                 'BİLDİRİM${at == null ? '' : ' · ${dayText(at)} ${clockText(at)}'}'
-                ' · ${n.kind.label.toUpperCase()}',
+                ' · ${upperTr(n.kind.label)}',
                 style: TextStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.w800,

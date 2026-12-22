@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../legal/deadlines/legal_day.dart';
+import '../notes/secret_notes.dart';
 import '../platform/system_notices.dart';
+import 'agenda_ics.dart' show hearingCancelled;
 import 'lifeos_agenda.dart';
 import 'portal_database.dart';
 import 'uyap_notice_alerts.dart';
@@ -17,7 +20,9 @@ typedef AgendaReminder = ({
 
 /// The agenda's alarms (the audit's B23): a deadline followed is told 7, 3
 /// and 1 days before its last day, on it, and once the day after if not
-/// marked done; a hearing a day before and an hour before. Each once, kept
+/// marked done, the lawyer's own as a notice's; a hearing a day before and
+/// an hour before, unless it was cancelled; the lawyer's own work with an
+/// hour set, an hour before. Each once, kept
 /// in the database, so that the window and the phone's background check
 /// do not both tell it. Clicked, each opens the agenda at its record as
 /// `--ajanda <uid>` does (payload `ajanda:<uid>`, LifeosAgenda.uidOf).
@@ -43,27 +48,30 @@ abstract final class AgendaReminders {
       '${t.month.toString().padLeft(2, '0')}.${t.year}';
 
   /// What is due to be told at [now], each once; marked told only when
-  /// [mark] (a test's check), else by [tell] once shown.
+  /// [mark] (a test's check), else by [tell] once shown. [now] is Turkey's
+  /// clock, by which UYAP gives a hearing; [here] this device's, by which
+  /// the lawyer wrote their own work, when the two are not the same.
   static List<AgendaReminder> due(
     PortalDatabase db,
     DateTime now, {
+    DateTime? here,
     bool mark = true,
   }) {
     final today = DateTime(now.year, now.month, now.day);
     final sent = _sent(db);
     final out = <AgendaReminder>[];
-    for (final d in db.deadlines(decidedOnly: false)) {
-      if (!d.onAgenda || (d.user?.done ?? false)) continue;
-      final day = DateTime.tryParse(d.day ?? '');
-      if (day == null) continue;
-      final left = DateTime(
-        day.year,
-        day.month,
-        day.day,
-      ).difference(today).inDays;
-      if (!_deadlineStages.contains(left)) continue;
-      final key = 's|${d.record.id}|${d.day}|$left';
-      if (!sent.add(key)) continue;
+    void deadline({
+      required String id,
+      required DateTime day,
+      required String title,
+      required String uid,
+    }) {
+      // By the days alone: between two clocks' changes a day is not
+      // twenty-four hours.
+      final left = LegalDay.of(day).daysSince(LegalDay.of(today));
+      if (!_deadlineStages.contains(left)) return;
+      final key = 's|$id|${day.toIso8601String().substring(0, 10)}|$left';
+      if (!sent.add(key)) return;
       out.add((
         key: key,
         title: left < 0
@@ -71,14 +79,62 @@ abstract final class AgendaReminders {
             : left == 0
             ? 'Bugün son gün'
             : '$left gün sonra son gün',
-        body: '${d.record.title} · ${_day(day)}',
+        body: '$title · ${_day(day)}',
+        payload: 'ajanda:${LifeosAgenda.uidOf('sure', uid)}',
+      ));
+    }
+
+    final notices = <String>{};
+    for (final d in db.deadlines(decidedOnly: false)) {
+      notices.add(d.record.id);
+      if (!d.onAgenda || (d.user?.done ?? false)) continue;
+      final day = DateTime.tryParse(d.day ?? '');
+      if (day == null) continue;
+      deadline(
+        id: d.record.id,
+        day: day,
+        title: d.record.title,
+        uid: 'folio-sure-${d.record.id}',
+      );
+    }
+    // The lawyer's own, added by hand: a notice's is told above.
+    String named(AgendaItem i) =>
+        SecretNotes.rowHidden(db, i) ? 'Gizli kayıt' : i.title;
+    for (final i in db.agenda(
+      from: DateTime(today.year, today.month, today.day - 1),
+      to: DateTime(today.year, today.month, today.day + 8),
+    )) {
+      final at = i.at;
+      if (at == null || i.done || i.kind != 'deadline') continue;
+      if (notices.contains(i.id)) continue;
+      deadline(id: i.id, day: at, title: named(i), uid: 'folio-ajanda-${i.id}');
+    }
+    final clock = here ?? now;
+    for (final i in db.agenda(from: clock, to: clock.add(_hour1 * 2))) {
+      final at = i.at;
+      if (at == null || i.done || i.allDay || i.kind == 'deadline') continue;
+      final left = at.difference(clock);
+      if (left > _hour1) continue;
+      final key = 'i|${i.id}|${at.toIso8601String()}';
+      if (!sent.add(key)) continue;
+      final time =
+          '${at.hour.toString().padLeft(2, '0')}:'
+          '${at.minute.toString().padLeft(2, '0')}';
+      final minutes = left.inMinutes < 1 ? 1 : left.inMinutes;
+      out.add((
+        key: key,
+        title: minutes >= 55
+            ? '1 saat sonra $time'
+            : '$minutes dakika sonra $time',
+        body: named(i),
         payload:
-            'ajanda:${LifeosAgenda.uidOf('sure', 'folio-sure-${d.record.id}')}',
+            'ajanda:${LifeosAgenda.uidOf('gorev', 'folio-ajanda-${i.id}')}',
       ));
     }
     // A hearing begun is not told of any more; one within the day is told
     // once, within the hour once more.
     for (final h in db.hearings(from: now, to: now.add(_day1 * 2))) {
+      if (hearingCancelled(h.result?.value)) continue;
       final left = h.at.difference(now);
       if (left > _day1) continue;
       final hour = left <= _hour1;
@@ -114,9 +170,22 @@ abstract final class AgendaReminders {
   static DateTime? nextHearing(PortalDatabase db, DateTime now) {
     DateTime? next;
     for (final h in db.hearings(from: now, to: now.add(_day1 * 2))) {
+      if (hearingCancelled(h.result?.value)) continue;
       for (final at in [h.at.subtract(_day1), h.at.subtract(_hour1)]) {
         if (at.isAfter(now) && (next == null || at.isBefore(next))) next = at;
       }
+    }
+    return next;
+  }
+
+  /// The same for the lawyer's own work with an hour set, by this device's
+  /// clock: an hour before it.
+  static DateTime? nextWork(PortalDatabase db, DateTime here) {
+    DateTime? next;
+    for (final i in db.agenda(from: here, to: here.add(_day1))) {
+      if (i.at == null || i.done || i.allDay || i.kind == 'deadline') continue;
+      final at = i.at!.subtract(_hour1);
+      if (at.isAfter(here) && (next == null || at.isBefore(next))) next = at;
     }
     return next;
   }
@@ -140,7 +209,12 @@ abstract final class AgendaReminders {
     bool ask = false,
   }) async {
     final system = notices ?? SystemNotices.instance;
-    final todo = due(db, now ?? DateTime.now(), mark: false);
+    final todo = due(
+      db,
+      now ?? turkeyClock(),
+      here: now ?? DateTime.now(),
+      mark: false,
+    );
     final told = <String>[];
     final quiet = !UyapNoticeAlerts.of(db).details;
     for (final r in todo) {
@@ -174,10 +248,14 @@ abstract final class AgendaReminders {
         final db = await PortalDatabase.shared();
         await tell(db, private: private, ask: true);
         _hearing?.cancel();
-        final next = nextHearing(db, DateTime.now());
-        if (next != null) {
+        final turkey = turkeyClock(), here = DateTime.now();
+        final waits = [
+          ?nextHearing(db, turkey)?.difference(turkey),
+          ?nextWork(db, here)?.difference(here),
+        ]..sort();
+        if (waits.isNotEmpty) {
           _hearing = Timer(
-            next.difference(DateTime.now()) + const Duration(seconds: 1),
+            waits.first + const Duration(seconds: 1),
             () => unawaited(check()),
           );
         }

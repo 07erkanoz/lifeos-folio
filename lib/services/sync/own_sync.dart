@@ -371,9 +371,14 @@ class OwnSync extends ChangeNotifier {
     try {
       final file = await _file();
       await file.parent.create(recursive: true);
-      await file.writeAsString(
+      // Beside it, then in its place: cut off halfway, the parts turned off
+      // would all be on again.
+      final part = File('${file.path}.part');
+      await part.writeAsString(
         jsonEncode({'kapali': _off.toList(), 'acik': _on.toList()}),
+        flush: true,
       );
+      await part.rename(file.path);
     } catch (_) {}
     await _apply();
     notifyListeners();
@@ -516,6 +521,8 @@ class OwnSync extends ChangeNotifier {
           }
           // The agenda's pages read it again.
           if (changed) PortalSync.started?.notifyListeners();
+          // Told, not passed over: Senkron must not say all is alike.
+          if (db.mergeTrouble case final trouble?) throw trouble;
           return changed;
         },
       );

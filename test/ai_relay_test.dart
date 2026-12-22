@@ -102,6 +102,63 @@ void main() {
     );
   });
 
+  test('what the phone asked meanwhile stays and is answered next; a '
+      'conversation deleted meanwhile is not brought back', () async {
+    final db = PortalDatabase.memory();
+    addTearDown(db.dispose);
+    AiAssistant.availableForTest = true;
+    void keep(List<Map<String, Object?>> turns) => db.putAiRecord(
+      'c3',
+      AiMemory.chat,
+      '',
+      AiMemory.chatRecord(
+        title: 'Soru',
+        document: '',
+        started: DateTime(2026, 10, 30),
+        turns: turns,
+      ),
+    );
+    List<Map<String, Object?>> turns() =>
+        AiMemory.turnsOf(db.aiRecords(AiMemory.chat).single);
+    keep([
+      {'soru': 'Bir', 'bekliyor': true},
+    ]);
+    void Function()? meanwhile = () => keep([
+      ...turns(),
+      {'soru': 'İki', 'bekliyor': true},
+    ]);
+    final relay = AiRelay(
+      database: () async => db,
+      provider: (_) async => AiProvider.claude,
+      ask: (_, prompt, _, _, _) async {
+        meanwhile?.call();
+        return 'Yanıt';
+      },
+    );
+    expect(await relay.poke(), isTrue);
+    expect(turns(), hasLength(2));
+    expect(turns().first['cevap'], 'Yanıt');
+    expect(turns().last['bekliyor'], isTrue);
+    meanwhile = null;
+    expect(await relay.poke(), isTrue);
+    expect(turns().map((t) => t['cevap']), ['Yanıt', 'Yanıt']);
+
+    // One before the last, still waiting, is not passed over.
+    keep([
+      {'soru': 'Bekleyen', 'bekliyor': true},
+      {'soru': 'Yanıtlı', 'cevap': 'Var'},
+    ]);
+    expect(await relay.poke(), isTrue);
+    expect(turns().map((t) => t['cevap']), ['Yanıt', 'Var']);
+
+    keep([
+      {'soru': 'Silinecek', 'bekliyor': true},
+    ]);
+    meanwhile = () => db.removeAiRecord('c3');
+    expect(await relay.poke(), isTrue);
+    expect(db.aiRecords(AiMemory.chat), isEmpty);
+  });
+
   test('a computer with no program signed in says so in the question\'s '
       'place', () async {
     final db = PortalDatabase.memory();

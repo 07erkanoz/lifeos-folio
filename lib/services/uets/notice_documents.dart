@@ -218,7 +218,8 @@ Future<void> readNoticeDocuments(
     if (kept.length == e.attachments.length &&
         kept.every((d) => d.reader == noticeReaderVersion) &&
         [for (final d in kept) d.path].join('\n') ==
-            [for (final a in e.attachments) a.path].join('\n')) {
+            [for (final a in e.attachments) a.path].join('\n') &&
+        !await _readable(kept, now ?? DateTime.now())) {
       continue;
     }
     final parts = db.manifest(e.noticeId).parts;
@@ -260,6 +261,20 @@ Future<void> readNoticeDocuments(
     db.saveNoticeDocuments(e.noticeId, docs);
     onRead?.call(e.noticeId);
   }
+}
+
+/// Whether one of [docs] that could not be read may be now: a file that was
+/// not there (its disk not mounted) is, or a day has gone by since one
+/// would not open.
+Future<bool> _readable(List<NoticeDocument> docs, DateTime now) async {
+  for (final d in docs) {
+    if (d.state == 'kayip' && await File(d.path).exists()) return true;
+    if (d.state == 'okunamadi' &&
+        now.difference(d.readAt).abs() > const Duration(days: 1)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// The part of the notice's list a document saved as [name] is: the same

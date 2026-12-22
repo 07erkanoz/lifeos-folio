@@ -27,6 +27,7 @@
         android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="${appIcon}"
+        android:allowBackup="false"
         android:requestLegacyExternalStorage="true">
         <!-- Hat (telefon uygulaması) için veri kapısı: müvekkil özeti ve görüşme notları.
              exported, ama HatSaglayici her çağrıda çağıranın paketini ve imzasını denetler. -->

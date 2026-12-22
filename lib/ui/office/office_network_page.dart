@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../services/legal/citation.dart' show upperTr;
 import '../../services/office/office_ledger.dart';
 import '../../services/office/office_network.dart';
 import '../../services/office/office_transfer.dart';
@@ -309,7 +310,7 @@ class _OfficeNetworkPageState extends State<OfficeNetworkPage> {
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
         .take(2)
-        .map((w) => w.substring(0, 1).toUpperCase())
+        .map((w) => upperTr(w.substring(0, 1)))
         .join();
     final tones = [
       FolioPalette.tone(const Color(0xFF2B5EA8)),

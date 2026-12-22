@@ -74,7 +74,10 @@ void main() {
     );
     tablet.incoming.value!.confirm();
     asking.confirm();
-    await until(() => pc.self!.userId == tablet.self!.userId);
+    // Told once the key was taken there.
+    await until(() => asking.keyed != null);
+    expect(asking.keyed, isTrue);
+    expect(pc.self!.userId, tablet.self!.userId);
     pc.seenForTesting(tablet.self!);
     tablet.seenForTesting(pc.self!);
     LiveShare.instance.listen(tablet);
@@ -358,6 +361,41 @@ void main() {
     await host.remove(mert.self!.deviceId);
     await until(() => session.ended);
     expect(session.document, isNull);
+  });
+
+  test('a colleague taken off the office is shown it no more', () async {
+    final deniz = await folio('deniz-pc', name: 'Av. Deniz Kaya');
+    final mert = await folio('mert-pc', name: 'Av. Mert Yıldız');
+    final asking = deniz.pair(mert.self!)!;
+    await until(() => mert.incoming.value?.code != null);
+    mert.incoming.value!.confirm();
+    asking.confirm();
+    await until(
+      () =>
+          deniz.isKnown(mert.self!.deviceId) &&
+          mert.isKnown(deniz.self!.deviceId),
+    );
+    deniz.seenForTesting(mert.self!);
+    mert.seenForTesting(deniz.self!);
+    LiveShare.instance.listen(mert);
+    await deniz.foundOffice('Kaya Hukuk Bürosu');
+    await deniz.admit(mert.self!.deviceId, OfficeRole.lawyer);
+    await until(() => mert.ledger.members.length == 2);
+    final host = LiveShareHost(
+      title: 'Bilirkişi itirazı',
+      snapshot: () =>
+          (delta: (Delta()..insert('Metin\n')).toJson(), blocks: <DocBlock>[]),
+      blockCount: () => 0,
+      heartbeat: const Duration(seconds: 1),
+      network: deniz,
+    );
+    await host.invite(mert.self!.deviceId, 'Av. Mert Yıldız', office: true);
+    await until(() => LiveShare.instance.incoming.value.isNotEmpty);
+    final session = LiveShare.instance.incoming.value.single..accept();
+    await until(() => session.ready);
+    expect(await deniz.removeMember(mert.self!.deviceId), isNull);
+    await until(() => session.ended);
+    expect(host.peers.value, isEmpty);
   });
 
   /// [p] as a Folio that may be invited announces itself.

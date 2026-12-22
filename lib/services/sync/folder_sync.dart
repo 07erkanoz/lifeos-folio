@@ -56,6 +56,53 @@ class OfferedFolder {
   final String id, name, from, fromName;
 }
 
+/// What a file is at: its contents' hash ([hash] null when it was taken
+/// off) and how many changes of each device it holds ([seen]). A device
+/// counts its own changes only, so that of two versions the one that holds
+/// every change of the other is the newer, however many devices there are
+/// and in whatever order they met; two that each hold a change the other
+/// has not were changed on both.
+class FileVersion {
+  const FileVersion(this.hash, this.seen);
+  final String? hash;
+  final Map<String, int> seen;
+
+  /// Changed here, on [device], to [hash].
+  FileVersion changed(String device, String? hash) =>
+      FileVersion(hash, {...seen, device: (seen[device] ?? 0) + 1});
+
+  /// [hash], holding the changes of both.
+  FileVersion withSeen(Map<String, int> other, String? hash) =>
+      FileVersion(hash, {
+        ...seen,
+        for (final MapEntry(:key, :value) in other.entries)
+          key: max(value, seen[key] ?? 0),
+      });
+
+  static bool _holds(Map<String, int> a, Map<String, int> b) =>
+      b.entries.every((e) => (a[e.key] ?? 0) >= e.value);
+
+  /// Whether [a] holds all of [b] and more.
+  static bool newer(Map<String, int> a, Map<String, int> b) =>
+      _holds(a, b) && !_holds(b, a);
+
+  static Map<String, int>? seenFrom(Object? j) => j is! Map
+      ? null
+      : {
+          for (final MapEntry(:key, :value) in j.entries)
+            if (value is int && value > 0) '$key': value,
+        };
+
+  Map<String, Object?> toJson() => {'h': ?hash, 'v': seen};
+
+  static FileVersion? fromJson(Object? j) => j is! Map
+      ? null
+      : FileVersion(
+          j['h'] is String ? j['h'] as String : null,
+          seenFrom(j['v']) ?? const {},
+        );
+}
+
 /// Senkron's folders (docs/buro.md): each device sends the other what it
 /// has newer, by the file's contents; what both changed is kept twice,
 /// the other's copy under the name of the device it came from; a file
@@ -100,6 +147,9 @@ class FolderSync extends ChangeNotifier {
   /// Folder → file → when it was taken off.
   final _removed = <String, Map<String, int>>{};
 
+  /// Folder → file → its version here, one taken off too.
+  final _versions = <String, Map<String, FileVersion>>{};
+
   /// File → (size, modified, hash): hashed again only when changed.
   final _hashes = <String, (int, int, String)>{};
 
@@ -128,6 +178,12 @@ class FolderSync extends ChangeNotifier {
           );
           (j['silinen'] as Map? ?? const {}).forEach(
             (id, m) => _removed['$id'] = (m as Map).cast<String, int>(),
+          );
+          (j['surum'] as Map? ?? const {}).forEach(
+            (id, m) => _versions['$id'] = {
+              for (final e in (m as Map).entries)
+                '${e.key}': ?FileVersion.fromJson(e.value),
+            },
           );
         }
       }
@@ -174,6 +230,7 @@ class FolderSync extends ChangeNotifier {
             'klasorler': [for (final f in folders.values) f.toJson()],
             'taban': _base,
             'silinen': _removed,
+            'surum': _versions,
           }),
           flush: true,
         );
@@ -248,6 +305,7 @@ class FolderSync extends ChangeNotifier {
     folders.remove(id);
     _base.remove(id);
     _removed.remove(id);
+    _versions.remove(id);
     await _save();
     notifyListeners();
   }
@@ -317,7 +375,27 @@ class FolderSync extends ChangeNotifier {
       for (final rel in removed.keys)
         if (stats.containsKey(rel)) rel,
     ];
-    if (gone.isNotEmpty || back.isNotEmpty) {
+    var counted = false;
+    if (_net.self?.deviceId case final me?) {
+      final versions = _versions[f.id] ??= {};
+      for (final MapEntry(key: rel, value: (_, _, sum)) in out.entries) {
+        final kept = versions[rel];
+        if (kept?.hash == sum) continue;
+        // Kept alike before versions were counted: no change of this
+        // device's, or it would seem newer than a real one elsewhere.
+        versions[rel] = kept == null && base[rel] == sum
+            ? FileVersion(sum, const {})
+            : (kept ?? const FileVersion(null, {})).changed(me, sum);
+        counted = true;
+      }
+      for (final rel in gone) {
+        versions[rel] = (versions[rel] ?? const FileVersion(null, {})).changed(
+          me,
+          null,
+        );
+      }
+    }
+    if (gone.isNotEmpty || back.isNotEmpty || counted) {
       for (final rel in gone) {
         base.remove(rel);
         removed[rel] = DateTime.now().millisecondsSinceEpoch;
@@ -360,6 +438,10 @@ class FolderSync extends ChangeNotifier {
               e.key: [e.value.$1, e.value.$2, e.value.$3],
           },
           'silinen': _removed[f.id] ?? const <String, int>{},
+          'surum': {
+            for (final e in (_versions[f.id] ?? const {}).entries)
+              e.key: e.value.seen,
+          },
         },
     ],
   };
@@ -408,18 +490,34 @@ class FolderSync extends ChangeNotifier {
     final theirRemoved = (theirs['silinen'] as Map? ?? const {})
         .cast<String, Object?>();
     final theirSince = theirs['since'] is int ? theirs['since'] as int : null;
+    // Null from an older Folio, which counts none: told by what was last
+    // alike, as it does itself.
+    final theirSeen = theirs['surum'] is Map ? theirs['surum'] as Map : null;
+    final versions = _versions[f.id] ??= {};
+    Map<String, int> seenHere(String rel) => versions[rel]?.seen ?? const {};
+    Map<String, int> seenThere(String rel) =>
+        FileVersion.seenFrom(theirSeen?[rel]) ?? const {};
     // Taken off there after it was last alike, and not changed here since:
     // to the bin here.
     for (final MapEntry(key: rel, value: at) in theirRemoved.entries) {
       final mineNow = index[rel];
-      // Unchanged here since alike: by contents, not by the two clocks.
-      if (at is! int || mineNow == null || base[rel] != mineNow.$3) continue;
+      if (at is! int || mineNow == null) continue;
+      // By what each holds, not by the two clocks: a file brought back
+      // since holds the taking off, and stays.
+      if (theirSeen != null
+          ? !FileVersion.newer(seenThere(rel), seenHere(rel))
+          : base[rel] != mineNow.$3) {
+        continue;
+      }
       // Not moved (held open, not allowed): left as it was, to be tried
       // again next time, not taken for gone and so sent back as new.
       if (!await _toBin(f, rel)) continue;
       index.remove(rel);
       base.remove(rel);
       removedHere[rel] = at;
+      versions[rel] = theirSeen != null
+          ? FileVersion(null, seenThere(rel))
+          : (versions[rel] ?? const FileVersion(null, {})).changed(from, null);
     }
     // What this device has that they have not, or older.
     final push = <String>[];
@@ -427,11 +525,28 @@ class FolderSync extends ChangeNotifier {
       final there = theirIndex[rel];
       if (there == null) {
         // Taken off there and not changed here since: going to the bin.
-        if (theirRemoved.containsKey(rel) && base[rel] == mine.$3) continue;
+        if (theirRemoved.containsKey(rel) &&
+            (theirSeen != null
+                ? FileVersion.newer(seenThere(rel), seenHere(rel))
+                : base[rel] == mine.$3)) {
+          continue;
+        }
         if (theirSince != null && mine.$2 < theirSince) continue;
         push.add(rel);
       } else if (there.$3 == mine.$3) {
         base[rel] = mine.$3;
+        versions[rel] = (versions[rel] ?? const FileVersion(null, {})).withSeen(
+          seenThere(rel),
+          mine.$3,
+        );
+      } else if (theirSeen != null) {
+        if (FileVersion.newer(seenHere(rel), seenThere(rel))) {
+          push.add(rel);
+        } else if (!FileVersion.newer(seenThere(rel), seenHere(rel)) &&
+            (_net.self?.deviceId ?? '').compareTo(from) < 0) {
+          // Changed on both: as below.
+          push.add(rel);
+        }
       } else if (there.$3 == base[rel]) {
         // Changed here only.
         push.add(rel);
@@ -458,7 +573,11 @@ class FolderSync extends ChangeNotifier {
       await _net.send(
         peer,
         [for (final rel in batch) _inside(f.path, rel)!],
-        meta: {'senkron': f.id, 'yollar': jsonEncode(batch)},
+        meta: {
+          'senkron': f.id,
+          'yollar': jsonEncode(batch),
+          'surum': jsonEncode([for (final rel in batch) seenHere(rel)]),
+        },
       );
     }
   }
@@ -473,6 +592,11 @@ class FolderSync extends ChangeNotifier {
     } catch (_) {
       rels = const [];
     }
+    List<Object?>? seen;
+    try {
+      final j = jsonDecode('${t.meta['surum'] ?? 'null'}');
+      if (j is List && j.length == rels.length) seen = j;
+    } catch (_) {}
     if (f == null || rels.length != t.files.length) {
       // No place for them: not left lying in the staging folder.
       for (final path in t.saved) {
@@ -482,7 +606,10 @@ class FolderSync extends ChangeNotifier {
     }
     final placed = <String, String>{};
     final base = _base[f.id] ??= {};
+    final versions = _versions[f.id] ??= {};
+    final me = _net.self?.deviceId ?? '';
     for (var i = 0; i < t.files.length && i < t.saved.length; i++) {
+      final theirs = FileVersion.seenFrom(seen?[i]);
       final rel = '${rels[i]}';
       final target = _inside(f.path, rel);
       final came = File(t.saved[i]);
@@ -498,14 +625,38 @@ class FolderSync extends ChangeNotifier {
             await came.delete().catchError((Object _) => came);
             base[rel] = sum;
             placed[rel] = sum;
+            versions[rel] = (versions[rel] ?? const FileVersion(null, {}))
+                .withSeen(theirs ?? const {}, sum);
             continue;
           }
-          if (sum != base[rel]) {
+          var mine = versions[rel] ?? const FileVersion(null, {});
+          // Written here since it was last looked at.
+          if (mine.hash != null && mine.hash != sum) {
+            versions[rel] = mine = mine.changed(me, sum);
+          }
+          if (theirs != null && FileVersion.newer(mine.seen, theirs)) {
+            // Changed here again while it was on its way: this one stays.
+            await came.delete().catchError((Object _) => came);
+            continue;
+          }
+          if (theirs == null && sum == base[rel]) {
+            // An older Folio cannot say whether it knew of this one: kept
+            // in the bin, should it not have.
+            await _toBin(f, rel, copy: true);
+          } else if (theirs == null || !FileVersion.newer(theirs, mine.seen)) {
             // Changed here too: kept, under this device's name.
             await here.rename(
               _copyName(target, _net.self?.device ?? 'bu cihaz'),
             );
           }
+        }
+        // Taken off here after what they sent: not brought back by it.
+        if (theirs != null &&
+            versions[rel]?.hash == null &&
+            FileVersion.newer(versions[rel]?.seen ?? const {}, theirs) &&
+            !await here.exists()) {
+          await came.delete().catchError((Object _) => came);
+          continue;
         }
         await here.parent.create(recursive: true);
         await _place(came, target);
@@ -514,8 +665,13 @@ class FolderSync extends ChangeNotifier {
         // and sent again next time; the batch's others go on.
         continue;
       }
-      base[rel] = t.files[i].sha256;
-      placed[rel] = t.files[i].sha256;
+      final sum = t.files[i].sha256;
+      final kept = versions[rel] ?? const FileVersion(null, {});
+      versions[rel] = theirs != null
+          ? kept.withSeen(theirs, sum)
+          : kept.changed(t.peer.deviceId, sum);
+      base[rel] = sum;
+      placed[rel] = sum;
       _removed[f.id]?.remove(rel);
     }
     await _save();
@@ -582,8 +738,8 @@ class FolderSync extends ChangeNotifier {
     return name;
   }
 
-  /// Whether [rel] went to the bin.
-  Future<bool> _toBin(SyncedFolder f, String rel) async {
+  /// Whether [rel] went to the bin; with [copy] it stays in its place too.
+  Future<bool> _toBin(SyncedFolder f, String rel, {bool copy = false}) async {
     final from = _inside(f.path, rel);
     if (from == null) return false;
     try {
@@ -600,6 +756,10 @@ class FolderSync extends ChangeNotifier {
           dir.path,
           '${p.basenameWithoutExtension(from)} ($n)${p.extension(from)}',
         );
+      }
+      if (copy) {
+        await File(from).copy(to);
+        return true;
       }
       try {
         await File(from).rename(to);

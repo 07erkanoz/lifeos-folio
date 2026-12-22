@@ -326,9 +326,13 @@ class ReceivedCase {
 
   static ReceivedCase? fromPaths(List<String> saved) {
     // Each case comes to a folder of its own, its details by their name.
-    final json = saved
-        .where((s) => p.basename(s) == TaskPackage.detailsName)
-        .firstOrNull;
+    // Sent twice by an older Folio, the second took "(2)": the last is the
+    // newest.
+    final stem = RegExp.escape(
+      p.basenameWithoutExtension(TaskPackage.detailsName),
+    );
+    final details = RegExp('^$stem( \\(\\d+\\))?\\.json\$');
+    final json = saved.where((s) => details.hasMatch(p.basename(s))).lastOrNull;
     if (json == null) return null;
     try {
       final d = jsonDecode(File(json).readAsStringSync());

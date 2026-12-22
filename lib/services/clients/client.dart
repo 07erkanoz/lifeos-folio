@@ -795,6 +795,7 @@ class ClientRecord {
     bool? locked,
     bool? removed,
     String? person,
+    DateTime? updated,
   }) => ClientRecord(
     id: id,
     clientId: clientId,
@@ -802,7 +803,7 @@ class ClientRecord {
     data: data ?? this.data,
     created: created,
     by: by,
-    updated: DateTime.now(),
+    updated: updated ?? DateTime.now(),
     locked: locked ?? this.locked,
     removed: removed ?? this.removed,
     person: person ?? this.person,

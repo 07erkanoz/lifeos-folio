@@ -4265,7 +4265,7 @@ class _EditorWidgetState extends State<EditorWidget>
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
             child: Text(
-              t.group.toUpperCase(),
+              upperTr(t.group),
               style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w800,

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/legal/citation.dart' show upperTr;
 import '../../services/ai/ai_refresh.dart';
 import '../../services/voice/ajan_approval.dart';
 import '../../services/voice/ajan_link.dart';
@@ -1105,7 +1106,7 @@ class _JarvisViewState extends State<JarvisView>
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    st.headCaps ? link.title.toUpperCase() : link.title,
+                    st.headCaps ? upperTr(link.title) : link.title,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -1247,7 +1248,7 @@ class _JarvisViewState extends State<JarvisView>
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    st.headCaps ? title.toUpperCase() : title,
+                    st.headCaps ? upperTr(title) : title,
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,

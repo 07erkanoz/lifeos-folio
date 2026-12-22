@@ -26,12 +26,12 @@ void main() {
   late PortalDatabase db;
   late Directory root;
   var package = Uint8List(0);
-  var busyOnce = false;
+  var busyOnce = false, cutLine = false;
   final asked = <String>[];
 
   setUp(() async {
     asked.clear();
-    busyOnce = false;
+    busyOnce = cutLine = false;
     root = Directory.systemTemp.createTempSync('folio-uets-');
     package = _zip({
       'UstYazi/ustyazi.pdf': utf8.encode('%PDF zarf'),
@@ -44,6 +44,10 @@ void main() {
       await utf8.decoder.bind(r).join();
       final path = r.uri.path.replaceFirst('/v1/', '');
       asked.add(path);
+      if (cutLine && path.endsWith('_download')) {
+        (await r.response.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
       if (path == 'messages/m1/_download') {
         if (busyOnce) {
           busyOnce = false;
@@ -105,7 +109,7 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
-  Future<void> fetch(String envelopeText, {Set<String>? only}) =>
+  Future<String?> fetch(String envelopeText, {Set<String>? only}) =>
       fetchNoticePackages(
         api,
         db,
@@ -211,5 +215,28 @@ void main() {
     expect(asked, isNot(contains('messages/old/_download')));
     await fetch('x', only: {'old'});
     expect(asked, contains('messages/old/_download'));
+  });
+
+  test('a line that breaks is held against no package: they come at the '
+      'next sync, not a day later', () async {
+    cutLine = true;
+    expect(await fetch('x'), contains('Bağlantı koptu'));
+    expect(db.envelope('m1'), isNull);
+    cutLine = false;
+    expect(await fetch('x'), isNull);
+    expect(db.envelope('m1')!.state, 'indirildi');
+  });
+
+  test('one that failed is fetched again at once when it is asked for, '
+      'however old', () async {
+    final good = package;
+    package = Uint8List.fromList(utf8.encode('not a zip'));
+    await fetch('x');
+    expect(db.envelope('m1')!.state, 'hata');
+    package = good;
+    await fetch('x');
+    expect(db.envelope('m1')!.state, 'hata', reason: 'bir gün bekler');
+    await fetch('x', only: {'m1'});
+    expect(db.envelope('m1')!.state, 'indirildi');
   });
 }

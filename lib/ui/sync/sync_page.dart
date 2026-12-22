@@ -438,7 +438,7 @@ class _SyncPageState extends State<SyncPage> {
   /// lacks (docs/senkron-plan.md R0): null when all is.
   String? _stoppedText(String deviceId) {
     final parts = _net.stoppedParts[deviceId];
-    if (parts == null || parts.isEmpty) return null;
+    final failed = _net.failedParts[deviceId] ?? const <String>{};
     const names = {
       OwnSync.agenda: 'Ajanda ve müvekkiller',
       OwnSync.profilePart: 'Profil',
@@ -451,8 +451,14 @@ class _SyncPageState extends State<SyncPage> {
       OwnSync.aiPart: 'Yapay zekâ kayıtları',
       OwnSync.apiKeysPart: 'Yapay zekâ API anahtarları',
     };
-    final what = [for (final p in parts.keys) names[p] ?? p];
-    return '${what.join(', ')} bu cihazla eşitlenmiyor. Bu cihazdaki Folio '
+    String said(Iterable<String> keys) =>
+        [for (final p in keys) names[p] ?? p].join(', ');
+    if (parts == null || parts.isEmpty) {
+      return failed.isEmpty
+          ? null
+          : '${said(failed)} son eşitlemede aktarılamadı; yeniden denenecek.';
+    }
+    return '${said(parts.keys)} bu cihazla eşitlenmiyor. Bu cihazdaki Folio '
         'eski; güncelleyince kendiliğinden sürer.';
   }
 

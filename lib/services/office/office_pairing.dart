@@ -75,7 +75,7 @@ class OfficePairing extends ChangeNotifier {
   /// What it went over: the relay's, when [keepLink].
   OfficeWire? get link => _link;
 
-  /// Over the relay, once done: whether the person's key then went over
+  /// Of two devices of one person, once done: whether the person's key then went over
   /// and was kept (true), or did not (false); null until it is told.
   bool? get keyed => _keyed;
   bool? _keyed;

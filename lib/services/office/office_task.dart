@@ -289,6 +289,19 @@ class TaskEvent {
     );
   }
 
+  /// Now, or just after [last], the step this one answers, when its
+  /// writer's clock is ahead: an approval must not sort before what it
+  /// approves. A clock a day or more ahead is wrong, and not followed.
+  static DateTime _after(DateTime? last) {
+    final now = DateTime.now();
+    if (last == null ||
+        last.isBefore(now) ||
+        last.difference(now) > const Duration(days: 1)) {
+      return now;
+    }
+    return last.add(const Duration(milliseconds: 1));
+  }
+
   static TaskEvent create(
     TaskEventKind kind,
     String by,
@@ -298,13 +311,14 @@ class TaskEvent {
     String? itemId,
     List<String> files = const [],
     String? device,
+    DateTime? after,
   }) => TaskEvent(
     id: _newId(),
     device: device,
     kind: kind,
     by: by,
     byName: byName,
-    at: DateTime.now(),
+    at: _after(after),
     text: text,
     percent: percent,
     itemId: itemId,
@@ -422,6 +436,8 @@ class OfficeTask {
     }
     return stage == TaskStage.review ? 100 : 0;
   }
+
+  bool get cancelled => stage == TaskStage.cancelled;
 
   bool get open => stage != TaskStage.done && stage != TaskStage.cancelled;
 

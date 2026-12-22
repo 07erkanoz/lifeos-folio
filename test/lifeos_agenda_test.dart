@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:evrak_convert/services/legal/deadlines/legal_day.dart';
 import 'package:evrak_convert/services/platform/agenda_launch.dart';
 import 'package:evrak_convert/services/portal/agenda_reminders.dart';
 import 'package:evrak_convert/services/portal/lifeos_agenda.dart';
@@ -80,12 +81,7 @@ void main() {
       expect(h['title'], 'Duruşma');
       expect(
         h['start'],
-        matches(RegExp(r'^2026-10-29T10:30:00[+-]\d\d:\d\d$')),
-      );
-      expect(
-        DateTime.parse(h['start'] as String)
-            .isAtSameMomentAs(DateTime(2026, 10, 29, 10, 30)),
-        isTrue,
+        _at(turkeyInstant(DateTime(2026, 10, 29, 10, 30)).toUtc()),
       );
       expect(h['allDay'], isFalse);
       expect(h['minutes'], 60);
@@ -136,9 +132,15 @@ void main() {
       final events = LifeosAgenda.events(db, now);
       final starts = [for (final e in events) e['start'] as String];
       expect(starts, hasLength(3));
-      expect(starts[0], startsWith('2026-09-27T09:00'));
+      expect(
+        starts[0],
+        _at(turkeyInstant(DateTime(2026, 9, 27, 9, 0)).toUtc()),
+      );
       expect(starts[1], '2027-02-24');
-      expect(starts[2], startsWith('2027-02-24T16:00'));
+      expect(
+        starts[2],
+        _at(turkeyInstant(DateTime(2027, 2, 24, 16, 0)).toUtc()),
+      );
       final doc = jsonDecode(LifeosAgenda.encode(events, now)) as Map;
       expect(doc['schema'], 1);
       expect(doc['range'], {'from': '2026-09-27', 'to': '2027-02-24'});
@@ -174,7 +176,10 @@ void main() {
         seen(DateTime(2026, 12, 9, 14, 30), PortalChannel.uyapWeb, 'W1'),
       ], complete: true);
       final moved = LifeosAgenda.events(db, now, ids: ids).single;
-      expect(moved['start'], startsWith('2026-12-09T14:30'));
+      expect(
+        moved['start'],
+        _at(turkeyInstant(DateTime(2026, 12, 9, 14, 30)).toUtc()),
+      );
       expect(moved['uid'], first);
       // Kept across writes, and leads back to the hearing.
       final again = LifeosAgendaIds.fromJson(
@@ -298,7 +303,10 @@ void main() {
         hearing(DateTime(2026, 11, 2, 9)),
       ], complete: true);
       expect(await writer.check(), isTrue);
-      expect(events().single['start'], startsWith('2026-11-02T09:00'));
+      expect(
+        events().single['start'],
+        _at(turkeyInstant(DateTime(2026, 11, 2, 9, 0)).toUtc()),
+      );
 
       // The day turns, past the 30 days kept: written without it.
       clock = DateTime(2026, 12, 3, 0, 0, 20);
@@ -407,3 +415,10 @@ void main() {
     });
   });
 }
+
+/// A moment as the file writes it, in whatever zone this device is: a
+/// hearing's hour is Turkey's everywhere.
+Matcher _at(DateTime moment) => predicate<Object?>(
+  (v) => v is String && DateTime.parse(v).isAtSameMomentAs(moment),
+  'the moment $moment',
+);

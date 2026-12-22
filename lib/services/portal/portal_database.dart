@@ -710,6 +710,11 @@ class PortalDatabase {
   /// without it (UYAP Mobil's list has no body); the lawyer's own read or
   /// unread is never touched. The rows new to Folio, for the desktop's
   /// word of them.
+  bool hasUyapNotice(UyapNoticeRow r) => _db.select(
+    'SELECT 1 FROM uyap_notice WHERE source=? AND id=?',
+    [r.source.name, r.id],
+  ).isNotEmpty;
+
   List<UyapNoticeRow> saveUyapNotices(
     Iterable<UyapNoticeRow> rows, {
     DateTime? now,
@@ -934,13 +939,15 @@ class PortalDatabase {
   /// removes a hearing in the window it no longer lists: a moved hearing is
   /// a new one, and the old one would otherwise stay forever. The mobile
   /// API's answer never removes anything; a gap in a window is not a
-  /// cancellation.
+  /// cancellation. Nor is a hearing of a case in [unread], whose row came
+  /// but could not be read.
   void mergeHearings(
     PortalChannel channel,
     DateTime from,
     DateTime to,
     List<PortalHearing> incoming, {
     required bool complete,
+    Set<String> unread = const {},
   }) => _transaction(() {
     final read = _db.prepare('SELECT json FROM hearings WHERE key=?');
     final write = _db.prepare(
@@ -975,7 +982,9 @@ class PortalDatabase {
         final paperOnly =
             old.ids.isNotEmpty &&
             old.ids.keys.every((c) => c == PortalChannel.uets);
-        if (!keep.contains(old.key) && !paperOnly) {
+        if (!keep.contains(old.key) &&
+            !paperOnly &&
+            !unread.contains(old.number)) {
           _db.execute('DELETE FROM hearings WHERE key=?', [old.key]);
         }
       }
@@ -1404,12 +1413,16 @@ class PortalDatabase {
   /// to (a deadline chosen, whom the lawyer acts for), to be made again.
   Set<String> mergedNotices = const {};
 
+  /// Why the last [agendaMerge] did not take all of it; null when it did.
+  Object? mergeTrouble;
+
   /// Takes another device's [agendaExport]: of each row and decision, each
   /// group as the later of the two changed it; a row taken off or not by
   /// the later lifecycle version. True when anything here changed.
   bool agendaMerge(Object? theirs) {
     if (theirs is! Map) return false;
     var changedHere = false;
+    mergeTrouble = null;
     _db.execute('BEGIN');
     try {
       // Group by group, each the later version's (R1); taken off or not
@@ -1439,8 +1452,9 @@ class PortalDatabase {
       mergedNotices = touched;
       _fillConfirmedDays();
       _db.execute('COMMIT');
-    } catch (_) {
+    } catch (e) {
       _db.execute('ROLLBACK');
+      mergeTrouble = e;
       return false;
     }
     // In a transaction of its own: what the agenda took stands if a client
@@ -1453,7 +1467,9 @@ class PortalDatabase {
       if (!allowed) {
         forgetClientMoney(keepPerson: clientPerson?.call() ?? '');
       }
-    } catch (_) {}
+    } catch (e) {
+      mergeTrouble = e;
+    }
     return changedHere;
   }
 

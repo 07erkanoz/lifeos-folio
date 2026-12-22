@@ -75,3 +75,20 @@ LegalDay turkeyDay(DateTime instant) {
 /// Turkey stopped turning its clocks back.
 bool turkeyOffsetKnown(DateTime instant) =>
     !instant.toUtc().isBefore(DateTime.utc(2016, 9, 6, 21));
+
+/// What a clock in Turkey shows at [instant] (now), with no zone: what the
+/// times UYAP gives are held against, wherever the device is.
+DateTime turkeyClock([DateTime? instant]) {
+  final t = (instant ?? DateTime.now()).toUtc().add(const Duration(hours: 3));
+  return DateTime(t.year, t.month, t.day, t.hour, t.minute, t.second);
+}
+
+/// The instant a clock in Turkey shows [shown], a time UYAP gives.
+DateTime turkeyInstant(DateTime shown) => DateTime.utc(
+  shown.year,
+  shown.month,
+  shown.day,
+  shown.hour,
+  shown.minute,
+  shown.second,
+).subtract(const Duration(hours: 3));

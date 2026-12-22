@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../services/legal/citation.dart' show upperTr;
 import '../../services/office/office_network.dart';
 import '../../services/portal/portal_database.dart';
 import '../../services/portal/portal_sync.dart';
@@ -2502,7 +2503,7 @@ class _CaseRowState extends State<_CaseRow> {
             borderRadius: BorderRadius.circular(4),
           ),
           child: Text(
-            kind.label.toUpperCase().replaceAll('I', 'I'),
+            upperTr(kind.label),
             style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w800,
@@ -2667,7 +2668,7 @@ class _CaseRowState extends State<_CaseRow> {
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              kind.label.toUpperCase(),
+                              upperTr(kind.label),
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w800,

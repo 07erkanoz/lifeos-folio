@@ -1339,6 +1339,8 @@ class PortalSync extends ChangeNotifier {
     return n.isEmpty || n.startsWith('uyap ');
   }
 
+  static const _uetsOpenKey = 'uets_yarim_liste';
+
   void _uetsChanged() {
     _keepUets();
     notifyListeners();
@@ -1349,7 +1351,20 @@ class PortalSync extends ChangeNotifier {
   /// The UETS inbox, from a day before the newest notice kept (or the last
   /// ninety days the first time), merged into the database; then each
   /// untied notice is matched to a case (§9.8).
-  Future<void> syncUets() => _run(PortalChannel.uets, (db) async {
+  Future<void> syncUets() async {
+    if (state(PortalChannel.uets).running) return;
+    UetsSession? read;
+    do {
+      read = _uets.session.value;
+      await _syncUets();
+      // The session ended under the reading and a new one is here: what
+      // that one could not ask for is asked for now.
+    } while (_uets.connected &&
+        !identical(read, _uets.session.value) &&
+        !_disposed);
+  }
+
+  Future<void> _syncUets() => _run(PortalChannel.uets, (db) async {
     if (!_uets.connected) return null;
     final refused = await _checkUetsAccount(db);
     if (refused != null) {
@@ -1366,11 +1381,15 @@ class PortalSync extends ChangeNotifier {
     // weeks again, every time, for what was read or deemed read since.
     final full = db.meta('uets_full_listing') != '1';
     final recent = DateTime.now().subtract(const Duration(days: 45));
-    final since = full || newest == null
-        ? null
-        : newest.subtract(const Duration(days: 1)).isBefore(recent)
-        ? newest.subtract(const Duration(days: 1))
-        : recent;
+    // From where a listing that did not end was to begin: the newest notice
+    // kept says nothing of the folder that failed.
+    final open = DateTime.tryParse(db.meta(_uetsOpenKey) ?? '');
+    var from = recent;
+    for (final at in [newest?.subtract(const Duration(days: 1)), open]) {
+      if (at != null && at.isBefore(from)) from = at;
+    }
+    final since = full || newest == null ? null : from;
+    if (since != null) db.setMeta(_uetsOpenKey, since.toIso8601String());
     var whole = true;
     // Every folder of the box but the bin: what the lawyer moved to the
     // archive or a folder of their own is still a notice.
@@ -1391,6 +1410,7 @@ class PortalSync extends ChangeNotifier {
       }
     }
     if (full && whole) db.setMeta('uets_full_listing', '1');
+    if (whole) db.setMeta(_uetsOpenKey, '');
     await _fetchManifests(db);
     // The deadlines from the documents' names at once; each package then
     // makes its own notice's again as it comes, not after the whole box.
@@ -1400,8 +1420,9 @@ class PortalSync extends ChangeNotifier {
     // UETS asks UYAP nothing (docs/uyap-hedef-harita.md §4 T): the parties
     // of a notice's case come from its package, or from the case's reading.
     final root = await _packageRoot();
+    String? cut;
     if (root != null) {
-      await fetchNoticePackages(
+      cut = await fetchNoticePackages(
         _uets,
         db,
         root: root,
@@ -1447,7 +1468,7 @@ class PortalSync extends ChangeNotifier {
       refreshNoticeEvents(db);
     }
     return whole
-        ? null
+        ? cut
         : 'UETS listesinin tamamı alınamadı; eşitlemeyi yeniden deneyin.';
   });
 
@@ -1460,7 +1481,7 @@ class PortalSync extends ChangeNotifier {
     if (root == null) return null;
     final db = await _database();
     await _loadDeadlineContext();
-    await fetchNoticePackages(
+    final cut = await fetchNoticePackages(
       _uets,
       db,
       root: root,
@@ -1478,6 +1499,7 @@ class PortalSync extends ChangeNotifier {
     );
     refreshNoticeEvents(db);
     notifyListeners();
+    if (cut != null) return cut;
     final e = db.envelope(id);
     return e?.state == 'hata' ? e?.error ?? 'Paket alınamadı.' : null;
   }
@@ -1501,6 +1523,7 @@ class PortalSync extends ChangeNotifier {
     for (var i = 0; i < due.length; i++) {
       if (!_uets.connected) return;
       _progress(PortalChannel.uets, 'Ekler ${i + 1}/${due.length}');
+      final session = _uets.session.value;
       try {
         final parts = await _uets.parts(due[i]);
         db.saveManifest(due[i], [
@@ -1515,7 +1538,13 @@ class PortalSync extends ChangeNotifier {
         return;
       } on HandshakeException {
         return;
+      } on UetsBusy {
+        return;
       } catch (e) {
+        // The session's end, not this notice's fault.
+        if (!_uets.connected || !identical(session, _uets.session.value)) {
+          return;
+        }
         db.saveManifest(due[i], null, error: '$e');
       }
     }
@@ -1951,13 +1980,34 @@ class PortalSync extends ChangeNotifier {
       try {
         final rows = <UyapNoticeRow>[];
         String? after;
-        for (var page = 0; page < (first ? 10 : 2); page++) {
+        // Then back to one that is known: after a long holiday more than
+        // two pages may be new.
+        const most = 20;
+        var met = first;
+        for (var page = 0; page < (first ? 10 : most); page++) {
           final got = await _mobile.noticeRows(after: after);
-          if (got.isEmpty) break;
-          rows.addAll(got.map(UyapNoticeRow.fromMobile).nonNulls);
+          if (got.isEmpty) {
+            met = true;
+            break;
+          }
+          final read = got.map(UyapNoticeRow.fromMobile).nonNulls.toList();
+          rows.addAll(read);
           final last = '${got.last['mesajId'] ?? ''}'.trim();
-          if (last.isEmpty || last == after) break;
+          if (last.isEmpty || last == after) {
+            met = true;
+            break;
+          }
           after = last;
+          if (!first && read.any(db.hasUyapNotice)) {
+            met = true;
+            if (page >= 1) break;
+          }
+        }
+        if (!met) {
+          problems.add(
+            'UYAP Mobil: yeni bildirimler çok fazla; en eskileri alınamadı, '
+            'UYAP’tan bakın.',
+          );
         }
         final fresh = db.saveUyapNotices(rows);
         if (!first) added.addAll(fresh);

@@ -2082,15 +2082,25 @@ class _UetsPageState extends State<UetsPage> {
     final sent = n.message.sent;
     final old =
         sent != null && sent.isBefore(_now().subtract(autoPackageWindow));
-    if (envelope == null && old) {
+    final failed = envelope?.state == 'hata';
+    if ((envelope == null && old) || failed) {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Bu tebligat 40 günden eski; paketi kendiliğinden inmedi. '
-            'İndirirseniz UETS’te okundu olarak görünür; tebliğ günü '
-            'değişmez.',
-            style: TextStyle(fontSize: 12, color: AgendaColors.muted),
+            failed
+                ? 'Tebligat paketi alınamadı '
+                      '(${envelope?.error ?? 'bilinmeyen hata'})'
+                      '${old ? '.' : '; yarın kendiliğinden yeniden denenecek.'}'
+                : 'Bu tebligat 40 günden eski; paketi kendiliğinden inmedi. '
+                      'İndirirseniz UETS’te okundu olarak görünür; tebliğ '
+                      'günü değişmez.',
+            style: TextStyle(
+              fontSize: 12,
+              color: failed
+                  ? Theme.of(context).colorScheme.error
+                  : AgendaColors.muted,
+            ),
           ),
           const SizedBox(height: 6),
           OutlinedButton.icon(
@@ -2107,7 +2117,11 @@ class _UetsPageState extends State<UetsPage> {
                   )
                 : const Icon(Icons.download_outlined, size: 16),
             label: Text(
-              _api.connected ? 'Paketi indir' : 'Paket için UETS’ye bağlanın',
+              !_api.connected
+                  ? 'Paket için UETS’ye bağlanın'
+                  : failed
+                  ? 'Yeniden dene'
+                  : 'Paketi indir',
             ),
           ),
         ],
@@ -2118,15 +2132,6 @@ class _UetsPageState extends State<UetsPage> {
             ? 'Tebligat paketi indiriliyor; zarf ve ekler birazdan burada.'
             : 'Tebligat paketi UETS’ye bağlandığınızda kendiliğinden iner.',
         style: TextStyle(fontSize: 12, color: AgendaColors.muted),
-      );
-    } else if (envelope.state == 'hata') {
-      body = Text(
-        'Tebligat paketi alınamadı (${envelope.error ?? 'bilinmeyen hata'}); '
-        'yarın yeniden denenecek.',
-        style: TextStyle(
-          fontSize: 12,
-          color: Theme.of(context).colorScheme.error,
-        ),
       );
     } else if (envelope.state == 'zarfYok') {
       body = Text(

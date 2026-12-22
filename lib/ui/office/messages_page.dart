@@ -691,6 +691,13 @@ class _ChatThreadState extends State<ChatThread> {
             else if (m.text.isNotEmpty)
               Text(m.text),
             for (final a in m.attachments) _attachment(context, m, a),
+            if (mine && m.attachments.isEmpty)
+              if (_net.notReached(chat, m) case final left when left > 0)
+                Text(
+                  left == 1 ? 'Henüz ulaşmadı' : '$left kişiye henüz ulaşmadı',
+                  key: ValueKey('chat-waiting-${m.id}'),
+                  style: TextStyle(fontSize: 11, color: AgendaColors.muted),
+                ),
           ],
         ),
       ),

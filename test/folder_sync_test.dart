@@ -177,6 +177,138 @@ void main() {
       expect(words(there), words(shared.path));
     },
   );
+
+  test('three devices: one that was away takes the newer, never the other '
+      'way round', () async {
+    final pc = await folio('masaustu'),
+        phone = await folio('telefon'),
+        laptop = await folio('dizustu');
+    void near(OfficeNetwork a, OfficeNetwork b) {
+      a.seenForTesting(b.self!);
+      b.seenForTesting(a.self!);
+    }
+
+    void apart(OfficeNetwork a, OfficeNetwork b) {
+      a.lostForTesting(b.self!.deviceId);
+      b.lostForTesting(a.self!.deviceId);
+    }
+
+    for (final other in [phone, laptop]) {
+      near(pc, other);
+      final asking = pc.pair(other.self!)!;
+      await until(
+        () => other.incoming.value?.code != null && asking.code != null,
+        'kod iki cihazda',
+      );
+      other.incoming.value!.confirm();
+      asking.confirm();
+      await until(() => pc.self!.userId == other.self!.userId, 'aynı kişi');
+      near(pc, other);
+    }
+    await until(() => pc.self!.userId == phone.self!.userId, 'üçü aynı kişi');
+    near(pc, phone);
+    final onPc = folders(pc, 'masaustu'),
+        onPhone = folders(phone, 'telefon'),
+        onLaptop = folders(laptop, 'dizustu');
+    for (final f in [onPc, onPhone, onLaptop]) {
+      await f.start();
+      addTearDown(f.dispose);
+    }
+    final shared = Directory('${dir.path}/Dilekçeler')..createSync();
+    final here = File('${shared.path}/Dava.udf')..writeAsStringSync('v1');
+    final f = (await onPc.share(shared.path))!;
+    await pc.syncOwn();
+    await until(
+      () =>
+          onPhone.offered.containsKey(f.id) &&
+          onLaptop.offered.containsKey(f.id),
+      'paylaşım teklifi',
+    );
+    await onPhone.join(f.id);
+    await onLaptop.join(f.id);
+    final there = File('${onPhone.folders[f.id]!.path}/Dava.udf'),
+        third = File('${onLaptop.folders[f.id]!.path}/Dava.udf');
+    String read(File f) => f.existsSync() ? f.readAsStringSync() : '-';
+
+    /// Rounds of syncing until [done]; then two more, which change nothing.
+    Future<void> rounds(
+      List<OfficeNetwork> nets,
+      bool Function() done,
+      String step,
+    ) async {
+      Future<void> round() async {
+        for (final n in nets) {
+          await n.syncOwn();
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
+
+      for (var i = 0; i < 25 && !done(); i++) {
+        await round();
+      }
+      String now() => '$step: ${read(here)} | ${read(there)} | ${read(third)}';
+      expect(done(), isTrue, reason: now());
+      await round();
+      await round();
+      expect(done(), isTrue, reason: 'kalıcı değil, ${now()}');
+    }
+
+    bool all(String text) => [here, there, third].every((f) => read(f) == text);
+    final every = [pc, phone, laptop];
+    await rounds(every, () => all('v1'), 'başlangıç');
+
+    // Changed while the phone is away; the phone takes it once back.
+    apart(pc, phone);
+    here.writeAsStringSync('v2 masaüstünde');
+    await rounds(
+      [pc, laptop],
+      () => read(third) == 'v2 masaüstünde',
+      'telefon yokken',
+    );
+    expect(read(there), 'v1');
+    near(pc, phone);
+    await rounds(every, () => all('v2 masaüstünde'), 'telefon dönünce');
+    there.writeAsStringSync('v3 telefonda');
+    await rounds(every, () => all('v3 telefonda'), 'telefonda düzenlenince');
+
+    // Taken off everywhere, then made again while the phone is away: the
+    // phone's old word of the taking off does not take it off again.
+    here.deleteSync();
+    await rounds(
+      every,
+      () => [here, there, third].every((f) => !f.existsSync()),
+      'silinince',
+    );
+    apart(pc, phone);
+    here.writeAsStringSync('v3 telefonda');
+    await rounds([pc, laptop], () => third.existsSync(), 'geri getirilince');
+    near(pc, phone);
+    await rounds(every, () => all('v3 telefonda'), 'geri gelen üçünde');
+
+    // Changed on two while apart: neither is lost.
+    apart(pc, phone);
+    here.writeAsStringSync('masaüstünün');
+    await rounds(
+      [pc, laptop],
+      () => read(third) == 'masaüstünün',
+      'yine telefon yokken',
+    );
+    there.writeAsStringSync('telefonun');
+    near(pc, phone);
+    Set<String> words(File f) => {
+      for (final e in f.parent.listSync())
+        if (e is File) e.readAsStringSync(),
+    };
+    await rounds(
+      every,
+      () => [
+        here,
+        there,
+        third,
+      ].every((f) => words(f).containsAll({'masaüstünün', 'telefonun'})),
+      'ikisi de duruyor',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }
 
 class _Store extends SecretStore {

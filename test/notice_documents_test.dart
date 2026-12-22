@@ -119,6 +119,35 @@ void main() {
     expect(told, ['n1']);
   });
 
+  test('one that was not there is read once it is, one that would not open '
+      'a day later', () async {
+    final late = File(p.join(root.path, 'sonra.pdf'));
+    keep([late.path, file('Bozuk.pdf')]);
+    var opens = false;
+    Future<DocumentReading> read(String path) async =>
+        path == late.path || opens
+        ? (digest: 'h', state: 'okundu', text: 'metin', note: null)
+        : (digest: 'h', state: 'okunamadi', text: '', note: null);
+    List<String> states() => [
+      for (final d in db.noticeDocuments('n1')) d.state,
+    ];
+    final now = DateTime.now();
+    await readNoticeDocuments(db, read: read, now: now);
+    expect(states(), ['kayip', 'okunamadi']);
+    late.writeAsStringSync('geldi');
+    await readNoticeDocuments(db, read: read, now: now);
+    expect(states(), ['okundu', 'okunamadi']);
+    opens = true;
+    await readNoticeDocuments(db, read: read, now: now);
+    expect(states().last, 'okunamadi');
+    await readNoticeDocuments(
+      db,
+      read: read,
+      now: now.add(const Duration(hours: 25)),
+    );
+    expect(states(), ['okundu', 'okundu']);
+  });
+
   List<DeadlineRecord> made({
     required List<({String name, String text})> docs,
     List<TarafKaydi> parties = const [],

@@ -20,6 +20,21 @@ void main() {
         locked: locked,
       );
 
+  test('a change made of a record from a device whose clock is ahead '
+      'wins over it', () {
+    final ahead = DateTime.now().add(const Duration(hours: 2));
+    final came = ClientRecord.fromJson({
+      ...meeting('g9', 'k1').toJson(),
+      ...meeting('g9', 'k1').copyWith(updated: ahead).toJson(),
+    })!;
+    db.saveClientRecord(came);
+    final seen = db.clientRecord('g9')!;
+    db.saveClientRecord(seen.copyWith(data: const {'kararlar': 'Üç tanık'}));
+    final kept = db.clientRecord('g9')!;
+    expect(kept.data['kararlar'], 'Üç tanık');
+    expect(kept.updated.isAfter(ahead), isTrue);
+  });
+
   test('the parties the lawyer acts for are clients, one for every way '
       'their name is written; a card takes in the names it is told', () {
     db.setRepresentation('a', const [(ad: 'AYŞE KARACA', rol: 'Davacı')]);

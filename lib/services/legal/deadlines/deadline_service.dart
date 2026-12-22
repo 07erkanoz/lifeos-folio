@@ -263,6 +263,10 @@ class DeadlineService {
     ozelKurallar: [sure],
   );
 
+  static String _gun(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}.'
+      '${d.month.toString().padLeft(2, '0')}.${d.year}';
+
   static DeadlineComputation _compute({
     required DateTime usuliTebligTarihi,
     DateTime? okunmaTarihi,
@@ -328,6 +332,22 @@ class DeadlineService {
           'Başlangıç olayı adli tatil içinde olduğundan süre 1 Eylül\'de '
           'işlemeye başlar (CMK m.331/4; 14.02.1934 t. 47/1 İBK).',
         );
+        // Whether that holds for a time the judge gave is not settled here:
+        // the day it ends without it is said too, the safe one to go by.
+        if (sure.nitelik != SureNiteligi.kanuni) {
+          final erken = TurkishLegalCalendar.adjustDeadline(
+            sure.hamSonTarih(olay),
+            kategori: kategori,
+            baslangic: olay,
+            tatilUzatmaz: '',
+          ).effectiveDate;
+          if (guven == SureGuveni.yuksek) guven = SureGuveni.orta;
+          notlar.add(
+            '⚠ Bu süreyi kanun değil hâkim verdi. Adli tatil onu durdurmuyorsa '
+            'son gün ${_gun(erken)}; emin değilseniz bu tarihe göre hareket '
+            'edin.',
+          );
+        }
       }
 
       // Karar tarihine bağlı kuralda karar tarihi yoksa güveni düşür.

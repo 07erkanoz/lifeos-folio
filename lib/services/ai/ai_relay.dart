@@ -102,16 +102,27 @@ class AiRelay {
       if (!settings.enabled || !settings.consented) return false;
       final db = await _database();
       final now = DateTime.now();
-      final waiting = [
-        for (final c in db.aiRecords(AiMemory.chat))
-          if (AiMemory.turnsOf(c).lastOrNull case final t?
-              when t['bekliyor'] == true &&
-                  (DateTime.tryParse('${t['alindi'] ?? ''}') == null ||
-                      now.difference(DateTime.parse('${t['alindi']}')) > stale))
-            c,
-      ]..sort((a, b) => '${a['guncellendi']}'.compareTo('${b['guncellendi']}'));
+      bool waits(Map<String, Object?> t) {
+        if (t['bekliyor'] != true) return false;
+        final taken = DateTime.tryParse('${t['alindi'] ?? ''}');
+        return taken == null || now.difference(taken) > stale;
+      }
+
+      // Any turn of a conversation, not its last alone: the phone may have
+      // asked again before the first was answered.
+      final waiting =
+          [
+            for (final c in db.aiRecords(AiMemory.chat))
+              if (AiMemory.turnsOf(c).indexWhere(waits) case final i
+                  when i >= 0)
+                (chat: c, turn: i),
+          ]..sort(
+            (a, b) => '${a.chat['guncellendi']}'.compareTo(
+              '${b.chat['guncellendi']}',
+            ),
+          );
       if (waiting.isEmpty) return false;
-      await _answer(db, waiting.first, settings);
+      await _answer(db, waiting.first.chat, waiting.first.turn, settings);
       return true;
     } catch (_) {
       return false;
@@ -123,12 +134,36 @@ class AiRelay {
   Future<void> _answer(
     PortalDatabase db,
     Map<String, Object?> chat,
+    int turn,
     AiSettings settings,
   ) async {
     final id = '${chat['id']}';
     var key = '${chat['dosya'] ?? ''}';
     final turns = AiMemory.turnsOf(chat);
-    final question = turns.last;
+    final question = turns[turn];
+
+    // The conversation as it stands now, and where its question is: while
+    // the program worked, the phone may have asked more, or the lawyer may
+    // have deleted it, which is then not brought back. Null when gone, or
+    // answered by another.
+    ({Map<String, Object?> chat, int turn})? current() {
+      final now = db
+          .aiRecords(AiMemory.chat)
+          .where((c) => '${c['id']}' == id)
+          .firstOrNull;
+      if (now == null) return null;
+      final said = AiMemory.turnsOf(now);
+      bool same(int i) =>
+          i < said.length &&
+          said[i]['bekliyor'] == true &&
+          said[i]['soru'] == question['soru'];
+      if (same(turn)) return (chat: now, turn: turn);
+      for (var i = 0; i < said.length; i++) {
+        if (same(i)) return (chat: now, turn: i);
+      }
+      return null;
+    }
+
     // Taken by this computer: the others leave it.
     void write(
       Map<String, Object?> last, {
@@ -136,14 +171,17 @@ class AiRelay {
       String? number,
       AiThread? thread,
     }) {
+      final at = current();
+      if (at == null) return;
+      final said = AiMemory.turnsOf(at.chat);
       db.putAiRecord(id, AiMemory.chat, key, {
-        ...chat,
+        ...at.chat,
         if (thread != null && thread.ids.isNotEmpty)
           'oturumlar': thread.toJson(),
-        'turlar': [...turns.take(turns.length - 1), last],
+        'turlar': [...said.take(at.turn), last, ...said.skip(at.turn + 1)],
         'guncellendi': DateTime.now().toIso8601String(),
-        'mahkeme': ?court ?? chat['mahkeme'],
-        'esas': ?number ?? chat['esas'],
+        'mahkeme': ?court ?? at.chat['mahkeme'],
+        'esas': ?number ?? at.chat['esas'],
       });
     }
 
@@ -206,7 +244,7 @@ class AiRelay {
       guide: tools ? guide : null,
       history: [
         if (full)
-          for (final t in turns.take(turns.length - 1))
+          for (final t in turns.take(turn))
             if (t['cevap'] case final String a)
               (question: '${t['soru'] ?? ''}', answer: a),
       ],
@@ -260,6 +298,8 @@ class AiRelay {
           thread,
         );
       }
+      // Deleted meanwhile: neither it nor what it found is kept.
+      if (current() == null) return;
       String? court, number;
       if (session != null) {
         if (await session.bound() case final b?) {
