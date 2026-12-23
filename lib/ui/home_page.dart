@@ -1100,6 +1100,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       PortalSync.instance.onNewNotices = (n) => unawaited(
         PortalDatabase.shared().then((db) => tellUyapNotices(db, n)),
       );
+      // And documents new to the cases, found by a sync or brought by
+      // another own device.
+      _caseNews.start();
       SystemNotices.instance.onOpen = (p) => unawaited(_openToldNotice(p));
       // Leave for them is asked when the first one comes, not at start;
       // a word clicked while Folio was closed opens what it told of.
@@ -1473,6 +1476,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     PortalSync.newCaseNotice.removeListener(_newCaseTold);
     PortalSync.setupOffer.removeListener(_offerSetup);
     _keptSearch?.dispose();
+    _caseNews.dispose();
     OfficeNetwork.instance.incoming.removeListener(_pairingAsked);
     LiveShare.instance.incoming.removeListener(_liveCame);
     LiveLinks.came.removeListener(_linkCame);
@@ -2277,6 +2281,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   );
 
   /// A word clicked: its case's page, or the notifications', and read.
+  final _caseNews = CaseNewsTeller(PortalDatabase.shared);
+
   Future<void> _openToldNotice(String payload) async {
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       try {
@@ -2287,6 +2293,17 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // The agenda's alarms: as `--ajanda <uid>` opens it.
     if (payload.startsWith('ajanda:')) {
       await openAgenda(payload.substring(7));
+      return;
+    }
+    // Documents new to one case: the case; to many, the portfolio.
+    if (payload.startsWith('evrak:')) {
+      if (!mounted) return;
+      final key = payload.substring(6);
+      if (key.isEmpty) {
+        await _selectGroup('uyap');
+      } else {
+        _openPortalCase(key);
+      }
       return;
     }
     // The office's words: their pages.

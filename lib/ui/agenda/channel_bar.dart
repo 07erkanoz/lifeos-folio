@@ -295,7 +295,7 @@ class _PortalChannelBarState extends State<PortalChannelBar> {
         who: webSession?.user,
         validity: 'Oturum şu saate kadar açık:',
         connect: () => unawaited(_connectWeb()),
-        syncNow: () => _sync.syncWeb(force: true),
+        syncNow: () => _sync.syncByHand(PortalChannel.uyapWeb),
         disconnect: () {
           web.disconnect();
           _changed();
@@ -318,7 +318,7 @@ class _PortalChannelBarState extends State<PortalChannelBar> {
             'Erişim kendiliğinden yenilenir; oturum yeniden giriş '
             'gerekmeden şu tarihe kadar geçerli:',
         connect: () => connectUyapMobile(context, api: mobile),
-        syncNow: () => _sync.syncMobile(full: true),
+        syncNow: () => _sync.syncByHand(PortalChannel.uyapMobile),
         disconnect: () => unawaited(mobile.logout()),
       ),
       channel(
@@ -339,8 +339,10 @@ class _PortalChannelBarState extends State<PortalChannelBar> {
       ),
     ];
     void syncAll() {
-      if (web.connected) unawaited(_sync.syncWeb(force: true));
-      if (mobile.connected) unawaited(_sync.syncMobile(full: true));
+      if (web.connected) unawaited(_sync.syncByHand(PortalChannel.uyapWeb));
+      if (mobile.connected) {
+        unawaited(_sync.syncByHand(PortalChannel.uyapMobile));
+      }
       if (uets.connected) unawaited(_sync.syncUets());
     }
 

@@ -8,6 +8,7 @@ import 'package:evrak_convert/services/portal/case_sections.dart';
 import 'package:evrak_convert/services/portal/portal_channel.dart';
 import 'package:evrak_convert/services/portal/portal_database.dart';
 import 'package:evrak_convert/services/portal/portal_sync.dart';
+import 'package:evrak_convert/services/portal/uyap_notice.dart';
 import 'package:evrak_convert/services/uyap/uyap_case_panel_controller.dart';
 import 'package:evrak_convert/services/uyap/uyap_case_store.dart';
 import 'package:evrak_convert/services/uyap/uyap_enforcement.dart';
@@ -474,6 +475,8 @@ void main() {
       PortalSync.noticesAtKey,
       PortalSync.enrichedKey,
       '${PortalSync.enrichedKey}_try',
+      PortalSync.documentsCheckedKey,
+      'documents_try_at',
     ]) {
       if (DateTime.tryParse(db.meta(key) ?? '') case final at?) {
         db.setMeta(key, at.subtract(by).toIso8601String());
@@ -562,6 +565,29 @@ void main() {
     );
   });
 
+  test('Senkronize et looks for new documents: hearings and a seventh, '
+      'the lists alone', () async {
+    age(const Duration(days: 8));
+    final asked = await measure(
+      'Yeni evrak denetimi (Senkronize et ile)',
+      () => sync.checkDocuments(byHand: true),
+    );
+    // Two a case at most: finding it and its list.
+    expect(asked, greaterThan(50));
+    expect(asked, lessThan(400));
+    // Asked again at once: those just read are left.
+    final again = await measure(
+      'Aynı denetim hemen ardından',
+      () => sync.checkDocuments(byHand: true),
+    );
+    expect(again, lessThanOrEqualTo(asked));
+    // Of itself nothing while the setting is off.
+    expect(
+      await measure('Ayar kapalıyken kendiliğinden', sync.checkDocuments),
+      0,
+    );
+  });
+
   test('the setting on: a day, then a week on', () async {
     await sync.setAutoFetch(true);
     // What setAutoFetch started settles.
@@ -599,6 +625,56 @@ void main() {
       if (!PortalSync.night(DateTime.now())) {
         expect(n, greaterThan(100), reason: 'day $day: a seventh read');
       }
+    }
+    // New documents, looked for of itself: a seventh of the cases a day,
+    // once; and at once the one case a notification came of. Not at night.
+    if (!PortalSync.night(DateTime.now())) {
+      age(const Duration(days: 8));
+      final n = await measure(
+        'Yeni evrak denetimi, kendiliğinden',
+        sync.checkDocuments,
+      );
+      expect(n, inInclusiveRange(50, 200));
+      expect(
+        await measure('Aynı gün yeniden', sync.checkDocuments),
+        0,
+        reason: 'once a day',
+      );
+      // One whose list was read before the notification came.
+      final kase = db.cases().values.firstWhere((c) {
+        final at = db
+            .sections(c.key)
+            .where((s) => s.section == CaseSection.documents)
+            .map((s) => s.succeeded)
+            .nonNulls;
+        return PortalSync.mobileReads(c) &&
+            at.isNotEmpty &&
+            at.every(
+              (a) => DateTime.now().difference(a) > const Duration(days: 7),
+            );
+      });
+      db.saveUyapNotices([
+        UyapNoticeRow(
+          source: UyapNoticeSource.mobile,
+          id: 'yeni1',
+          messageId: 'yeni1',
+          title: 'Bilirkişi Raporu Kaydedilmesi',
+          body:
+              '${kase.court} ${kase.number} esas sayılı dosyasına bilirkişi '
+              'raporu kaydedildi.',
+          sentAt: DateTime.now(),
+        ),
+      ]);
+      expect(
+        db.uyapNotices().where((n) => n.caseKey == kase.key),
+        isNotEmpty,
+        reason: 'the notification is tied to its case',
+      );
+      expect(
+        await measure('Bildirimi gelen dosya', sync.checkDocuments),
+        inInclusiveRange(1, 3),
+      );
+      expect(await measure('Yeniden', sync.checkDocuments), 0);
     }
     await sync.setAutoFetch(false);
     sync.dispose();

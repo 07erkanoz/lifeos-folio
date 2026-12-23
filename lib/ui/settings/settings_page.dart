@@ -833,6 +833,24 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           _Entry(
+            'yeni evrak bildirim dosya zapt karar dilekçe',
+            SettingsRow(
+              key: const ValueKey('settings-alert-documents'),
+              icon: Icons.note_add_outlined,
+              title: 'Dosyaya yeni evrak gelince uyar',
+              subtitle: _alerts.on && _alerts.documents
+                  ? 'Karar, zapt, rapor ve dilekçe gibi evraklar. Tebliğ '
+                        'mazbatası ve makbuzlar için uyarılmaz.'
+                  : 'Kapalı',
+              trailing: settingsSwitch(
+                _alerts.on && _alerts.documents,
+                _alerts.on
+                    ? (v) => _setAlerts(_alerts.copyWith(documents: v))
+                    : null,
+              ),
+            ),
+          ),
+          _Entry(
             'bildirim ayrıntı içerik gizli kilit ekranı',
             SettingsRow(
               key: const ValueKey('settings-alert-details'),

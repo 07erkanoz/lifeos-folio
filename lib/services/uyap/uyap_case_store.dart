@@ -13,7 +13,9 @@ import 'package:path/path.dart' as p;
 
 import '../platform/app_directories.dart';
 import '../platform/atomic_file.dart';
+import 'case_news.dart';
 import 'uyap_case_links.dart';
+import 'uyap_pace.dart';
 import 'uyap_web_service.dart';
 import '../../models/json_shape.dart';
 
@@ -184,6 +186,7 @@ class UyapCaseRecord {
     'evraklar': [for (final d in documents) d.toJson()],
     'engel': withheld,
     'yeni': fresh.toList(),
+    'yeniKural': 1,
     'dosyalar': files,
     'onizlemeler': previews,
     'bag': link?.toJson(),
@@ -192,7 +195,22 @@ class UyapCaseRecord {
     'gizli': hidden.toList(),
   };
 
-  factory UyapCaseRecord.fromJson(Map<String, Object?> json) => UyapCaseRecord(
+  factory UyapCaseRecord.fromJson(Map<String, Object?> json) {
+    final record = UyapCaseRecord._stored(json);
+    // An earlier Folio took a whole list for new when the case had been
+    // kept before its documents were read: hundreds of thousands marked.
+    if (json['yeniKural'] != null || record.fresh.isEmpty) return record;
+    final keys = UyapCaseStore._keys(record.documents);
+    if (record.fresh.length * 20 < keys.length * 19) return record;
+    return record.copyWith(
+      fresh: approvedSince(
+        record.documents,
+        record.previousFetchedAt ?? record.fetchedAt,
+      ).intersection(record.fresh),
+    );
+  }
+
+  factory UyapCaseRecord._stored(Map<String, Object?> json) => UyapCaseRecord(
     court: '${json['mahkeme'] ?? ''}',
     number: '${json['esas'] ?? ''}',
     fetchedAt: DateTime.parse('${json['cekildi']}'),
@@ -381,8 +399,17 @@ class UyapCaseStore {
         : placed(their['bag'])
         ? their['bag']
         : mine?['bag'] ?? their['bag'];
+    final had = mine == null ? null : UyapCaseRecord.fromJson(mine);
+    final hadKeys = had == null ? const <String>{} : _keys(had.documents);
+    // What was looked at on either device is not new again; what this one
+    // did not have is as new here as there.
+    final fresh = {
+      for (final k in theirs.fresh)
+        if (!hadKeys.contains(k) || had!.fresh.contains(k)) k,
+    };
     final kept = {
       ...their,
+      'yeni': fresh.toList(),
       'para': richer('para'),
       'icra': richer('icra'),
       'taraflar': richer('taraflar'),
@@ -398,6 +425,7 @@ class UyapCaseStore {
     } catch (_) {
       return AdoptResult.failed;
     }
+    if (had != null) _tell(theirs, fresh.difference(hadKeys));
     return AdoptResult.kept;
   }
 
@@ -609,7 +637,6 @@ class UyapCaseStore {
     DateTime? now,
   }) async {
     final before = await load(target.courtName, target.number);
-    final previousKeys = before == null ? null : _keys(before.documents);
     // Withheld is not "none", nor is an empty list where there were
     // documents (not shown this time): the list kept from before stays.
     var list =
@@ -633,6 +660,9 @@ class UyapCaseStore {
       ];
     }
     final keys = _keys(list);
+    final came = before == null
+        ? const <String>{}
+        : newDocuments(before.documents, before.fetchedAt, list);
     final record = UyapCaseRecord(
       court: target.courtName,
       number: target.number,
@@ -647,11 +677,9 @@ class UyapCaseStore {
       documents: list,
       withheld: documents.withheld,
       // The first time, nothing is new: everything is.
-      fresh: previousKeys == null
+      fresh: before == null
           ? const {}
-          : keys
-                .difference(previousKeys)
-                .union(before!.fresh.intersection(keys)),
+          : came.union(before.fresh.intersection(keys)),
       files: before?.files ?? const {},
       previews: before?.previews ?? const {},
       link: link ?? before?.link,
@@ -664,7 +692,26 @@ class UyapCaseStore {
     // party, sum or state is news, not the time it was asked.
     if (before != null && _sameContent(record, before)) return before;
     await _write(record);
+    // The lawyer who opened the case sees them there.
+    if (UyapPace.inBackground) _tell(record, came);
     return record;
+  }
+
+  /// The documents that came new to cases kept here, in a sync or from
+  /// another own device: for a word of them (tellCaseNews).
+  static Stream<CaseNews> get news => _news.stream;
+  static final _news = StreamController<CaseNews>.broadcast();
+
+  static void _tell(UyapCaseRecord record, Set<String> came) {
+    final documents = newsOf(record.documents, came, DateTime.now());
+    if (documents.isEmpty) return;
+    _news.add(
+      CaseNews(
+        court: record.court,
+        number: record.number,
+        documents: documents,
+      ),
+    );
   }
 
   static bool _sameContent(UyapCaseRecord a, UyapCaseRecord b) {

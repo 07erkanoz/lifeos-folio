@@ -47,8 +47,9 @@ class UyapAutoRow extends StatelessWidget {
           title: 'UYAP verilerini kendiliğinden al',
           subtitle: sync.autoFetch
               ? 'Açık. Bildirimler saatte bir, duruşmalar günde bir, dosya '
-                    'listeniz haftada bir; dosyalarınızın web bilgileri her '
-                    'gün yedide biri olmak üzere haftada bir tazelenir.'
+                    'listeniz haftada bir. Yeni evrak, duruşması yakın '
+                    'dosyalarda her gün, öbürlerinde haftada bir aranır; '
+                    'web bilgileri haftada bir tazelenir.'
               : 'Kapalı. Folio UYAP’a yalnız siz bir düğmeye bastığınızda '
                     'ya da bir dosyayı açtığınızda, bir tarayıcı gibi sorar.',
           trailing: settingsSwitch(sync.autoFetch, (on) async {
@@ -119,6 +120,9 @@ class _UyapAutoDialogState extends State<_UyapAutoDialog> {
               'Bildirimlerinizi saatte bir; gece sormaz.',
               'Duruşmalarınızı günde bir.',
               'Dosya listenizi haftada bir, pazartesi günleri.',
+              'Yeni evrak gelmiş mi diye evrak listelerinizi: UYAP bildirimi '
+                  'gelen dosyada hemen, duruşması yakın dosyalarda günde '
+                  'bir, öbür açık dosyalarda haftada bir.',
               'UYAP Web bağlıyken, web’den bir kez tamamlanmış açık '
                   'dosyalarınızın ayrıntılarını, taraflarını, evrak '
                   'listesini, harç, tahsilat ve icra bilgilerini: her gün '
@@ -200,9 +204,13 @@ class UyapHelpPage extends StatelessWidget {
           'sormaz. İlk girişte kurulum ekranı açılır: dosya listenizi, '
           'müvekkillerinizi ve evrak listelerini siz başlatınca getirir; '
           'para, icra hesabı ve Yargıtay dosyaları için UYAP Web ile '
-          'tamamlamayı da siz başlatırsınız. “UYAP verilerini kendiliğinden '
+          'tamamlamayı da siz başlatırsınız. Senkronize et, listelerden '
+          'sonra bildirimi gelen, duruşması yakın ve uzun süredir bakılmayan '
+          'dosyalarda yeni evrak arar. “UYAP verilerini kendiliğinden '
           'al” ayarını açarsanız bunlara ek olarak bildirimler saatte bir, '
-          'duruşmalar günde bir ve dosya listeniz haftada bir alınır; UYAP '
+          'duruşmalar günde bir ve dosya listeniz haftada bir alınır; yeni '
+          'evrak, bildirimi gelen dosyada hemen, duruşması yakın dosyalarda '
+          'günde bir, öbürlerinde haftada bir aranır; UYAP '
           'Web bağlıysa dosyalarınızın web bilgileri her gün yedide biri '
           'olmak üzere aşağı yukarı haftada bir yenilenir. Evrakın kendisi '
           'kendiliğinden indirilmez. Gece kendiliğinden hiçbir şey '

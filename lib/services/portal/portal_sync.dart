@@ -369,6 +369,7 @@ class PortalSync extends ChangeNotifier {
             (_hearingsDue(db, PortalChannel.uyapWeb) || webPortfolioDue)) {
           unawaited(syncWeb());
         }
+        if (!_checkedToday(db)) unawaited(checkDocuments());
         if (webHere) unawaited(enrichOnWeb());
       }().catchError((Object _) {}),
     );
@@ -2111,6 +2112,8 @@ class PortalSync extends ChangeNotifier {
     uyapChanged?.call();
     noticesVersion.value++;
     if (added.isNotEmpty) _tellNew(db, added);
+    // A case UYAP says something of has most often a new document.
+    if (added.isNotEmpty) unawaited(checkDocuments());
   }
 
   static String _said(Object e) =>
@@ -2525,7 +2528,20 @@ class PortalSync extends ChangeNotifier {
           if (s.channel == PortalChannel.uyapWeb &&
               ((!s.result.done && s.tries < _jobTries) ||
                   (s.succeeded != null &&
-                      at.difference(s.succeeded!) > const Duration(days: 7))))
+                      at.difference(s.succeeded!) > const Duration(days: 7))) &&
+              // Its list UYAP Mobil read whole this week is not asked again.
+              !(s.section == CaseSection.documents &&
+                  db
+                      .sections(key)
+                      .any(
+                        (m) =>
+                            m.section == CaseSection.documents &&
+                            m.channel == PortalChannel.uyapMobile &&
+                            m.complete &&
+                            m.succeeded != null &&
+                            at.difference(m.succeeded!) <=
+                                const Duration(days: 7),
+                      )))
             s.section,
       };
     }
@@ -3304,6 +3320,168 @@ class PortalSync extends ChangeNotifier {
     return through;
   }
 
+  /// When the cases were last looked through for new documents.
+  static const documentsCheckedKey = 'documents_checked_at';
+  static const _documentsTryKey = 'documents_try_at';
+
+  static bool _checkedToday(PortalDatabase db) {
+    final at = DateTime.tryParse(db.meta(documentsCheckedKey) ?? '');
+    final now = DateTime.now();
+    return at != null &&
+        at.year == now.year &&
+        at.month == now.month &&
+        at.day == now.day;
+  }
+
+  Future<void>? _documentCheck;
+
+  /// The cases looked through for documents that came new: their lists
+  /// alone, a request or two a case (docs/uyap-hedef-harita.md §7).
+  ///
+  /// First the cases a UYAP notification came of since their list was read,
+  /// then those with a hearing (a week past to a month ahead), then of the
+  /// rest the ones longest unread, a seventh of the open cases a day.
+  ///
+  /// [byHand]: the lawyer's Senkronize et. Of itself only while [autoFetch]
+  /// is on and not at night, the hearings' and the rest once a day; and a
+  /// case whose list was never read is left to the lawyer's setup.
+  Future<void> checkDocuments({bool byHand = false}) =>
+      _documentCheck ??= _checkDocuments(byHand)
+          .catchError((Object e) {
+            unawaited(SyncLog.note('Yeni evrak denetimi durdu: $e'));
+          })
+          .whenComplete(() => _documentCheck = null);
+
+  Future<void> _checkDocuments(bool byHand) async {
+    bool may() =>
+        !_disposed &&
+        (byHand || (autoFetch && !paused && !quiet && !night(DateTime.now())));
+    if (!may()) return;
+    await _whenIdle();
+    if (!may()) return;
+    final db = await _database();
+    final now = DateTime.now();
+    final tried = DateTime.tryParse(db.meta(_documentsTryKey) ?? '');
+    final daily =
+        byHand ||
+        (!_checkedToday(db) &&
+            (tried == null ||
+                now.difference(tried) > const Duration(hours: 2)));
+    final archived = db.revokedShares();
+    final open = {
+      for (final c in db.cases().values)
+        if (!archived.contains(c.key) && !isClosedStatus(c.status?.value))
+          c.key: c,
+    };
+    PortalChannel? channelOf(PortalCase c) =>
+        _mobile.connected &&
+            mobileReads(c) &&
+            (byHand || !_readElsewhere(PortalChannel.uyapMobile))
+        ? PortalChannel.uyapMobile
+        : _web.connected && (byHand || !_readElsewhere(PortalChannel.uyapWeb))
+        ? PortalChannel.uyapWeb
+        : null;
+    // When each case's list was last read, by either portal, here or on
+    // another own device.
+    final read = <String, DateTime?>{
+      for (final key in open.keys)
+        key: db
+            .sections(key)
+            .where((s) => s.section == CaseSection.documents && s.result.done)
+            .map((s) => s.succeeded)
+            .nonNulls
+            .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a),
+    };
+    bool olderThan(String key, Duration age) {
+      final at = read[key];
+      return at == null ? byHand : now.difference(at) > age;
+    }
+
+    String tryKey(String key) => 'case_documents_try:$key';
+    bool triedLately(String key) {
+      final at = DateTime.tryParse(db.meta(tryKey(key)) ?? '');
+      return !byHand &&
+          at != null &&
+          now.difference(at) < const Duration(hours: 2);
+    }
+
+    final chosen = <String>{
+      for (final n in db.uyapNotices(
+        since: now.subtract(const Duration(days: 30)),
+      ))
+        if (n.caseKey case final key? when open.containsKey(key))
+          if (read[key] == null
+              ? byHand
+              : n.sentAt?.isAfter(read[key]!) ?? false)
+            key,
+    };
+    if (daily) {
+      // Those with a hearing, each time.
+      for (final h in db.hearings(
+        from: now.subtract(const Duration(days: 7)),
+        to: now.add(const Duration(days: 31)),
+      )) {
+        if (open.containsKey(h.caseKey) &&
+            olderThan(h.caseKey, Duration(hours: byHand ? 1 : 20))) {
+          chosen.add(h.caseKey);
+        }
+      }
+      // And a day's share of the rest, so that each is looked at weekly.
+      final rest =
+          [
+            for (final key in open.keys)
+              if (!chosen.contains(key) &&
+                  olderThan(key, const Duration(days: 7)))
+                key,
+          ]..sort(
+            (a, b) =>
+                (read[a] ?? DateTime(0)).compareTo(read[b] ?? DateTime(0)),
+          );
+      chosen.addAll(rest.take(enrichPerDay(open.length)));
+      if (!byHand) db.setMeta(_documentsTryKey, now.toIso8601String());
+    }
+    final lists = <PortalChannel, List<PortalCase>>{};
+    for (final key in chosen) {
+      final channel = channelOf(open[key]!);
+      if (channel == null || triedLately(key)) continue;
+      (lists[channel] ??= []).add(open[key]!);
+      db.setMeta(tryKey(key), now.toIso8601String());
+    }
+    var through = true;
+    for (final MapEntry(key: channel, value: cases) in lists.entries) {
+      final said = state(channel).problem;
+      await _run(channel, (db) async {
+        through =
+            await _refreshEach(
+              db,
+              cases,
+              channel,
+              only: const {CaseSection.documents},
+              keepGoing: () =>
+                  may() &&
+                  (channel == PortalChannel.uyapMobile
+                      ? _mobile.connected
+                      : _web.connected),
+            ) &&
+            through;
+        // What the portfolio's reading said just before stays said.
+        return byHand ? said : null;
+      });
+    }
+    if (daily && through && (_mobile.connected || _web.connected)) {
+      db.setMeta(documentsCheckedKey, DateTime.now().toIso8601String());
+    }
+  }
+
+  /// The lawyer's Senkronize et on [channel]: its lists read, then the
+  /// cases looked through for new documents.
+  Future<void> syncByHand(PortalChannel channel) async {
+    await (channel == PortalChannel.uyapWeb
+        ? syncWeb(force: true)
+        : syncMobile(full: true));
+    await checkDocuments(byHand: true);
+  }
+
   /// [open] read one case at a time, as UYAP answers a burst with errors;
   /// what each brought kept ([_keepRead]), and the change remembered for
   /// the portfolio's list. False when one was not read or [keepGoing]
@@ -3313,6 +3491,7 @@ class PortalSync extends ChangeNotifier {
     List<PortalCase> open,
     PortalChannel channel, {
     bool Function()? keepGoing,
+    Set<CaseSection>? only,
   }) async {
     var through = true;
     for (final (i, kase) in open.indexed) {
@@ -3324,7 +3503,11 @@ class PortalSync extends ChangeNotifier {
         through = false;
         break;
       }
-      _progress(channel, 'Dosyalar ${i + 1}/${open.length}');
+      _progress(
+        channel,
+        '${only == null ? 'Dosyalar' : 'Evrak listeleri'} '
+        '${i + 1}/${open.length}',
+      );
       if (i % 10 == 0) {
         final cool = UyapPace.instance.cooling;
         unawaited(
@@ -3355,9 +3538,10 @@ class PortalSync extends ChangeNotifier {
         // On [channel] alone, every section it gives (§2.4).
         await panel.readSections(
           channel,
-          channel == PortalChannel.uyapWeb
-              ? CaseSection.values.toSet()
-              : _mobileSections.toSet(),
+          only ??
+              (channel == PortalChannel.uyapWeb
+                  ? CaseSection.values.toSet()
+                  : _mobileSections.toSet()),
         );
         // Not answered: its turn comes again soon, not in a week, and the
         // day is not done.

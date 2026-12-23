@@ -208,6 +208,8 @@ class _PortfolioPageState extends State<PortfolioPage> {
     }
     await sync.syncPortfolio(full: true);
     await _reload();
+    // Its list first; then the cases, for what came new to them.
+    unawaited(sync.checkDocuments(byHand: true));
   }
 
   /// UYAP Mobil: connected, its portfolio read again whole; else its
@@ -216,7 +218,7 @@ class _PortfolioPageState extends State<PortfolioPage> {
     PortalSync.begin();
     final sync = PortalSync.instance;
     if (sync.mobile.connected) {
-      unawaited(sync.syncMobile(full: true));
+      unawaited(sync.syncByHand(PortalChannel.uyapMobile));
     } else {
       await connectUyapMobile(context, api: sync.mobile);
     }
@@ -228,7 +230,7 @@ class _PortfolioPageState extends State<PortfolioPage> {
     PortalSync.begin();
     final sync = PortalSync.instance;
     if (sync.web.connected) {
-      unawaited(sync.syncWeb(force: true));
+      unawaited(sync.syncByHand(PortalChannel.uyapWeb));
     } else {
       unawaited(connectUyapWeb(context));
     }

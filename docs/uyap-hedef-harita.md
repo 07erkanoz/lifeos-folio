@@ -97,6 +97,7 @@ Yalnız ilk ikisi "tamamlandı" sayılır.
 | Dosya sayfasını açmak | **yalnız o dosya**, eksik ya da 24 saatten eski bölümleri, sahibi bağlıysa; en çok 3 dk'da bir | aynı |
 | "UYAP'tan tazele" (dosya) | o dosyanın bütün bölümleri | aynı |
 | "Portföyü yenile" | L1 + L2 (en çok 3 saatte bir); **dosya okumaz** | aynı |
+| **"Senkronize et"** (ana sayfa, bağlantı çubuğu, portföy; 23 Aralık 2026) | L1/L2 + D, ardından **yeni evrak denetimi** (§7.1) | aynı |
 | "Duruşmaları / bildirimleri yenile" | D / B | aynı |
 | "Eksik bilgileri tamamla" (yeni düğme) | Z kuyruğundan **bir parti** | aynı |
 | Yeni dosya bildiren "Vekil Kaydı" bildirimi | portföy listesine eklenmesi için **uyarı** gösterir; okumaz | L1/L2 yalnız ilgili birim için; dosya Z kuyruğuna |
@@ -167,6 +168,24 @@ da Z'nin ilk bölümü olarak okunur.
 - Hata: oturum bitti → dur, giriş iste. 429 → bekle. Ağ/5xx → artan bekleme, partide en çok 1 tekrar.
   Dosyaya özgü hata → 7/30/90 gün sonra tekrar. "İzin yok/desteklenmiyor" → açıklamalı sonuç, tekrar yok.
 - İlerleme: *"Web bilgileri 153/563 dosyada tamamlandı · bu partide 24/50 · 7 dosya kısmen."*
+
+### 7.1 Yeni evrak denetimi (23 Aralık 2026)
+
+`PortalSync.checkDocuments`: dosyaların **yalnız evrak listesi** (dosya başına 1–2 istek; mobil varsa
+mobilden, yoksa web'den). Sıra: listesi okunduktan sonra UYAP bildirimi gelen dosyalar → duruşması 7 gün
+önce ile 31 gün sonra arasında olanlar → en uzun süredir bakılmayanlardan açık dosyaların yedide biri.
+
+- **Senkronize et** ile: her basışta (son bir saatte okunan duruşmalı dosyalar atlanır).
+- **O açık:** günde bir, gece yok; saatlik bildirim okumasında adı geçen dosyaya hemen. Evrak listesi hiç
+  okunmamış dosyaya kendiliğinden bakılmaz (ilk doldurma kurulumundur). Telefon arka planı çalıştırmaz.
+- Ölçüm (562 açık dosya): 81 istek, ~2 dk. Web'in haftalık turu, mobilin o hafta tam okuduğu evrak
+  listesini yeniden sormaz.
+- **Yeni sayılan:** önceki listede olmayan evrak. Önceki liste boşsa (kurulum önce tarafları okur) yalnız
+  o günden sonra onaylananlar; bir seferde 10'dan çok eski tarihli evrak çıkarsa liste tamamlanmıştır,
+  onlar yeni sayılmaz (`case_news.dart`). Eski Folio'nun bütününü yeni işaretlediği kayıtlar okunurken
+  onarılır.
+- **Bildirim:** eşitlemede bulunan ya da kendi başka cihazından gelen yeni evrak için; tebliğ mazbatası,
+  tebligat ve makbuzlar için değil. Avukatın kendi açtığı dosyada bulunan evrak bildirilmez.
 
 ## 8. Portföyün eksiksiz olduğuna güvenmek
 

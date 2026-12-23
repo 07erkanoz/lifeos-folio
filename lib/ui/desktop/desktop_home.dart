@@ -1017,7 +1017,9 @@ class _DesktopHomeState extends State<DesktopHome> {
             connected: web.connected,
             action: web.connected ? 'Senkronize et' : 'Bağlan',
             onAction: () => web.connected
-                ? unawaited(PortalSync.instance.syncWeb(force: true))
+                ? unawaited(
+                    PortalSync.instance.syncByHand(PortalChannel.uyapWeb),
+                  )
                 : unawaited(connectUyapWeb(context)),
           ),
           _portal(
@@ -1041,7 +1043,9 @@ class _DesktopHomeState extends State<DesktopHome> {
             onAction: () async {
               PortalSync.begin();
               if (mobile.connected) {
-                unawaited(PortalSync.instance.syncMobile(full: true));
+                unawaited(
+                  PortalSync.instance.syncByHand(PortalChannel.uyapMobile),
+                );
               } else {
                 await connectUyapMobile(context, api: mobile);
               }
