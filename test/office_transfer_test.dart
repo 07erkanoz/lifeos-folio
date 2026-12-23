@@ -1237,11 +1237,28 @@ void main() {
       phone: true,
       uyapStore: phoneStore,
     );
+    // The exchange does not wait for UYAP's data here: it is said to be
+    // taken in when all of it is.
+    final wait = OwnSync.uyapWait;
+    OwnSync.uyapWait = Duration.zero;
+    addTearDown(() => OwnSync.uyapWait = wait);
+    final whole = <bool>[];
+    final heard = onPhone.merging
+        .where((e) => e.part == OwnSync.uyapData && e.done)
+        .listen(
+          (_) => whole.add(
+            phoneDb.meta('portfolio_at') != null &&
+                phoneDb.hearings(caseKey: caseKey('2025/412', court)).length ==
+                    1,
+          ),
+        );
+    addTearDown(heard.cancel);
     await onPc.start();
     await onPhone.start();
     await phone.syncOwn();
-    await until(() => phoneDb.cases().isNotEmpty);
-    await until(() => phoneDb.uyapNoticeKeys().containsKey('mobile|b1'));
+    await onPhone.uyapTaken();
+    await until(() => whole.isNotEmpty);
+    expect(whole, everyElement(isTrue));
     expect(phoneDb.cases().keys, [caseKey('2025/412', court)]);
     expect(phoneDb.hearings(caseKey: caseKey('2025/412', court)), hasLength(1));
     expect(

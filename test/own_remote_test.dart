@@ -583,8 +583,8 @@ void main() {
     asking2 = false;
     await questions;
     expect(answered, greaterThan(1));
-    // Each case's list of documents is not given over the relay: it waits
-    // for one network. The cases themselves are.
+    // Each case's list of documents is not given unpacked over the relay,
+    // as an older Folio asks. Packed it is, and the cases themselves.
     office.ownAnswers['uyap-al'] = (asked) async =>
         (<String, Object?>{'parca': asked['parca']}, null);
     expect(
@@ -602,6 +602,14 @@ void main() {
         body: {'parca': 'davalar', 'anahtarlar': <String>[]},
       ))?['parca'],
       'davalar',
+    );
+    expect(
+      (await home.askOwn(
+        office.self!.deviceId,
+        'uyap-al',
+        body: {'parca': 'kayit-paket', 'anahtarlar': <String>[]},
+      ))?['parca'],
+      'kayit-paket',
     );
   });
 

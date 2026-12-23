@@ -525,7 +525,7 @@ void main() {
       database: () async => other,
       store: storeB,
       ask: (_, body) {
-        if (body['parca'] == 'kayitlar') asks++;
+        if (body['parca'] == 'kayit-paket') asks++;
         return a.answer(body);
       },
     );

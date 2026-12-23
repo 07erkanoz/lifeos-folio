@@ -1,5 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show gzip;
+import 'dart:isolate';
 
+import '../../models/json_shape.dart';
 import '../portal/case_sections.dart';
 import '../portal/observed.dart' show caseKey;
 import '../portal/portal_channel.dart';
@@ -8,6 +12,7 @@ import '../portal/portal_hearing.dart';
 import '../portal/portal_sync.dart';
 import '../portal/uyap_notice.dart';
 import '../uyap/uyap_case_store.dart';
+import 'remote_log.dart';
 
 /// Senkron's "UYAP verileri": what one of the person's own devices read of
 /// UYAP, given to the others, so that UYAP is asked once for all of them.
@@ -67,23 +72,43 @@ class UyapOwnSync {
   /// message carries once sealed and in base64.
   static const _recordBytes = 600 * 1024;
 
+  /// The records of one pack, before it is packed: a new one is not begun
+  /// past this. Packed they come to a tenth of it or less, and a phone
+  /// takes in as much at once without standing still for long.
+  static const _packBytes = 2 * 1024 * 1024, _packRecords = 60;
+
+  /// The longest piece of a pack in one message: well under a megabyte
+  /// once sealed and in base64 (OfficeLink, and the relay).
+  static const _pieceLength = 480 * 1024;
+
+  /// How many asks one after another may come to nothing, a case at a
+  /// time, before the device is taken for gone.
+  static const _failsAtMost = 4;
+
+  /// The records taken since Folio opened, by whose and which case: what
+  /// was said there of its reading (merge).
+  final _taken = <String, String>{};
+
   /// This device's summary, for another own device to compare.
   Future<Map<String, Object?>> summary(String deviceId) async {
     final db = await database();
     final hearings = _hearings(db);
+    final fetched = await _fetched();
     return {
       'cihaz': deviceId,
       'damga': {for (final k in stamps) k: ?db.meta(k)},
       'davalar': db.caseDigests(),
+      // The longest lists last: a Folio from before packs asks in this
+      // order and stops at the first too long for a message.
       'kayitlar': {
-        for (final e in (await _fetched()).entries)
+        for (final e
+            in fetched.entries.toList()
+              ..sort((a, b) => a.value.length.compareTo(b.value.length)))
           e.key: e.value.at.toIso8601String(),
       },
       // Which sections were read when, apart: a section read on one device
       // is asked by the other though the latest time is the same.
-      'bolumOzeti': {
-        for (final e in (await _fetched()).entries) e.key: e.value.sections,
-      },
+      'bolumOzeti': {for (final e in fetched.entries) e.key: e.value.sections},
       'bildirimler': {
         for (final e in db.uyapNoticeKeys().entries) e.key: e.value,
       },
@@ -155,97 +180,94 @@ class UyapOwnSync {
           '${theirSections[key]}' != mine.sections;
     }
 
+    // What it says of a case's reading there: the same record is not asked
+    // for twice, should the two never come to say the same of it; one
+    // gone from here since is.
+    String says(String key) =>
+        '${((theirs['kayitlar'] as Map?) ?? const {})[key]}|'
+        '${theirSections[key]}';
+
     final records = [
       for (final MapEntry(:key, :value)
           in ((theirs['kayitlar'] as Map?) ?? const {}).entries)
         if (DateTime.tryParse('$value') case final at?)
-          if (later('$key', at)) '$key',
+          if (later('$key', at) &&
+              (!fetched.containsKey('$key') ||
+                  _taken['$from|$key'] != says('$key')))
+            '$key',
     ];
-    // As many at a time as fit in a message (answer); asked again for the
-    // rest until all came, or one comes that nothing fits.
-    var left = records;
-    while (left.isNotEmpty) {
-      final batch = left.take(_recordsAtOnce).toList();
-      final answer = await asked({'parca': 'kayitlar', 'anahtarlar': batch});
-      final got = answer?['kayitlar'];
-      if (got is! List || got.isEmpty) {
-        whole = false;
-        break;
+    // One case's record taken in: its key.
+    Future<String> take(Map<String, Object?> json) async {
+      final record = UyapCaseStore.keyOf(
+        '${json['mahkeme'] ?? ''}',
+        '${json['esas'] ?? ''}',
+      );
+      final key = caseKey('${json['esas'] ?? ''}', '${json['mahkeme'] ?? ''}');
+      // Read later there, by its record or by its sections: its record is
+      // taken whole with its sections. Not later: its sections only where
+      // its record says what this one says, so that no section is said
+      // read for data that is not here.
+      final theirAt = _readAt(
+        DateTime.tryParse('${json['cekildi'] ?? ''}'),
+        json['bolumler'],
+      );
+      final mine = fetched[record];
+      final newer =
+          theirAt != null &&
+          (mine == null ||
+              theirAt.isAfter(mine.at) ||
+              theirAt.isAtSameMomentAs(mine.at));
+      final adopted = await store.adoptChecked(json, force: newer);
+      final sameData =
+          adopted == AdoptResult.kept ||
+          (adopted == AdoptResult.older && await store.sameData(json));
+      if (sameData) db.adoptSections(key, json['bolumler']);
+      if (sameData) {
+        // Read whole by the web there, as it says, as if here: not read
+        // again here for it; also when only its sections came newer, the
+        // record being the same. A device that does not say is not taken
+        // at its data's word (money kept from before is no new reading).
+        final at = _webReadWhole(db.sections(key));
+        final mineAt = DateTime.tryParse(
+          db.meta(PortalSync.webCheckedKey(key)) ?? '',
+        );
+        if (at != null && (mineAt == null || at.isAfter(mineAt))) {
+          db.setMeta('case_checked:$key', at.toIso8601String());
+          db.setMeta(PortalSync.webCheckedKey(key), at.toIso8601String());
+          changed = true;
+        }
       }
-      final came = <String>{};
-      for (final r in got) {
-        if (r is! Map) continue;
-        final json = r.cast<String, Object?>();
-        final record = UyapCaseStore.keyOf(
-          '${json['mahkeme'] ?? ''}',
-          '${json['esas'] ?? ''}',
-        );
-        came.add(record);
-        final key = caseKey(
-          '${json['esas'] ?? ''}',
-          '${json['mahkeme'] ?? ''}',
-        );
-        // Read later there, by its record or by its sections: its record is
-        // taken whole with its sections. Not later: its sections only where
-        // its record says what this one says, so that no section is said
-        // read for data that is not here.
-        final theirAt = _readAt(
-          DateTime.tryParse('${json['cekildi'] ?? ''}'),
-          json['bolumler'],
-        );
-        final mine = fetched[record];
-        final newer =
-            theirAt != null &&
-            (mine == null ||
-                theirAt.isAfter(mine.at) ||
-                theirAt.isAtSameMomentAs(mine.at));
-        final adopted = await store.adoptChecked(json, force: newer);
-        final sameData =
-            adopted == AdoptResult.kept ||
-            (adopted == AdoptResult.older && await store.sameData(json));
-        if (sameData) db.adoptSections(key, json['bolumler']);
-        if (sameData) {
-          // Read whole by the web there, as it says, as if here: not read
-          // again here for it; also when only its sections came newer, the
-          // record being the same. A device that does not say is not taken
-          // at its data's word (money kept from before is no new reading).
-          final at = _webReadWhole(db.sections(key));
-          final mineAt = DateTime.tryParse(
-            db.meta(PortalSync.webCheckedKey(key)) ?? '',
-          );
-          if (at != null && (mineAt == null || at.isAfter(mineAt))) {
-            db.setMeta('case_checked:$key', at.toIso8601String());
-            db.setMeta(PortalSync.webCheckedKey(key), at.toIso8601String());
-            changed = true;
+      switch (adopted) {
+        case AdoptResult.kept:
+          changed = true;
+          // Its parties for the clients here too.
+          if (await store.load(
+                '${json['mahkeme'] ?? ''}',
+                '${json['esas'] ?? ''}',
+              )
+              case final kept? when kept.parties.isNotEmpty) {
+            db.saveCaseParties(key, kept.parties, source: 'uyap');
           }
-        }
-        switch (adopted) {
-          case AdoptResult.kept:
-            changed = true;
-            // Its parties for the clients here too.
-            if (await store.load(
-                  '${json['mahkeme'] ?? ''}',
-                  '${json['esas'] ?? ''}',
-                )
-                case final kept? when kept.parties.isNotEmpty) {
-              db.saveCaseParties(key, kept.parties, source: 'uyap');
-            }
-          case AdoptResult.older:
-            break;
-          case AdoptResult.failed:
-            whole = false;
-        }
+        case AdoptResult.older:
+          break;
+        case AdoptResult.failed:
+          whole = false;
       }
-      final rest = [
-        for (final k in left)
-          if (!came.contains(k)) k,
-      ];
-      // Nothing of the batch came: it is not asked for again without end.
-      if (rest.length == left.length) {
-        whole = false;
-        break;
+      if (adopted != AdoptResult.failed) {
+        _taken['$from|$record'] = says(record);
       }
-      left = rest;
+      return record;
+    }
+
+    final missing = await _askRecords(asked, records, take);
+    if (missing > 0) whole = false;
+    if (records.isNotEmpty) {
+      unawaited(
+        RemoteLog.note(
+          'uyap ${RemoteLog.short(from)}: ${records.length - missing} / '
+          '${records.length} dosya kaydı alındı',
+        ),
+      );
     }
 
     // Notifications not kept here, or read or unread there and not here.
@@ -346,6 +368,114 @@ class UyapOwnSync {
     return changed;
   }
 
+  /// Asks for the [wanted] cases' records, each given to [take] as it comes;
+  /// how many did not come.
+  ///
+  /// Packed, as many as go together, in as many pieces as they need: a
+  /// case's list can be megabytes, a message one. A device whose Folio is
+  /// from before that gives them as they are, a few to a message; one it
+  /// cannot give so is left, never those behind it.
+  Future<int> _askRecords(
+    Future<Map<String, Object?>?> Function(Map<String, Object?>) asked,
+    List<String> wanted,
+    Future<String> Function(Map<String, Object?>) take,
+  ) async {
+    var left = wanted, lost = 0;
+    var packs = true, tried = false;
+    while (packs && left.isNotEmpty) {
+      final batch = left.take(_packRecords).toList();
+      final first = await asked({'parca': 'kayit-paket', 'anahtarlar': batch});
+      if (first != null && first['paket'] is! String) {
+        packs = false;
+        break;
+      }
+      final pack = first == null ? null : await _wholePack(asked, first);
+      // What came, and what is no longer there: neither is asked again.
+      final done = <String>{};
+      if (pack != null) {
+        for (final json in pack) {
+          done.add(await take(json));
+        }
+        for (final k in jsonList(first!['yok'])) {
+          if (batch.contains('$k') && done.add('$k')) lost++;
+        }
+        PortalSync.started?.portfolioVersion.value++;
+      }
+      final rest = [
+        for (final k in left)
+          if (!done.contains(k)) k,
+      ];
+      if (rest.length == left.length) {
+        // Once more, for a line dropped between two words.
+        if (tried) return lost + left.length;
+        tried = true;
+        continue;
+      }
+      tried = false;
+      left = rest;
+    }
+
+    var fails = 0, step = _recordsAtOnce;
+    while (left.isNotEmpty) {
+      final batch = left.take(step).toList();
+      final answer = await asked({'parca': 'kayitlar', 'anahtarlar': batch});
+      final came = <String>{
+        for (final r in jsonList(answer?['kayitlar']))
+          if (r is Map) await take(r.cast<String, Object?>()),
+      };
+      final rest = [
+        for (final k in left)
+          if (!came.contains(k)) k,
+      ];
+      if (rest.length < left.length) {
+        fails = 0;
+        step = _recordsAtOnce;
+        left = rest;
+      } else if (batch.length > 1) {
+        step = 1;
+      } else {
+        lost++;
+        left = left.sublist(1);
+        if (++fails == _failsAtMost) return lost + left.length;
+      }
+    }
+    return lost;
+  }
+
+  /// The records of the pack whose [first] piece came, the others asked for
+  /// one by one; null when one did not come or they do not make a pack.
+  static Future<List<Map<String, Object?>>?> _wholePack(
+    Future<Map<String, Object?>?> Function(Map<String, Object?>) asked,
+    Map<String, Object?> first,
+  ) async {
+    final id = first['kimlik'], total = first['toplam'];
+    if (total is! int || total < 1 || total > 4096) return null;
+    final text = StringBuffer(first['paket'] as String);
+    for (var i = 1; i < total; i++) {
+      final next = await asked({
+        'parca': 'kayit-paket',
+        'kimlik': id,
+        'sira': i,
+      });
+      if (next == null || next['kimlik'] != id || next['paket'] is! String) {
+        return null;
+      }
+      text.write(next['paket'] as String);
+    }
+    final packed = '$text';
+    try {
+      // Megabytes once unpacked: apart, for the window not to stand still.
+      return await Isolate.run(() {
+        final list = jsonDecode(utf8.decode(gzip.decode(base64Decode(packed))));
+        return [
+          for (final r in list as List) (r as Map).cast<String, Object?>(),
+        ];
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// When the web last read every section of a case done, by [sections]:
   /// the earliest of them; null while one is missing or failed last.
   static DateTime? _webReadWhole(List<SectionState> sections) {
@@ -372,21 +502,18 @@ class UyapOwnSync {
     switch (asked['parca']) {
       case 'davalar':
         return {'davalar': db.casesOf(keys.take(_casesAtOnce))};
+      case 'kayit-paket':
+        return asked['sira'] is int
+            ? _pieceOf('${asked['kimlik']}', asked['sira'] as int)
+            : await _pack(keys);
       case 'kayitlar':
         // As many as fit in a message of a megabyte, sealed and in base64
         // (OfficeLink): the first always, the asker asks again for the rest.
         final out = <Map<String, Object?>>[];
         var size = 0;
         for (final k in keys.take(_recordsAtOnce)) {
-          final shared = await store.recordToShare(k);
-          if (shared == null) continue;
-          // What each channel read of it there, said: not told from its data.
-          final r = {
-            ...shared,
-            'bolumler': db.sectionsToShare(
-              caseKey('${shared['esas'] ?? ''}', '${shared['mahkeme'] ?? ''}'),
-            ),
-          };
+          final r = await _shared(db, k);
+          if (r == null) continue;
           final bytes = utf8.encode(jsonEncode(r)).length;
           if (out.isNotEmpty && size + bytes > _recordBytes) break;
           out.add(r);
@@ -406,13 +533,77 @@ class UyapOwnSync {
     return const {};
   }
 
-  /// When each kept case's list was fetched; none when the store cannot
-  /// be read here.
+  /// The kept record of [key] as another own device is given it, with what
+  /// each channel read of it here, said: not told from its data.
+  Future<Map<String, Object?>?> _shared(PortalDatabase db, String key) async {
+    final shared = await store.recordToShare(key);
+    if (shared == null) return null;
+    return {
+      ...shared,
+      'bolumler': db.sectionsToShare(
+        caseKey('${shared['esas'] ?? ''}', '${shared['mahkeme'] ?? ''}'),
+      ),
+    };
+  }
+
+  /// The packs being given, by their names: a piece is asked for after the
+  /// one before it came. The last few, for as many devices asking at once.
+  final _packs = <String, List<String>>{};
+  static var _packed = 0;
+
+  /// The first records of [keys] that go together, packed: its first piece,
+  /// how many there are, and which of [keys] are not kept here (`yok`).
+  Future<Map<String, Object?>> _pack(List<String> keys) async {
+    final db = await database();
+    final records = <String>[], none = <String>[];
+    var size = 0;
+    for (final k in keys.take(_packRecords)) {
+      if (size > _packBytes) break;
+      final r = await _shared(db, k);
+      if (r == null) {
+        none.add(k);
+        continue;
+      }
+      final json = jsonEncode(r);
+      records.add(json);
+      size += json.length;
+    }
+    final text = await Isolate.run(
+      () => base64Encode(gzip.encode(utf8.encode('[${records.join(',')}]'))),
+    );
+    final pieces = [
+      for (var i = 0; i < text.length; i += _pieceLength)
+        text.substring(i, _end(i, _pieceLength, text.length)),
+    ];
+    final id = '${DateTime.now().microsecondsSinceEpoch}-${_packed++}';
+    if (pieces.length > 1) {
+      _packs[id] = pieces;
+      while (_packs.length > 4) {
+        _packs.remove(_packs.keys.first);
+      }
+    }
+    return {
+      'kimlik': id,
+      'toplam': pieces.length,
+      'paket': pieces.first,
+      if (none.isNotEmpty) 'yok': none,
+    };
+  }
+
+  /// Piece [i] of the pack [id]; the pack let go with its last.
+  Map<String, Object?> _pieceOf(String id, int i) {
+    final pieces = _packs[id];
+    if (pieces == null || i < 1 || i >= pieces.length) return const {};
+    if (i == pieces.length - 1) _packs.remove(id);
+    return {'kimlik': id, 'paket': pieces[i]};
+  }
+
   /// When each kept case was last read here: its record's reading, or
   /// a section read since (the record unchanged by it), whichever is later.
   /// So a section read on one device goes to the other though the case's
   /// record did not change.
-  Future<Map<String, ({DateTime at, String sections})>> _fetched() async {
+  Future<Map<String, ({DateTime at, String sections, int length})>>
+  _fetched() async {
     try {
       final db = await database();
       return {
@@ -422,6 +613,11 @@ class UyapOwnSync {
             record.key: (
               at: _readAt(record.fetchedAt, shared)!,
               sections: _sectionsDigest(shared),
+              // How long its list is: its documents and what hangs on them.
+              length: record.documents.fold<int>(
+                record.documents.length,
+                (n, d) => n + d.attachments.length,
+              ),
             ),
       };
     } catch (_) {

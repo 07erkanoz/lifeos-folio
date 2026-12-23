@@ -34,9 +34,34 @@ import '../../models/json_shape.dart';
 /// Senkron (docs/buro.md): what one person's own devices keep alike when
 /// they are on the same network, each part on or off on this device.
 class OwnSync extends ChangeNotifier {
-  /// Own devices on another network whose UYAP data is being taken in
-  /// after a keeping alike (see the uyap part): one at a time each.
-  final _uyapLater = <String>{};
+  /// The own devices whose UYAP data is being taken in now, each with the
+  /// latest summary it gave (see [_takeUyap]).
+  final _uyapNow = <String, Object?>{};
+  final _uyapWork = <String, Future<void>>{};
+  final _uyapDone = StreamController<({String part, bool done})>.broadcast();
+
+  /// Each part as it is taken in, and when it is, as the network tells it;
+  /// UYAP's when all of it is here, though that is after the exchange.
+  Stream<({String part, bool done})> get merging => Stream.multi((out) {
+    final heard = [
+      _net.ownMerging
+          .where((e) => e.part != uyapData || !e.done || _uyapNow.isEmpty)
+          .listen(out.addSync),
+      _uyapDone.stream.listen(out.addSync),
+    ];
+    out.onCancel = () async {
+      for (final h in heard) {
+        await h.cancel();
+      }
+    };
+  });
+
+  /// Done when no own device's UYAP data is being taken in.
+  Future<void> uyapTaken() async {
+    while (_uyapWork.isNotEmpty) {
+      await Future.wait(_uyapWork.values.toList());
+    }
+  }
 
   OwnSync({
     OfficeNetwork? network,
@@ -398,6 +423,46 @@ class OwnSync extends ChangeNotifier {
     store: uyapStore,
   );
 
+  /// How long an exchange on one network waits for UYAP's records; the
+  /// other side waits twenty seconds for the answer.
+  @visibleForTesting
+  static Duration uyapWait = const Duration(seconds: 8);
+
+  /// [theirs], the UYAP summary of [from], taken in; true when it was done
+  /// within the exchange ([wait]) and changed anything here. What comes
+  /// after it is told to the others then. One summary at a time: one come
+  /// meanwhile is looked at after, the latest only.
+  Future<bool> _takeUyap(
+    UyapOwnSync uyap,
+    String from,
+    Object? theirs, {
+    required bool wait,
+  }) async {
+    final running = _uyapNow.containsKey(from);
+    _uyapNow[from] = theirs;
+    if (running) return false;
+    var changed = false, told = !wait;
+    final work = Future<void>(() async {
+      try {
+        for (Object? now; !identical(now, _uyapNow[from]);) {
+          now = _uyapNow[from];
+          if (await uyap.merge(now)) changed = true;
+        }
+      } catch (_) {
+      } finally {
+        _uyapNow.remove(from);
+        unawaited(_uyapWork.remove(from));
+        if (_uyapNow.isEmpty) _uyapDone.add((part: uyapData, done: true));
+      }
+      if (changed && told) _net.ownChanged();
+    });
+    _uyapWork[from] = work;
+    if (!wait) return false;
+    await work.timeout(uyapWait, onTimeout: () {});
+    told = true;
+    return changed && !_uyapNow.containsKey(from);
+  }
+
   Future<void> _apply() async {
     // Only what the lawyer chose to share goes: on wherever there is an
     // office.
@@ -439,24 +504,15 @@ class OwnSync extends ChangeNotifier {
         export: () async => uyap.summary(_net.self?.deviceId ?? ''),
         merge: (theirs) {
           // Taking in asks the other device for each case and list it
-          // differs in. Over the relay each ask is a talk of its own, a
-          // few seconds: done after the keeping alike, one at a time, not
-          // within it (the other side waits only so long).
+          // differs in: at a first keeping alike far longer than the other
+          // side waits for its answer, and over the relay each ask is a
+          // talk of its own, a few seconds. So it goes on after the
+          // exchange, one at a time; on one network the exchange waits a
+          // little for it, most often enough.
           final from = theirs is Map ? theirs['cihaz'] : null;
+          if (from is! String) return uyap.merge(theirs);
           final near = _net.ownOnline.any((p) => p.deviceId == from);
-          if (from is! String || near) return uyap.merge(theirs);
-          if (!_uyapLater.add(from)) return Future.value(false);
-          unawaited(
-            Future<void>(() async {
-              try {
-                await uyap.merge(theirs);
-              } catch (_) {
-              } finally {
-                _uyapLater.remove(from);
-              }
-            }),
-          );
-          return Future.value(false);
+          return _takeUyap(uyap, from, theirs, wait: near);
         },
       );
       _net.ownAnswers[UyapOwnSync.kind] = (asked) async =>

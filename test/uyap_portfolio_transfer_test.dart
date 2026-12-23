@@ -1,0 +1,179 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:evrak_convert/services/office/office_link.dart';
+import 'package:evrak_convert/services/portal/portal_database.dart';
+import 'package:evrak_convert/services/sync/uyap_own_sync.dart';
+import 'package:evrak_convert/services/uyap/uyap_case_store.dart';
+import 'package:evrak_convert/services/uyap/uyap_web_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/clear.dart';
+
+/// The cases' lists of documents from one own device to another: a case
+/// too large for one message, one that cannot be given, a device gone
+/// halfway, and a Folio from before the lists went packed.
+void main() {
+  const court = 'Manavgat 1. İcra Dairesi';
+  late Directory dir;
+  late UyapCaseStore pc, phone;
+  late PortalDatabase pcDb, phoneDb;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('folio_portfoy_');
+    pc = UyapCaseStore(directory: Directory('${dir.path}/pc'));
+    phone = UyapCaseStore(directory: Directory('${dir.path}/telefon'));
+    pcDb = PortalDatabase.memory();
+    phoneDb = PortalDatabase.memory();
+  });
+  tearDown(() {
+    pcDb.dispose();
+    phoneDb.dispose();
+    return clear(dir);
+  });
+
+  final random = Random(7);
+  String noise(int length) => String.fromCharCodes([
+    for (var i = 0; i < length; i++) 0x21 + random.nextInt(0x5d),
+  ]);
+
+  /// Case [n] kept on the computer with [documents] documents, each
+  /// described in [words].
+  Future<void> keep(int n, {int documents = 1, String Function()? words}) =>
+      pc.keep(
+        target: UyapCase('x$n', '2026/$n', 'i7', court),
+        details: const UyapCaseDetails(),
+        parties: const [UyapParty('A', 'Alacaklı', '', '')],
+        documents: UyapCaseDocuments([
+          for (var i = 0; i < documents; i++)
+            UyapCaseDocument(
+              key: 'e$n-$i',
+              documentId: '',
+              caseId: '',
+              type: 'Dilekçe',
+              number: '$i',
+              approved: '01/12/2026 09:00',
+              sender: court,
+              description: words?.call() ?? 'evrak',
+            ),
+        ]),
+        now: DateTime(2026, 12, 1).add(Duration(hours: n)),
+      );
+
+  /// As the network carries an answer: nothing past a line of
+  /// [OfficeLink.maxLine] once sealed and in base64.
+  Map<String, Object?>? carried(Map<String, Object?> answer) {
+    final line = jsonEncode(answer);
+    return utf8.encode(line).length * 4 ~/ 3 > OfficeLink.maxLine
+        ? null
+        : jsonDecode(line) as Map<String, Object?>;
+  }
+
+  Future<Set<String>> onPhone() async => {
+    for (final (r, _) in await phone.cases(counted: false)) r.number,
+  };
+
+  test('a case too large for one message comes, and those after it', () async {
+    for (var n = 1; n <= 12; n++) {
+      await keep(n);
+    }
+    // Large however it is packed, and large but alike all through.
+    await keep(13, documents: 300, words: () => noise(8000));
+    await keep(14, documents: 9000, words: () => 'Tebligat mazbatası ' * 20);
+    var asks = 0;
+    final a = UyapOwnSync(
+      database: () async => pcDb,
+      store: pc,
+      ask: (_, _) async => null,
+    );
+    final b = UyapOwnSync(
+      database: () async => phoneDb,
+      store: phone,
+      ask: (_, body) async {
+        asks++;
+        return carried(await a.answer(body));
+      },
+    );
+    pcDb.setMeta('portfolio_at', DateTime(2026, 12, 20).toIso8601String());
+    expect(await b.merge(await a.summary('pc')), isTrue);
+    expect(await onPhone(), {for (var n = 1; n <= 14; n++) '2026/$n'});
+    final large = (await phone.load(court, '2026/13'))!;
+    expect(large.documents, hasLength(300));
+    expect(
+      large.documents.last.description,
+      (await pc.load(court, '2026/13'))!.documents.last.description,
+    );
+    expect(phoneDb.meta('portfolio_at'), isNotNull, reason: 'all of it came');
+    // Alike now: nothing is asked again.
+    asks = 0;
+    await b.merge(await a.summary('pc'));
+    expect(asks, 0);
+  });
+
+  test('gone halfway: what came stays, the rest comes next time', () async {
+    for (var n = 1; n <= 16; n++) {
+      await keep(n, documents: 40, words: () => noise(8000));
+    }
+    final a = UyapOwnSync(
+      database: () async => pcDb,
+      store: pc,
+      ask: (_, _) async => null,
+    );
+    // Enough for the first pack, not for all of them.
+    var left = 9;
+    final b = UyapOwnSync(
+      database: () async => phoneDb,
+      store: phone,
+      ask: (_, body) async => left-- > 0 ? carried(await a.answer(body)) : null,
+    );
+    pcDb.setMeta('portfolio_at', DateTime(2026, 12, 20).toIso8601String());
+    await b.merge(await a.summary('pc'));
+    expect((await onPhone()).length, inInclusiveRange(1, 15));
+    expect(phoneDb.meta('portfolio_at'), isNull);
+    left = 1000;
+    await b.merge(await a.summary('pc'));
+    expect(await onPhone(), hasLength(16));
+    expect(phoneDb.meta('portfolio_at'), isNotNull);
+  });
+
+  test(
+    'from a Folio of before: one it cannot give holds back no other',
+    () async {
+      for (var n = 1; n <= 9; n++) {
+        if (n != 7) await keep(n);
+      }
+      await keep(7, documents: 300, words: () => noise(8000));
+      final a = UyapOwnSync(
+        database: () async => pcDb,
+        store: pc,
+        ask: (_, _) async => null,
+      );
+      final b = UyapOwnSync(
+        database: () async => phoneDb,
+        store: phone,
+        ask: (_, body) async => body['parca'] == 'kayit-paket'
+            ? const {}
+            : carried(await a.answer(body)),
+      );
+      await b.merge(await a.summary('pc'));
+      expect(await onPhone(), {
+        for (var n = 1; n <= 9; n++)
+          if (n != 7) '2026/$n',
+      });
+    },
+  );
+
+  test('to a Folio of before: the large ones are named last', () async {
+    await keep(1);
+    await keep(2, documents: 500);
+    await keep(3);
+    final a = UyapOwnSync(
+      database: () async => pcDb,
+      store: pc,
+      ask: (_, _) async => null,
+    );
+    final named = (await a.summary('pc'))['kayitlar'] as Map;
+    expect(named.keys.last, (await pc.load(court, '2026/2'))!.key);
+  });
+}

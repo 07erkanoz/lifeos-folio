@@ -64,15 +64,20 @@ class FirstSyncDialog extends StatefulWidget {
     OfficeNetwork network, {
     OwnSync? sync,
   }) async {
-    final docs = (sync ?? OwnSync.instance).documents;
+    final own = sync ?? OwnSync.instance;
+    final docs = own.documents;
     // The computer it was set up from: the own device on the network.
     String? computer() => network.ownOnline.firstOrNull?.deviceId;
     return await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => FirstSyncDialog(
-            events: network.ownMerging,
-            run: network.syncOwn,
+            events: own.merging,
+            // The cases' lists go on coming after the exchange itself.
+            run: () async {
+              await network.syncOwn();
+              await own.uyapTaken();
+            },
             documents: () async {
               final id = computer();
               return id == null ? null : docs.count(id);

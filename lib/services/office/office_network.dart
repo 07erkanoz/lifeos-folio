@@ -277,8 +277,9 @@ class OfficeNetwork extends ChangeNotifier {
   };
 
   /// The parts of a relay question not answered over the relay: each
-  /// case's list of documents, hundreds of answers at a first keeping
-  /// alike, the day's quota in half an hour. They wait for one network.
+  /// case's list of documents as an older Folio asks for them, unpacked
+  /// and a few to an answer, the day's quota in half an hour. Packed
+  /// (`kayit-paket`) all of them are a tenth of it.
   static const relayHeavy = {'uyap-al|kayitlar'};
 
   /// A channel to [deviceId], one of the person's own devices, over the
