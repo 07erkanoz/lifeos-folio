@@ -1,0 +1,8 @@
+{
+  "tr": "Yeni evrak bildirimi: dosyalarınıza karar, zapt, rapor ya da dilekçe gelince Folio haber verir, bildirime dokununca dosya açılır. Senkronize et artık listelerden sonra bildirimi gelen, duruşması yakın ve uzun süredir bakılmayan dosyalarda yeni evrak da arar; UYAP verilerini kendiliğinden al açıksa buna her gün kendisi bakar. Tebliğ mazbatası ve makbuzlar için bildirim gelmez; bildirimi Ayarlar'dan kapatabilirsiniz. Kurulumdan sonra eski evrakın yeni görünmesi düzeltildi, yanlış işaretler kendiliğinden kalkar. Senkron: evrak listesi çok uzun olan dosyalar öbürlerinin aktarılmasını artık durdurmaz, UYAP portföyünüz farklı ağdaki cihazınıza da gider. Tam sonuç için Folio'yu bütün cihazlarınızda güncelleyin.",
+  "en": "New documents are told: when a decision, hearing record, report or petition comes to one of your cases Folio says so, and the notification opens the case. Synchronize now also looks for new documents, after the lists, in cases with a UYAP notification, with a hearing near, or not looked at for long; with UYAP read by itself turned on, Folio does this every day. Service slips and receipts are not told, and the notification can be turned off in Settings. Old documents shown as new after the setup are put right by themselves. Sync: a case with a very long list of documents no longer keeps the others from being transferred, and your UYAP portfolio also reaches your device on another network. Update Folio on all your devices for the full result.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.13.68: Folio ile aynı sürüme getirildi.",
+    "en": "LifeOS Ofis 1.8.13.68: brought to the same version as Folio."
+  }
+}
