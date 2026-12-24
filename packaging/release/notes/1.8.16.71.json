@@ -1,0 +1,8 @@
+{
+  "tr": "Android: Folio, LifeOS Launcher'ın ana ekrandaki brifingine bilgi verebilir. Önümüzdeki 30 günün duruşmaları, süreleri ve işleri orada görünür. Ayar başta kapalıdır; LifeOS Launcher yüklüyse Ayarlar'da “LifeOS Launcher brifinginde göster” ile açılır. Müvekkil adı, para ve gizli kayıtlar verilmez; bilgi telefonda kalır ve yalnız LifeOS Launcher okuyabilir. Öteki cihazlarda bir değişiklik yok.",
+  "en": "Android: Folio can give information to the briefing on LifeOS Launcher's home screen. The hearings, deadlines and tasks of the next 30 days show there. It is off at first; with LifeOS Launcher installed, turn it on in Settings with “LifeOS Launcher brifinginde göster”. Client names, money and secret records are not given; the information stays on the phone and only LifeOS Launcher can read it. Nothing changes on other devices.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.16.71: Folio ile aynı sürüme getirildi.",
+    "en": "LifeOS Ofis 1.8.16.71: brought to the same version as Folio."
+  }
+}
