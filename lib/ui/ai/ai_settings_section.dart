@@ -45,11 +45,32 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
   void initState() {
     super.initState();
     unawaited(_load());
+    _resumed = AppLifecycleListener(onResume: () => unawaited(_lookAgain()));
+  }
+
+  late final AppLifecycleListener _resumed;
+
+  /// Atölye as it was when the list was made: installed, linked.
+  (bool, bool)? _atolye;
+
+  /// Back in sight: Atölye may have been installed or removed meanwhile.
+  Future<void> _lookAgain() async {
+    if (!AiAssistant.phone) return;
+    await AiAtolye.look();
+    final now = (AiAtolye.installed.value, AiAtolye.linked.value);
+    if (mounted && _found != null && now != _atolye) await _load();
+  }
+
+  @override
+  void dispose() {
+    _resumed.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
     // Atölye installed and linked, before the programs are listed.
     await AiAtolye.look();
+    final atolye = (AiAtolye.installed.value, AiAtolye.linked.value);
     final settings = await AiSettings.load();
     final found = await AiAssistant.statuses();
     final store = AiAssistant.hasStore;
@@ -65,6 +86,7 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
       _external = external;
       _used = used.total;
       _settings = settings;
+      _atolye = atolye;
       _found = found;
       _store = store;
       _agyTools = agyTools;

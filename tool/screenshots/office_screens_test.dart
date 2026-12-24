@@ -14,6 +14,7 @@ import 'package:evrak_convert/models/evrak_file.dart';
 import 'package:evrak_convert/services/portal/observed.dart';
 import 'package:evrak_convert/services/portal/portal_case.dart';
 import 'package:evrak_convert/services/portal/portal_channel.dart';
+import 'package:evrak_convert/services/portal/briefing.dart';
 import 'package:evrak_convert/services/portal/portal_database.dart';
 import 'package:evrak_convert/services/portal/portal_deadline.dart';
 import 'package:evrak_convert/services/portal/portal_hearing.dart';
@@ -30,9 +31,11 @@ import 'package:evrak_convert/services/uyap/uyap_mobile_api.dart';
 import 'package:evrak_convert/services/uyap/uyap_web_service.dart';
 import 'package:evrak_convert/ui/agenda/agenda_page.dart';
 import 'package:evrak_convert/ui/agenda/uets_page.dart';
+import 'package:evrak_convert/ui/desktop/briefing_board.dart';
 import 'package:evrak_convert/ui/desktop/desktop_home.dart';
 import 'package:evrak_convert/ui/portfolio/case_detail_page.dart';
 import 'package:evrak_convert/ui/portfolio/portfolio_page.dart';
+import 'package:evrak_convert/ui/portfolio/portfolio_rows.dart' show titleName;
 import 'package:evrak_convert/ui/theme/app_theme.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -606,41 +609,79 @@ PortalDatabase _office() {
   return db;
 }
 
+/// The cases' own records behind the first page's briefing.
+List<UyapCaseRecord> _homeRecords() {
+  UyapCaseRecord record(
+    String number,
+    List<UyapCaseDocument> documents, {
+    Set<String> fresh = const {},
+    String state = 'Açık',
+  }) {
+    final c = _of(number);
+    return UyapCaseRecord(
+      court: c.court,
+      number: c.number,
+      fetchedAt: day(0, 8, 5),
+      parties: [...c.ours, ...c.others],
+      documents: documents,
+      fresh: fresh,
+      details: UyapCaseDetails(state: state),
+    );
+  }
+
+  return [
+    record(
+      '2024/318',
+      [..._documents, _doc('e16', 'Tebligat Mazbatası', day(-1, 9, 10))],
+      fresh: {'e15', 'e16'},
+    ),
+    record('2025/933', [
+      _doc('f1', 'Duruşma Zaptı', day(-48, 14, 30)),
+      _doc('f2', 'SGK Hizmet Dökümü', day(-20, 9, 30)),
+      _doc('f3', 'Tanık Beyanı', day(-6, 9, 30)),
+    ]),
+    record(
+      '2025/201',
+      [
+        _doc('g1', 'Beyan Dilekçesi', day(-1, 16, 20), sender: 'Av. Sevgi Tan'),
+        _doc('g2', 'Müzekkere Cevabı', day(-2, 11, 5)),
+        _doc('g3', 'Tebligat Mazbatası', day(-2, 11, 5)),
+        _doc('g4', 'Beyan Dilekçesi', day(-3, 11, 5), sender: lawyer),
+      ],
+      fresh: {'g1', 'g2', 'g3', 'g4'},
+    ),
+    record(
+      '2025/1876',
+      [_doc('h1', 'Gerekçeli Karar', day(-1, 15, 40))],
+      fresh: {'h1'},
+    ),
+    record('2026/87', [_doc('k1', 'Gerekçeli Karar', day(-9, 10, 12))]),
+    record(
+      '2024/1544',
+      const [],
+      state: 'Kapalı (Karar)(${dmy(day(-3)).replaceAll('.', '/')})',
+    ),
+  ];
+}
+
 /// What the desktop's first page shows of [db], gathered as the home page
 /// gathers it.
 DesktopHomeOffice _homeOffice(PortalDatabase db) {
-  final tomorrow = day(1);
-  final notices = db.notices().where((n) => n.message.read == null).toList()
-    ..sort(
-      (a, b) => (b.message.sent ?? DateTime(0)).compareTo(
-        a.message.sent ?? DateTime(0),
-      ),
-    );
-  final unread = [
-    for (final n in db.uyapNotices())
-      if (!n.read) n,
-  ];
-  final cases = db.cases();
+  db.setMeta('hearings_at:uyapWeb', day(0, 8, 5).toIso8601String());
   return DesktopHomeOffice(
-    noticesUnread: unread.length,
-    notices: [
-      for (final n in unread.take(3))
-        (
-          notice: n,
-          caseLine: switch (cases[n.caseKey]) {
-            null => null,
-            final c => '${c.number} · ${c.court}',
-          },
-        ),
-    ],
-    today: db.hearings(from: today, to: tomorrow),
-    next: db.hearings(from: tomorrow, to: day(90)).firstOrNull,
-    deadlines: db
-        .agenda(from: today, to: day(60))
-        .where((i) => i.kind == 'deadline' && !i.done && i.at != null)
-        .toList(),
-    unread: notices.length,
-    newest: notices.firstOrNull?.message,
+    unread: db.notices().where((n) => n.unread).length,
+    briefing: buildBriefing(
+      db,
+      records: _homeRecords(),
+      now: now,
+      lawyer: lawyer,
+      side: (key) {
+        final c = _cases.firstWhere((c) => c.key == key);
+        final p = c.ours.first;
+        return '${titleName(p.name)} (${p.role.toLowerCase()})';
+      },
+      writable: (key) => key == _of('2024/318').key,
+    ),
   );
 }
 
@@ -1009,7 +1050,19 @@ void main() {
               onDrafts: () {},
               onAgenda: () {},
               onUets: () {},
-              onNotices: () {},
+              onDevices: () {},
+              devices: const HomeDevices(
+                status: 'Telefon ağda. Son eşitleme 08:12',
+                ok: true,
+              ),
+              briefing: BriefingHandlers(
+                onAction: (_, _) {},
+                onLine: (_, _) {},
+                onRead: (_) {},
+                onDone: (_) {},
+              ),
+              onJoinLive: () {},
+              onShareLive: () {},
               onNewDocument: () {},
               onOpenToEdit: () {},
             ),
@@ -1018,6 +1071,13 @@ void main() {
       );
       await _settle(tester);
       await _shot(tester, 'ofis-anasayfa');
+      final hearing = db.hearings(caseKey: _of('2024/318').key).first;
+      await tester.tap(
+        find.byKey(ValueKey('briefing-item-durusma:${hearing.key}')),
+      );
+      await _shot(tester, 'ofis-anasayfa-durusma');
+      _size(tester, const Size(1000, 760));
+      await _shot(tester, 'ofis-anasayfa-dar');
     } finally {
       debugDisableShadows = true;
     }

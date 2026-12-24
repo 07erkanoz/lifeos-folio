@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:evrak_convert/services/clients/client.dart';
 import 'package:evrak_convert/services/clients/client_files.dart';
+import 'package:evrak_convert/services/hat/hat_bridge.dart';
 import 'package:evrak_convert/services/portal/portal_database.dart';
 import 'package:evrak_convert/ui/clients/clients_page.dart';
 import 'package:flutter/material.dart';
@@ -170,6 +171,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(ValueKey('client-${card.id}')), findsOneWidget);
     expect(find.text('Ayşe Karaca'), findsNothing);
+  });
+
+  testWidgets('Hat is spoken of only where it is on this phone; what was '
+      'chosen of it is kept', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(() => HatBridge.here = false);
+    db.saveClient(
+      Client(
+        id: 'c1',
+        name: 'AYŞE KARACA',
+        hatOff: true,
+        updated: DateTime(2026),
+      ),
+    );
+    Future<void> card({required bool here}) async {
+      HatBridge.here = here;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ClientsPage(
+              key: ValueKey(here),
+              lawyer: 'Av. Deniz Kaya',
+              database: db,
+              files: ClientFiles(root: () async => root),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining("Hat'ta"), here ? findsWidgets : findsNothing);
+      await tester.tap(find.text('Ayşe Karaca').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('client-edit')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('contact-hat')),
+        here ? findsOne : findsNothing,
+      );
+      if (!here) expect(find.textContaining("Hat'ta"), findsNothing);
+      if (here) {
+        // Removed with the card open: gone from it and from the list.
+        HatBridge.here = false;
+        await tester.pump();
+        expect(find.textContaining("Hat'ta"), findsNothing);
+      }
+      await tester.tap(find.byKey(const ValueKey('contact-save')));
+      await tester.pumpAndSettle();
+      expect(db.clientCards().single.hatOff, isTrue);
+    }
+
+    await card(here: true);
+    await card(here: false);
   });
 
   testWidgets('a fee agreement made is kept among the client\'s records '

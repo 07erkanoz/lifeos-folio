@@ -1051,22 +1051,26 @@ class _ClientLine extends StatelessWidget {
                     Row(
                       children: [
                         Flexible(
-                          child: Text(
-                            [
-                              '${entry.cases.length} dosya',
-                              if (done)
-                                'sonuçlandı'
-                              else if ((g?.open ?? 0) > 0)
-                                '${g!.open} açık',
-                              if ((entry.client?.group ?? '').isNotEmpty)
-                                entry.client!.group,
-                              if (entry.client?.hatOff ?? false) "Hat'ta gizli",
-                            ].join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: AgendaColors.muted,
+                          child: ValueListenableBuilder(
+                            valueListenable: HatBridge.present,
+                            builder: (_, hat, _) => Text(
+                              [
+                                '${entry.cases.length} dosya',
+                                if (done)
+                                  'sonuçlandı'
+                                else if ((g?.open ?? 0) > 0)
+                                  '${g!.open} açık',
+                                if ((entry.client?.group ?? '').isNotEmpty)
+                                  entry.client!.group,
+                                if (hat && (entry.client?.hatOff ?? false))
+                                  "Hat'ta gizli",
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AgendaColors.muted,
+                              ),
                             ),
                           ),
                         ),
@@ -4485,19 +4489,25 @@ class _ContactDialogState extends State<_ContactDialog> {
                 'WhatsApp, SMS ya da e-postayla siz gönderirsiniz.',
               ),
             ),
-            // Only where Hat (the dialer) is on this phone.
-            if (HatBridge.here || !_hat)
-              SwitchListTile(
-                key: const ValueKey('contact-hat'),
-                contentPadding: EdgeInsets.zero,
-                value: _hat,
-                onChanged: (v) => setState(() => _hat = v),
-                title: const Text("Arayınca Hat'ta göster"),
-                subtitle: const Text(
-                  'Bu müvekkil aradığında Hat dosyaları, duruşmaları, süreleri '
-                  've yapılacak işleri gösterir. Gizli notlar hiç gitmez.',
-                ),
-              ),
+            // Only where Hat (the dialer) is on this phone; what was chosen
+            // is kept elsewhere too.
+            ValueListenableBuilder(
+              valueListenable: HatBridge.present,
+              builder: (_, here, _) => !here
+                  ? const SizedBox.shrink()
+                  : SwitchListTile(
+                      key: const ValueKey('contact-hat'),
+                      contentPadding: EdgeInsets.zero,
+                      value: _hat,
+                      onChanged: (v) => setState(() => _hat = v),
+                      title: const Text("Arayınca Hat'ta göster"),
+                      subtitle: const Text(
+                        'Bu müvekkil aradığında Hat dosyaları, duruşmaları, '
+                        'süreleri ve yapılacak işleri gösterir. Gizli notlar '
+                        'hiç gitmez.',
+                      ),
+                    ),
+            ),
             Text(
               'Bilgiler alan alan eşitlenir: bir cihazda telefonu, ötekinde '
               'adresi değiştirirseniz ikisi de korunur.',

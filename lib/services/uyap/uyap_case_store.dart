@@ -733,6 +733,19 @@ class UyapCaseStore {
     return next;
   }
 
+  /// Takes [keys] off the new ones of the case as it is kept now: what came
+  /// since they were shown stays new. How many are left; null when the case
+  /// is not kept.
+  Future<int?> seenOf(String court, String number, Set<String> keys) async {
+    final record = await load(court, number);
+    if (record == null) return null;
+    final left = record.fresh.difference(keys);
+    if (left.length != record.fresh.length) {
+      await _write(record.copyWith(fresh: left));
+    }
+    return left.length;
+  }
+
   /// Takes [key] off the new ones: it has been looked at.
   Future<UyapCaseRecord> seen(UyapCaseRecord record, String key) async {
     if (!record.fresh.contains(key)) return record;

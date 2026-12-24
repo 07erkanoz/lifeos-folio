@@ -185,5 +185,77 @@ void main() {
       expect(text, isNot(contains('2024/318')));
       expect(find.text('WhatsApp\'ta aç'), findsOneWidget);
     });
+
+    testWidgets('opened from a case it is of that one, not the nearest; '
+        'without the right to money, none of it', (tester) async {
+      const court = 'Antalya 2. İş Mahkemesi';
+      final today = DateTime.now();
+      DateTime on(int n) =>
+          DateTime(today.year, today.month, today.day + n, 10, 45);
+      PortalHearing at(String number, int n) =>
+          PortalHearing.create(number: number, court: court, at: on(n));
+      db.mergeHearings(PortalChannel.uyapWeb, on(1), on(90), [
+        at('2025/1', 5),
+        at('2025/2', 40),
+        at('2025/2', 60),
+      ], complete: false);
+      db.mergeCases([
+        for (final n in ['2025/1', '2025/2', '2025/3'])
+          PortalCase.create(number: n, court: court),
+      ]);
+      Future<void> open(String? key, [String? hearing]) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ClientMessageDialog(
+                key: ValueKey('$key $hearing'),
+                client: Client(
+                  id: 'c1',
+                  name: 'AYŞE KARACA',
+                  phone: '0532 000 00 41',
+                  updated: DateTime(2026),
+                ),
+                cases: [
+                  for (final n in ['2025/1', '2025/2', '2025/3'])
+                    (caseKey: caseKey(n, court), role: 'Davacı'),
+                ],
+                database: db,
+                lawyer: 'Av. Deniz Kaya',
+                seesMoney: false,
+                caseKey: key,
+                hearing: hearing,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      String text() => tester
+          .widget<TextField>(find.byKey(const ValueKey('message-text')))
+          .controller!
+          .text;
+      String day(int n) => messageText(
+        MessageKind.hearing,
+        client: 'Ayşe Karaca',
+        lawyer: 'Av. Deniz Kaya',
+        court: court,
+        at: on(n),
+      ).body;
+      await open(caseKey('2025/2', court));
+      expect(text(), day(40));
+      expect(find.byKey(const ValueKey('message-kind-receipt')), findsNothing);
+      expect(find.textContaining('esap dökümü'), findsNothing);
+      // From its second hearing: that day's; from one gone by, the next's.
+      await open(caseKey('2025/2', court), at('2025/2', 60).key);
+      expect(text(), day(60));
+      await open(caseKey('2025/2', court), at('2025/2', -1).key);
+      expect(text(), day(40));
+      await open(null);
+      expect(text(), day(5));
+      // Its own case has no hearing: not another's.
+      await open(caseKey('2025/3', court));
+      expect(text(), isNot(contains('10:45')));
+    });
   });
 }

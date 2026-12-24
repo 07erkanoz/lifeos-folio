@@ -169,4 +169,89 @@ void main() {
     await sync();
     expect(kept(), {'2025/1', '2025/2'});
   });
+
+  group('hearings further off than three months', () {
+    final now = DateTime(2026, 10, 6);
+    // Each window's answer: the rows whose day is in it.
+    Future<List<Map<String, Object?>>> Function(DateTime, DateTime) list(
+      List<Map<String, Object?>> rows, {
+      DateTime? refusedFrom,
+      void Function()? onAsk,
+    }) => (from, to) async {
+      onAsk?.call();
+      if (refusedFrom != null && !from.isBefore(refusedFrom)) {
+        throw StateError('Tarih aralığı geçersiz');
+      }
+      return [
+        for (final r in rows)
+          if (parseHearing(r, web, asked)!.at case final at
+              when !at.isBefore(from) &&
+                  at.isBefore(to.add(const Duration(days: 1))))
+            r,
+      ];
+    };
+
+    test('are read, and go when the list names them no more', () async {
+      final db = PortalDatabase.memory();
+      addTearDown(db.dispose);
+      final near = row(at: '20.10.2026 09:20:00', number: '2025/1', id: '1');
+      final may = row(at: '21.05.2027 09:25:00', number: '2025/2', id: '2');
+      final june = row(at: '15.06.2027 09:15:00', number: '2025/3', id: '3');
+      final first = await syncHearings(
+        web,
+        db,
+        list([near, may, june]),
+        now: now,
+      );
+      expect(first.complete, isTrue);
+      expect(first.hearings, 3);
+      expect(db.hearings(), hasLength(3));
+      await syncHearings(web, db, list([near, june]), now: now);
+      expect([for (final h in db.hearings()) h.number], ['2025/1', '2025/3']);
+    });
+
+    test('a portal that is not asked so far ahead leaves the near read whole '
+        'and is asked once', () async {
+      final db = PortalDatabase.memory();
+      addTearDown(db.dispose);
+      final near = row(at: '20.10.2026 09:20:00', number: '2025/1', id: '1');
+      final gone = row(at: '21.10.2026 09:20:00', number: '2025/2', id: '2');
+      final far = row(at: '21.05.2027 09:25:00', number: '2025/3', id: '3');
+      await syncHearings(web, db, list([near, gone, far]), now: now);
+      var asks = 0;
+      final result = await syncHearings(
+        web,
+        db,
+        list([near], refusedFrom: DateTime(2027, 1, 5), onAsk: () => asks++),
+        now: now,
+      );
+      expect(result.complete, isTrue);
+      expect(
+        asks,
+        hearingWindows(DateTime(2026, 9, 6), DateTime(2027, 1, 4)).length + 1,
+      );
+      // The near one is off; the far one, not read, stays.
+      expect([for (final h in db.hearings()) h.number], ['2025/1', '2025/3']);
+    });
+
+    test('one whose day was changed is remembered', () async {
+      final db = PortalDatabase.memory();
+      addTearDown(db.dispose);
+      final day = DateTime.now().add(const Duration(days: 20));
+      String at(DateTime d) =>
+          '${'${d.day}'.padLeft(2, '0')}.${'${d.month}'.padLeft(2, '0')}'
+          '.${d.year} 09:20:00';
+      await syncHearings(web, db, list([row(at: at(day))]));
+      expect(db.goneHearings(), isEmpty);
+      final later = day.add(const Duration(days: 150));
+      await syncHearings(
+        web,
+        db,
+        list([row(at: at(later)), row(at: at(day), number: '2025/9', id: '9')]),
+      );
+      final gone = db.goneHearings().single;
+      expect(gone.at, DateTime(day.year, day.month, day.day, 9, 20));
+      expect(db.hearings(caseKey: gone.caseKey), hasLength(1));
+    });
+  });
 }

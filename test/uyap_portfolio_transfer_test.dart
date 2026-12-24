@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:evrak_convert/services/office/office_link.dart';
+import 'package:evrak_convert/services/portal/portal_channel.dart';
+import 'package:evrak_convert/services/portal/portal_hearing.dart';
 import 'package:evrak_convert/services/portal/portal_database.dart';
 import 'package:evrak_convert/services/sync/uyap_own_sync.dart';
 import 'package:evrak_convert/services/uyap/uyap_case_store.dart';
@@ -175,5 +177,110 @@ void main() {
     );
     final named = (await a.summary('pc'))['kayitlar'] as Map;
     expect(named.keys.last, (await pc.load(court, '2026/2'))!.key);
+  });
+
+  test('hearings a year ahead go too, and an older Folio that gives three '
+      'months alone takes none of them off', () async {
+    final now = DateTime.now();
+    PortalHearing at(int days, String number) => PortalHearing.create(
+      number: number,
+      court: court,
+      at: DateTime(now.year, now.month, now.day + days, 9),
+    );
+    void keepHearings(PortalDatabase db, List<PortalHearing> list) =>
+        db.mergeHearings(
+          PortalChannel.uyapMobile,
+          now,
+          now,
+          list,
+          complete: false,
+        );
+    keepHearings(pcDb, [at(10, '2026/1'), at(200, '2026/2')]);
+    keepHearings(phoneDb, [at(11, '2026/3'), at(210, '2026/4')]);
+    for (final k in ['hearings_at:uyapWeb', 'hearings_far_at:uyapWeb']) {
+      pcDb.setMeta(k, now.toIso8601String());
+    }
+    final a = UyapOwnSync(
+      database: () async => pcDb,
+      store: pc,
+      ask: (_, _) async => null,
+    );
+    final b = UyapOwnSync(
+      database: () async => phoneDb,
+      store: phone,
+      ask: (_, body) async => carried(await a.answer(body)),
+    );
+    Set<String> kept() => {for (final h in phoneDb.hearings()) h.number};
+    final older = await a.summary('pc')
+      ..remove('durusmalarUzak');
+    (older['damga'] as Map).remove('hearings_far_at:uyapWeb');
+    await b.merge(older);
+    expect(kept(), {'2026/1', '2026/4'});
+    await b.merge(await a.summary('pc'));
+    expect(kept(), {'2026/1', '2026/2'});
+    expect(await b.merge(await a.summary('pc')), isFalse);
+  });
+
+  test('the last day of the three months goes whole without the later ones, '
+      'and is taken off, but not for an older Folio\'s list', () async {
+    final now = DateTime.now();
+    final late = PortalHearing.create(
+      number: '2026/1',
+      court: court,
+      at: DateTime(now.year, now.month, now.day + 90, 23, 59),
+    );
+    final other = PortalHearing.create(
+      number: '2026/2',
+      court: court,
+      at: DateTime(now.year, now.month, now.day + 10, 9),
+    );
+    pcDb.mergeHearings(PortalChannel.uyapMobile, now, now, [
+      late,
+      other,
+    ], complete: false);
+    // The later ones could not be read: no time of theirs.
+    pcDb.setMeta('hearings_at:uyapWeb', now.toIso8601String());
+    final a = UyapOwnSync(
+      database: () async => pcDb,
+      store: pc,
+      ask: (_, _) async => null,
+    );
+    var cut = false;
+    final b = UyapOwnSync(
+      database: () async => phoneDb,
+      store: phone,
+      ask: (_, body) async {
+        final answer = carried(await a.answer(body));
+        if (cut) {
+          (answer!['durusmalar'] as List).removeWhere(
+            (h) => (h as Map)['key'] == late.key,
+          );
+        }
+        return answer;
+      },
+    );
+    Set<String> kept() => {for (final h in phoneDb.hearings()) h.number};
+    await b.merge(await a.summary('pc'));
+    expect(kept(), {'2026/1', '2026/2'});
+    cut = true;
+    pcDb.setMeta(
+      'hearings_at:uyapWeb',
+      now.add(const Duration(seconds: 1)).toIso8601String(),
+    );
+    Future<Map<String, Object?>> without() async => await a.summary('pc')
+      ..['durusmalar'] = 'eski';
+    // One from before ends its list at the hour: it says nothing of it.
+    await b.merge(
+      await without()
+        ..remove('durusmalarUzak'),
+    );
+    expect(kept(), {'2026/1', '2026/2'});
+    // One of today gives that day whole: cancelled there, it goes here.
+    pcDb.setMeta(
+      'hearings_at:uyapWeb',
+      now.add(const Duration(seconds: 2)).toIso8601String(),
+    );
+    await b.merge(await without());
+    expect(kept(), {'2026/2'});
   });
 }

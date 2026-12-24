@@ -79,10 +79,25 @@ abstract final class Help {
   );
   static const home = HelpTopic(
     'Ana sayfa',
-    'Günün işleri bir bakışta burada: UYAP ve UETS bağlantılarınız, bugünün '
-        'duruşmaları, yaklaşan süreler, yeni bildirimler ve tebligatlar, '
-        'yarım bıraktığınız belgeler.',
+    'Gününüzün özeti burada: dosyalarınıza yeni gelenler, bugünkü '
+        'duruşmalar, süreler ve işler. Yazılanların hepsi UYAP’tan, UETS’den '
+        've ajandanızdan alınır.',
     [
+      HelpPart('Yeni gelenler', [
+        'UYAP’tan dosyalarınıza gelen evraklar, okunmamış tebligatlar, günü '
+            'değişen duruşmalar ve kapanan dosyalar.',
+        'Bir satıra basınca ayrıntısı sağda açılır. Ok tuşlarıyla gezip '
+            'Enter ile açabilirsiniz.',
+        'Okundu say, yeniliği listeden kaldırır; evrak dosyasında kalır.',
+        'Tebliğ mazbataları, makbuzlar ve sizin gönderdikleriniz tek tek '
+            'yazılmaz, yalnız sayılır.',
+      ]),
+      HelpPart('Bugün ve sonrası', [
+        'Olası süre, tebligattan hesaplanan ama sizin henüz onaylamadığınız '
+            'süredir. Onaylayınca ajandanıza girer.',
+        'Karar var, süre kaydı yok satırı, kararın tebliğ edildiği anlamına '
+            'gelmez. Süreyi buradan ekleyebilirsiniz.',
+      ]),
       HelpPart('UYAP’a bağlanmak', [
         'UYAP Web kartında Bağlan’a basın ve e-imzanız ya da mobil '
             'imzanızla girin.',
@@ -94,13 +109,14 @@ abstract final class Help {
             'Yargıtay dosyalarını getirir.',
       ]),
       HelpPart('Güncel tutmak', [
-        'Senkronize et, UYAP’taki son durumu hemen getirir.',
+        'Yenile, UYAP’taki son durumu hemen getirir.',
         'Folio’nun UYAP’ı kendiliğinden okumasını isterseniz Ayarlar › '
             'Bağlantılar’dan açın.',
+        'Cihazlarım kartı, telefonunuzla ve öteki bilgisayarlarınızla en son '
+            'ne zaman eşitlendiğini gösterir.',
       ]),
     ],
-    'Kaldığınız yerden devam edin kartı, son çalıştığınız belgeyi tek '
-        'tıkla açar.',
+    'Kaldığınız belgeler, son çalıştığınız belgeleri tek tıkla açar.',
   );
 
   static const portfolio = HelpTopic(
@@ -572,7 +588,7 @@ abstract final class Help {
         'Profil: adınız, baronuz ve sicil numaranız dilekçelere hazır gelir.',
         'Bağlantılar: UYAP, UETS ve UYAP’ın kendiliğinden okunması.',
         'Arşiv klasörleri: Folio’nun arayacağı klasörler.',
-        'Yapay zekâ: özellikleri açıp kapatırsınız, programı ve modelleri '
+        'Yapay zekâ: özellikleri açıp kapatırsınız, hizmeti ve modelleri '
             'seçersiniz, API anahtarlarınızı girersiniz; bu ayki kullanımı '
             'görür, isterseniz aylık sınır koyarsınız. Kullanım onayınız da '
             'burada görünür.',

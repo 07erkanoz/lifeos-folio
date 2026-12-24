@@ -1,11 +1,13 @@
 import 'dart:io';
 
 import 'package:evrak_convert/models/evrak_file.dart';
+import 'package:evrak_convert/services/portal/briefing.dart';
 import 'package:evrak_convert/services/portal/portal_database.dart';
-import 'package:evrak_convert/services/portal/portal_hearing.dart';
 import 'package:evrak_convert/services/uyap/uyap_case_links.dart';
+import 'package:evrak_convert/ui/desktop/briefing_board.dart';
 import 'package:evrak_convert/ui/desktop/desktop_home.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -56,6 +58,18 @@ void main() {
             onDrafts: () => calls.add('drafts'),
             onAgenda: () => calls.add('agenda'),
             onUets: () => calls.add('uets'),
+            onDevices: () => calls.add('devices'),
+            devices: const HomeDevices(
+              status: 'Telefon ağda. Son eşitleme 08:40',
+              ok: true,
+            ),
+            briefing: BriefingHandlers(
+              onAction: (i, a) => calls.add('do:${i.id}:${a.what.name}'),
+              onLine: (i, l) => calls.add('line:${i.id}:${l.document}'),
+              onRead: (all) =>
+                  calls.add('read:${all.map((i) => i.id).join(',')}'),
+              onDone: (i) => calls.add('done:${i.id}'),
+            ),
             onNewDocument: () => calls.add('new'),
             onOpenToEdit: () => calls.add('openToEdit'),
             onJoinLive: () => calls.add('liveJoin'),
@@ -69,92 +83,206 @@ void main() {
     return calls;
   }
 
-  for (final size in const [Size(1440, 900), Size(1100, 760), Size(900, 700)]) {
-    testWidgets('the first page fits ${size.width} px', (tester) async {
-      await pump(
-        tester,
-        size,
-        office: DesktopHomeOffice(
-          today: [
-            PortalHearing.create(
-              number: '2024/318 Esas',
-              court: 'Antalya 3. Asliye Hukuk Mahkemesi',
-              at: DateTime(2026, 10, 7, 9, 35),
-            ),
+  final hearing = BriefingItem(
+    id: 'durusma:1',
+    when: '10:30',
+    title: 'Duruşma, Ayşe Kara',
+    line: '2025/412, Antalya 3. Asliye Hukuk',
+    text: '4 Kasım tarihli zapt dosyada.',
+    caseKey: 'k1',
+    day: DateTime(2026, 10, 7, 10, 30),
+    hearing: 'h1',
+    actions: const [
+      BriefingAction(BriefingDo.openCase, 'Dosyayı aç'),
+      BriefingAction(BriefingDo.openHearing, 'Ajandada gör'),
+    ],
+  );
+  final deadline = BriefingItem(
+    id: 'ajanda:s',
+    when: 'Bugün',
+    tone: BriefingTone.urgent,
+    title: 'İstinaf süresi',
+    line: '2024/700, Antalya 5. Asliye Ticaret',
+    day: DateTime(2026, 10, 7),
+    agenda: AgendaItem(
+      id: 's',
+      kind: 'deadline',
+      title: 'İstinaf süresi',
+      at: DateTime(2026, 10, 7),
+      updated: now,
+    ),
+    actions: const [BriefingAction(BriefingDo.openDay, 'Ajandada gör')],
+  );
+  BriefingItem news(int n, Set<String> came) => BriefingItem(
+    id: 'evrak:$n',
+    when: 'Dün',
+    title: 'Gerekçeli Karar $n',
+    line: '2025/$n, Antalya 7. Asliye Hukuk Mahkemesi ve uzun bir ad daha',
+    place: '2025/$n, Antalya 7. Asliye Hukuk. Müvekkil Selma Koç (davacı)',
+    linesTitle: 'Yeni evrak',
+    lines: [BriefingLine('Gerekçeli Karar', caseKey: 'e$n', document: 'd$n')],
+    read: {'d$n', ...came},
+    caseKey: 'e$n',
+    actions: const [
+      BriefingAction(BriefingDo.openDocument, 'Evrakı aç', target: 'd'),
+      BriefingAction(BriefingDo.openCase, 'Dosyayı aç'),
+      BriefingAction(BriefingDo.askAi, 'Yapay zekâya sor'),
+      BriefingAction(BriefingDo.addDeadline, 'Süre ekle'),
+    ],
+  );
+  DesktopHomeOffice office({int count = 3, Set<String> came = const {}}) =>
+      DesktopHomeOffice(
+        unread: 2,
+        briefing: Briefing(
+          readAt: DateTime(2026, 10, 7, 8, 31),
+          routine: 7,
+          own: 2,
+          sentence: const [
+            BriefingPiece('Üç dosyanızda '),
+            BriefingPiece('yenilik', item: 'evrak:1'),
+            BriefingPiece(' var. Bugün '),
+            BriefingPiece('bir duruşmanız', item: 'durusma:1'),
+            BriefingPiece(' var.'),
           ],
-          deadlines: [
-            AgendaItem(
-              id: 'd1',
-              kind: 'deadline',
-              title: 'İstinaf süresi',
-              at: DateTime(2026, 10, 7, 23, 59),
-              updated: now,
-            ),
-            AgendaItem(
-              id: 'd2',
-              kind: 'deadline',
-              title: 'Bilirkişi raporuna itiraz',
-              at: DateTime(2026, 10, 9),
-              updated: now,
-            ),
+          news: [for (var n = 1; n <= count; n++) news(n, came)],
+          groups: [
+            BriefingGroup('Bugün', [hearing, deadline]),
           ],
-          unread: 3,
         ),
       );
+  Finder item(String id) => find.byKey(ValueKey('briefing-item-$id'));
+  Finder detail(String id) => find.byKey(ValueKey('briefing-detail-$id'));
+
+  for (final size in const [
+    Size(1900, 1000),
+    Size(1200, 860),
+    Size(1000, 700),
+    Size(780, 640),
+  ]) {
+    testWidgets('the briefing fits ${size.width} px', (tester) async {
+      await pump(tester, size, office: office(count: 40));
       expect(tester.takeException(), isNull);
-      expect(find.text('Günaydın, Av. Deniz Kaya'), findsOne);
-      expect(find.text('KALDIĞINIZ YERDEN DEVAM EDİN'), findsOne);
+      expect(find.textContaining('Günaydın, Av. Deniz Kaya'), findsOne);
+      expect(find.textContaining('UYAP bugün 08:31 okundu'), findsOne);
       expect(find.text('UYAP Web'), findsOne);
       expect(find.text('UYAP Mobil'), findsOne);
+      expect(find.text('UETS'), findsOne);
+      expect(find.text('Cihazlarım'), findsOne);
+      expect(find.text('Bağlı değil, 2 okunmamış'), findsOne);
+      expect(find.text('Yeni gelenler'), findsOne);
+      expect(detail('evrak:1'), findsOne);
     });
   }
 
-  testWidgets('today, the deadlines and UETS', (tester) async {
-    await pump(
-      tester,
-      const Size(1440, 900),
-      office: DesktopHomeOffice(
-        today: [
-          PortalHearing.create(
-            number: '2024/318 Esas',
-            court: 'Antalya 3. Asliye Hukuk Mahkemesi',
-            at: DateTime(2026, 10, 7, 9, 35),
-          ),
-        ],
-        deadlines: [
-          AgendaItem(
-            id: 'd1',
-            kind: 'deadline',
-            title: 'İstinaf süresi',
-            at: DateTime(2026, 10, 7, 23, 59),
-            updated: now,
-          ),
-        ],
-        unread: 3,
+  testWidgets('a row, the sentence and the arrows choose what is read; Enter '
+      'does its first', (tester) async {
+    final calls = await pump(tester, const Size(1500, 900), office: office());
+    expect(detail('evrak:1'), findsOne);
+    expect(
+      find.text(
+        'Ayrıca 7 tebliğ mazbatası ve makbuz, sizin gönderdiğiniz 2 evrak '
+        'geldi.',
       ),
+      findsOne,
     );
-    expect(find.text('SON EVRAKLAR'), findsOne);
-    expect(find.text('YAKLAŞAN SÜRELER'), findsOne);
-    expect(find.text('BUGÜN'), findsOne);
-    expect(find.textContaining('Duruşma · Antalya'), findsOne);
-    expect(find.text('okunmamış tebligat'), findsOne);
-    expect(find.text('SIRADAKİ'), findsNothing);
+    await tester.tap(item('durusma:1'));
+    await tester.pump();
+    expect(detail('durusma:1'), findsOne);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(detail('evrak:3'), findsOne);
+    for (var n = 0; n < 2; n++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+    }
+    expect(detail('ajanda:s'), findsOne);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(calls, ['do:ajanda:s:openDay']);
+    calls.clear();
+    await tester.tap(item('evrak:2'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('briefing-line-d2')));
+    await tester.tap(find.byKey(const ValueKey('briefing-do-addDeadline')));
+    expect(calls, ['line:evrak:2:d2', 'do:evrak:2:addDeadline']);
   });
 
-  testWidgets('no hearing today shows the next one', (tester) async {
+  testWidgets('in a narrow window the news leave room for today', (
+    tester,
+  ) async {
+    await pump(tester, const Size(1000, 900), office: office(count: 9));
+    expect(item('evrak:5'), findsOne);
+    expect(item('evrak:6'), findsNothing);
+    expect(item('durusma:1'), findsOne);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('briefing-news-more')),
+    );
+    await tester.pump();
+    await tester.tap(find.text('4 yenilik daha'));
+    await tester.pump();
+    expect(item('evrak:9'), findsOne);
+  });
+
+  testWidgets('read or done, it goes at once and the next is read', (
+    tester,
+  ) async {
+    final calls = await pump(tester, const Size(1500, 900), office: office());
+    await tester.tap(item('evrak:2'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('briefing-read')));
+    await tester.pump();
+    expect(calls, ['read:evrak:2']);
+    expect(item('evrak:2'), findsNothing);
+    expect(detail('evrak:3'), findsOne);
+    calls.clear();
+    await tester.tap(item('ajanda:s'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('briefing-done')));
+    await tester.pump();
+    expect(calls, ['done:ajanda:s']);
+    expect(detail('durusma:1'), findsOne);
+    calls.clear();
+    await tester.tap(find.byKey(const ValueKey('briefing-news-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('briefing-read-all')));
+    await tester.pumpAndSettle();
+    expect(calls, ['read:evrak:1,evrak:3']);
+    expect(
+      find.text('Son bir haftada yeni evrak ya da bildirim yok.'),
+      findsOne,
+    );
+  });
+
+  testWidgets('read, it comes back with a document that came since', (
+    tester,
+  ) async {
+    const size = Size(1500, 900);
+    await pump(tester, size, office: office());
+    await tester.tap(item('evrak:2'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('briefing-read')));
+    await tester.pump();
+    // Gathered again before it is written: still aside.
+    await pump(tester, size, office: office());
+    expect(item('evrak:2'), findsNothing);
+    await pump(tester, size, office: office(came: {'yeni'}));
+    expect(item('evrak:2'), findsOne);
+  });
+
+  testWidgets('not gathered yet, nothing is said to be empty', (tester) async {
     await pump(
       tester,
-      const Size(1440, 900),
-      office: DesktopHomeOffice(
-        next: PortalHearing.create(
-          number: '2025/77 Esas',
-          court: 'Antalya 5. İş Mahkemesi',
-          at: DateTime(2026, 10, 9, 10, 15),
-        ),
-      ),
+      const Size(1500, 900),
+      office: const DesktopHomeOffice(loaded: false),
     );
-    expect(find.text('SIRADAKİ'), findsOne);
-    expect(find.textContaining('9 Ekim Cuma 10:15'), findsOne);
+    expect(find.byType(CircularProgressIndicator), findsOne);
+    expect(find.textContaining('yok'), findsNothing);
+  });
+
+  testWidgets('never read, it says how the news come', (tester) async {
+    final calls = await pump(tester, const Size(1500, 900));
+    expect(find.textContaining('UYAP henüz okunmadı'), findsOne);
+    await tester.tap(find.byKey(const ValueKey('home-devices-action')));
+    expect(calls, ['devices']);
   });
 
   testWidgets('the header\'s Editör opens the document left off in this '
@@ -182,18 +310,29 @@ void main() {
     expect(calls, ['new', 'openToEdit', 'edit:${p.basename(recent[1].path)}']);
   });
 
-  testWidgets('continues, searches and filters', (tester) async {
+  testWidgets('searches, and goes back to the documents left off', (
+    tester,
+  ) async {
     final calls = await pump(tester, const Size(1440, 900));
-    expect(find.byKey(const ValueKey('home-continue-send')), findsOne);
-    await tester.tap(find.byKey(const ValueKey('home-continue-edit')));
     await tester.enterText(find.byKey(const ValueKey('home-search')), 'kira');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.tap(find.byKey(const ValueKey('home-archive')));
-    expect(calls, ['edit:Cevap dilekçesi.udf', 'search:kira', 'archive']);
-    await tester.tap(find.byKey(const ValueKey('home-filter-scans')));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('home-recent-0')), findsOne);
-    expect(find.byKey(const ValueKey('home-recent-1')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('home-recent-0')));
+    // A PDF is not edited here: it is shown.
+    await tester.tap(find.byKey(const ValueKey('home-recent-2')));
+    expect(calls, [
+      'search:kira',
+      'archive',
+      'edit:Cevap dilekçesi.udf',
+      'open:Tarama 2026-10-06.pdf',
+    ]);
+    calls.clear();
+    await tester.tap(find.byKey(const ValueKey('home-recent-menu-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('home-recent-send')));
+    await tester.pumpAndSettle();
+    expect(calls, ['send:Cevap dilekçesi.udf']);
+    expect(find.byKey(const ValueKey('home-recent-3')), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }

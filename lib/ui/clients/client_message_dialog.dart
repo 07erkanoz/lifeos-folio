@@ -104,6 +104,8 @@ class ClientMessageDialog extends StatefulWidget {
     this.ids = const [],
     this.seesMoney = true,
     this.due,
+    this.caseKey,
+    this.hearing,
   });
 
   final Client client;
@@ -118,6 +120,14 @@ class ClientMessageDialog extends StatefulWidget {
   /// The day's message this was opened for, when it was.
   final DueMessage? due;
 
+  /// The case it was opened from, one of [cases]; without it the one with
+  /// the nearest hearing.
+  final String? caseKey;
+
+  /// The hearing of [caseKey] it was opened from; one gone by, or none, is
+  /// the case's next.
+  final String? hearing;
+
   @override
   State<ClientMessageDialog> createState() => _ClientMessageDialogState();
 }
@@ -129,6 +139,7 @@ class _ClientMessageDialogState extends State<ClientMessageDialog> {
   late MessageKind _kind = widget.due?.kind ?? MessageKind.hearing;
   late String _case =
       widget.due?.caseKey ??
+      widget.caseKey ??
       (widget.cases.isEmpty ? '' : widget.cases.first.caseKey);
   final _text = TextEditingController();
   String _subject = '';
@@ -146,18 +157,19 @@ class _ClientMessageDialogState extends State<ClientMessageDialog> {
     _write();
   }
 
-  /// Opened by the lawyer, not for a message due: the case with the
-  /// nearest hearing, and a hearing's reminder for it; with none to come,
+  /// Opened by the lawyer, not for a message due: the case it was opened
+  /// from, else the one with the nearest hearing, and a hearing's reminder for it; with none to come,
   /// a message of their own.
   void _firstChoice() {
     final now = DateTime.now();
     final next = [
       for (final c in widget.cases)
-        ..._db.hearings(
-          caseKey: c.caseKey,
-          from: now,
-          to: now.add(const Duration(days: 400)),
-        ),
+        if (widget.caseKey == null || c.caseKey == widget.caseKey)
+          ..._db.hearings(
+            caseKey: c.caseKey,
+            from: now,
+            to: now.add(const Duration(days: 400)),
+          ),
     ]..sort((a, b) => a.at.compareTo(b.at));
     final first = next.firstOrNull;
     if (first == null) {
@@ -178,6 +190,16 @@ class _ClientMessageDialogState extends State<ClientMessageDialog> {
       if (r.kind.money) r,
   ];
 
+  PortalHearing? _next(DateTime now) {
+    final coming = _db.hearings(
+      caseKey: _case,
+      from: now,
+      to: now.add(const Duration(days: 400)),
+    );
+    return coming.where((h) => h.key == widget.hearing).firstOrNull ??
+        coming.firstOrNull;
+  }
+
   /// The words for the kind and case chosen, from what is kept.
   void _write() {
     final now = DateTime.now();
@@ -191,13 +213,7 @@ class _ClientMessageDialogState extends State<ClientMessageDialog> {
       case MessageKind.hearing:
         final next = widget.due?.kind == MessageKind.hearing
             ? null
-            : _db
-                  .hearings(
-                    caseKey: _case,
-                    from: now,
-                    to: now.add(const Duration(days: 400)),
-                  )
-                  .firstOrNull;
+            : _next(now);
         at = widget.due?.kind == MessageKind.hearing
             ? widget.due!.at
             : next?.at;

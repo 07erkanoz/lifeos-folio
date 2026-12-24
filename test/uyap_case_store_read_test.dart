@@ -42,4 +42,35 @@ void main() {
       expect(identical(again.first.$1, first.first.$1), isTrue);
     },
   );
+
+  test('marked read, what came since it was shown stays new', () async {
+    final dir = Directory.systemTemp.createTempSync('folio-cases-seen-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final store = UyapCaseStore(
+      directory: dir,
+      settings: UyapSettings(directory: dir, home: dir.path),
+    );
+    const court = 'Antalya 3. Asliye Hukuk Mahkemesi';
+    File(
+        '${dir.path}/uyap/dosyalar/${UyapCaseStore.keyOf(court, '2026/1')}.json',
+      )
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode({
+          'mahkeme': court,
+          'esas': '2026/1',
+          'cekildi': DateTime(2026, 10).toIso8601String(),
+          'evraklar': [
+            for (final k in ['a', 'b', 'c'])
+              {'anahtar': k, 'tur': 'Dilekçe', 'ad': k},
+          ],
+          'yeniKural': 1,
+          'yeni': ['a', 'b', 'c'],
+        }),
+      );
+    expect(await store.seenOf(court, '2026/1', {'a', 'b'}), 1);
+    expect((await store.load(court, '2026/1'))!.fresh, {'c'});
+    expect(await store.seenOf(court, '2026/1', {'c'}), 0);
+    expect(await store.seenOf(court, '2026/9', {'c'}), isNull);
+  });
 }

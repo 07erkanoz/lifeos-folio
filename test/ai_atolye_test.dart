@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:evrak_convert/ui/ai/ai_settings_section.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:evrak_convert/services/ai/ai_assistant.dart';
 import 'package:evrak_convert/services/ai/ai_atolye.dart';
 import 'package:evrak_convert/services/ai/ai_draft.dart';
 import 'package:evrak_convert/services/ai/ai_groq.dart';
+import 'package:evrak_convert/services/platform/app_directories.dart';
 import 'package:evrak_convert/services/security/secret_store.dart';
 
 /// The key kept in memory, as a phone's keystore would.
@@ -395,6 +398,76 @@ void main() {
     expect(AiProvider.atolyeCodex.seesPictures, isFalse);
     AiAssistant.phoneForTest = false;
     expect(AiProvider.offered.where((p) => p.viaAtolye), isEmpty);
+  });
+
+  testWidgets('a phone\'s settings say nothing of Atölye or the programs '
+      'without it', (tester) async {
+    AiAssistant.phoneForTest = true;
+    addTearDown(() => AiAssistant.phoneForTest = null);
+    final told = RegExp(
+      'Atölye|Termux|TERMUX|Codex|Claude Code|Antigravity|PROGRAM|Hat\'|Launcher',
+    );
+    // Turned on, in a folder of the test's own.
+    final dir = Directory.systemTemp.createTempSync('folio-ai-ayar-');
+    final before = folioSupportGiven;
+    folioSupportGiven = dir;
+    addTearDown(() {
+      folioSupportGiven = before;
+      AiSettings.on.value = false;
+      dir.deleteSync(recursive: true);
+    });
+    await tester.runAsync(() async {
+      await AiSettings.reload();
+      await const AiSettings()
+          .copyWith(enabled: true, consentVersion: AiSettings.currentConsent)
+          .save();
+    });
+    Future<void> open({required bool here}) async {
+      AiAtolye.installedForTest = here;
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: AiSettingsSection(key: ValueKey(here)),
+              ),
+            ),
+          ),
+        );
+        for (var i = 0; i < 100; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await tester.pump();
+          if (find.text('API ANAHTARLARI').evaluate().isNotEmpty) break;
+        }
+      });
+      expect(find.text('API ANAHTARLARI'), findsOne);
+    }
+
+    await open(here: false);
+    expect(find.textContaining(told), findsNothing);
+    await open(here: true);
+    expect(find.textContaining('ATÖLYE'), findsOne);
+    // Removed while the settings are open: gone on coming back.
+    AiAtolye.installedForTest = false;
+    await tester.runAsync(() async {
+      for (final s in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+      for (var i = 0; i < 100; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+        if (find.textContaining('ATÖLYE').evaluate().isEmpty) break;
+      }
+    });
+    expect(find.text('API ANAHTARLARI'), findsOne);
+    expect(find.textContaining(told), findsNothing);
   });
 
   test('a document written into the answer goes to the documents', () {

@@ -30,6 +30,14 @@ import 'dart:ui' show DisplayFeatureState, DisplayFeatureType;
 import '../services/platform/editor_window.dart';
 import '../services/uyap/uyap_case_links.dart';
 import '../services/uyap/uyap_case_store.dart';
+import '../services/legal/legal_terms.dart' show lowerTr;
+import '../services/portal/briefing.dart';
+import '../services/portal/case_record_facts.dart';
+import '../services/portal/portal_deadline.dart';
+import '../services/clients/client.dart';
+import 'clients/client_message_dialog.dart';
+import 'desktop/briefing_board.dart';
+import 'portfolio/portfolio_rows.dart' show splitParties, titleName;
 import '../services/uyap/uyap_library.dart';
 import '../services/speech/speech_session.dart';
 import '../services/platform/document_intents.dart';
@@ -1213,6 +1221,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         unawaited(OfficeNetwork.instance.retryPending());
         // Hat's notes kept, what it may see written again.
         unawaited(HatBridgeWriter.refresh());
+        // Atölye, installed or removed meanwhile.
+        unawaited(AiAtolye.look());
       }
     }
     if (!Platform.isAndroid) return;
@@ -1833,7 +1843,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _uyapFresh = 0;
 
   /// The office as the desktop's first page shows it.
-  DesktopHomeOffice _office = const DesktopHomeOffice();
+  DesktopHomeOffice _office = const DesktopHomeOffice(loaded: false);
 
   /// "Av. Deniz Yılmaz": the profile's lawyer, else the UYAP Mobil user.
   String _lawyerName = '';
@@ -1909,7 +1919,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       if (user.trim().isNotEmpty) name = 'Av. ${titleCaseTr(user.trim())}';
     }
-    if (mounted && name != _lawyerName) setState(() => _lawyerName = name);
+    if (mounted && name != _lawyerName) {
+      setState(() => _lawyerName = name);
+      // Whose side a case is on, and who sent a document, go by it.
+      unawaited(_countAgenda());
+    }
   }
 
   static const _shortMonths = [
@@ -1963,39 +1977,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final next = db
           .hearings(from: now, to: today.add(const Duration(days: 31)))
           .firstOrNull;
-      final notices = kept.where((n) => n.unread).toList()
-        ..sort(
-          (a, b) => (b.message.sent ?? DateTime(0)).compareTo(
-            a.message.sent ?? DateTime(0),
-          ),
-        );
       final unreadNotices = [
         for (final n in db.uyapNotices())
           if (!n.read) n,
       ];
-      final office = DesktopHomeOffice(
-        noticesUnread: unreadNotices.length,
-        notices: [
-          for (final n in unreadNotices.take(3))
-            (
-              notice: n,
-              caseLine: switch (cases[n.caseKey]) {
-                null => null,
-                final c => '${c.number} · ${c.court}',
-              },
-            ),
-        ],
-        today: todays,
-        next: db
-            .hearings(from: tomorrow, to: today.add(const Duration(days: 90)))
-            .firstOrNull,
-        deadlines: db
-            .agenda(from: today, to: today.add(const Duration(days: 60)))
-            .where((i) => i.kind == 'deadline' && !i.done && i.at != null)
-            .toList(),
-        unread: unread,
-        newest: notices.firstOrNull?.message,
-      );
       NextHearingLine? line;
       if (next != null) {
         String two(int v) => v.toString().padLeft(2, '0');
@@ -2033,7 +2018,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _uyapNoticesUnread = unreadNotices.length;
           _deadlinesToday = deadlines;
           _nextHearing = line;
-          _office = office;
           _portfolioOpen = open == 0 ? null : open;
           _uyapFresh = db
               .caseStates()
@@ -2042,10 +2026,64 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
               .length;
         });
       }
+      if (!_phone) await _brief(db, unread);
     } catch (_) {
       // The badge is a convenience; the agenda shows the same when opened.
     }
   }
+
+  /// The desktop's first page's briefing, made of what is kept here.
+  Future<void> _brief(PortalDatabase db, int unread) async {
+    final records = [
+      for (final (r, _) in await UyapCaseStore.instance.cases(counted: false))
+        r,
+    ];
+    if (!mounted) return;
+    if (!_caughtUp) {
+      _caughtUp = true;
+      catchUpWithRecords(db, records);
+    }
+    final said = db.representations();
+    final parties = db.caseParties();
+    final byKey = {for (final r in records) caseKey(r.number, r.court): r};
+    // Whom the lawyer acts for, asked only of the cases shown.
+    String side(String key) {
+      final read = byKey[key]?.parties ?? const [];
+      final (ours, _) = splitParties(
+        read.isNotEmpty ? read : parties[key] ?? const [],
+        _lawyerName,
+        said: said[key] ?? const [],
+      );
+      if (ours.isEmpty) return '';
+      final first = ours.first;
+      final others = ours.length - 1;
+      return '${titleName(first.name)}'
+          '${others > 0 ? ' ve $others kişi' : ''}'
+          '${first.role.isEmpty ? '' : ' (${lowerTr(first.role)})'}';
+    }
+
+    final writable = {
+      for (final e in db.clientEntries(lawyer: _lawyerName))
+        if (e.client case final c?
+            when [c.phone, c.phone2, c.email].any((v) => v.trim().isNotEmpty))
+          for (final k in e.cases) k.caseKey,
+    };
+    final briefing = buildBriefing(
+      db,
+      records: records,
+      now: DateTime.now(),
+      lawyer: _lawyerName,
+      side: side,
+      writable: writable.contains,
+      tasks: officeAgendaItems(OfficeNetwork.instance),
+    );
+    if (!mounted) return;
+    setState(
+      () => _office = DesktopHomeOffice(briefing: briefing, unread: unread),
+    );
+  }
+
+  bool _caughtUp = false;
 
   /// A petition for the agenda's [kase]: Dava Dosyalarım's own link when
   /// the case is kept there, else one made of its court and number.
@@ -2192,12 +2230,197 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     unawaited(_selectGroup('uyap', asked: true));
   }
 
-  /// The desktop's first page (docs/design/masaustu-anasayfa-taslak.png).
+  /// What the briefing's buttons do.
+  late final _briefing = BriefingHandlers(
+    onAction: (item, action) => unawaited(_briefingAction(item, action)),
+    onLine: (item, line) {
+      final key = line.caseKey;
+      if (key == null) return;
+      if (line.document == null) {
+        _openPortalCase(key);
+      } else {
+        _openCaseDocument(key, line.document!);
+      }
+    },
+    onRead: (items) => unawaited(_briefingRead(items)),
+    onDone: (item) => unawaited(_briefingDone(item)),
+  );
+
+  void _openCaseDocument(String key, String document) {
+    _caseAsked = (parties: false, document: document);
+    unawaited(_selectGroup('uyap:$key', asked: true));
+  }
+
+  Future<void> _briefingAction(BriefingItem item, BriefingAction action) async {
+    final key = item.caseKey;
+    switch (action.what) {
+      case BriefingDo.openCase:
+        if (key != null) _openPortalCase(key);
+      case BriefingDo.openDocument:
+        if (key != null) _openCaseDocument(key, action.target!);
+      case BriefingDo.askAi:
+        final record = [
+          for (final (r, _) in await UyapCaseStore.instance.cases(
+            counted: false,
+          ))
+            if (caseKey(r.number, r.court) == key) r,
+        ].firstOrNull;
+        if (mounted && record != null) _openAi(kase: record);
+      case BriefingDo.openHearing:
+      case BriefingDo.openDay:
+        _agendaDay = DateTime.tryParse(action.target ?? '') ?? item.day;
+        _agendaHearing = item.hearing;
+        await _selectGroup('agenda', asked: true);
+      case BriefingDo.openNotice:
+        _uetsFocus = action.target;
+        await _selectGroup('uets');
+      case BriefingDo.openUyapNotices:
+        _noticeFocus = action.target;
+        await _selectGroup('bildirim');
+      case BriefingDo.openTasks:
+        await _selectGroup('gorevler');
+      case BriefingDo.messageClient:
+        if (key != null) await _messageClientOf(key, item.hearing);
+      case BriefingDo.confirmDeadline:
+        final db = await PortalDatabase.shared();
+        final kept = db.confirmDeadline(action.target!);
+        await _countAgenda();
+        if (!mounted) return;
+        showNotice(
+          context,
+          kept ? 'Süre ajandanıza eklendi' : 'Bu süre buradan onaylanamıyor',
+          detail: kept ? null : 'Tebligatı açıp tebliğ gününü kontrol edin.',
+          kind: kept ? NoticeKind.success : NoticeKind.info,
+        );
+      case BriefingDo.notOurs:
+        final db = await PortalDatabase.shared();
+        final id = action.target!;
+        final user = db.deadline(id)?.user ?? DeadlineUser(deadlineId: id);
+        db.saveDeadlineUser(user.copyWith(dismissed: true));
+        await _countAgenda();
+        if (!mounted) return;
+        showNotice(
+          context,
+          'Süre listeden kaldırıldı',
+          actionLabel: 'Geri al',
+          onAction: () {
+            final now = db.deadline(id)?.user;
+            if (now != null) {
+              db.saveDeadlineUser(now.copyWith(dismissed: false));
+            }
+            unawaited(_countAgenda());
+          },
+        );
+      case BriefingDo.addDeadline:
+        final kept = await askAgendaItem(
+          context,
+          day: DateTime.now(),
+          kind: 'deadline',
+          caseKey: key,
+        );
+        if (kept == null) return;
+        (await PortalDatabase.shared()).saveAgenda(kept);
+        await _countAgenda();
+        if (mounted) {
+          showNotice(
+            context,
+            'Süre ajandanıza eklendi',
+            kind: NoticeKind.success,
+          );
+        }
+    }
+  }
+
+  /// "Okundu say": a case's new documents looked at, UYAP's notifications
+  /// marked in Folio, the rest put aside on this page.
+  Future<void> _briefingRead(List<BriefingItem> items) async {
+    final db = await PortalDatabase.shared();
+    setBriefingDone(db, [for (final i in items) ...i.dismiss]);
+    final read = {
+      for (final i in items)
+        if (i.read.isNotEmpty) ?i.caseKey: i.read,
+    };
+    final store = UyapCaseStore.instance;
+    // By the records, not the portfolio: a case can be kept without it, or
+    // with its court written otherwise.
+    for (final (r, _)
+        in read.isEmpty
+            ? const <(UyapCaseRecord, int)>[]
+            : await store.cases(counted: false)) {
+      final key = caseKey(r.number, r.court);
+      final keys = read[key];
+      if (keys == null) continue;
+      try {
+        final left = await store.seenOf(r.court, r.number, keys);
+        if (left == 0) {
+          db.markSeen(key);
+        } else if (left != null) {
+          db.noteChange(key, fresh: left);
+        }
+      } catch (_) {
+        // Not written (a full disk): it stays new.
+      }
+    }
+    final notices = [for (final i in items) ...i.notices];
+    if (notices.isNotEmpty) {
+      await PortalSync.instance.markNotices(notices, read: true);
+    }
+    await _countAgenda();
+  }
+
+  /// "Tamamlandı": the agenda's own row, taken back from the word of it.
+  Future<void> _briefingDone(BriefingItem item) async {
+    final row = item.agenda;
+    if (row == null) return;
+    final db = await PortalDatabase.shared();
+    final undo = finishAgenda(db, row);
+    await _countAgenda();
+    if (!mounted) return;
+    showNotice(
+      context,
+      'Tamamlandı',
+      detail: row.title,
+      kind: NoticeKind.success,
+      actionLabel: 'Geri al',
+      onAction: () {
+        undo();
+        unawaited(_countAgenda());
+      },
+    );
+  }
+
+  /// A message to the client of the case [key], of its [hearing] when it is
+  /// from one, as their card writes one.
+  Future<void> _messageClientOf(String key, String? hearing) async {
+    final db = await PortalDatabase.shared();
+    final entry = db
+        .clientEntries(lawyer: _lawyerName)
+        .where((e) => e.client != null && e.cases.any((c) => c.caseKey == key))
+        .firstOrNull;
+    if (!mounted || entry == null) return;
+    final sent = await showDialog<ClientRecord>(
+      context: context,
+      builder: (_) => ClientMessageDialog(
+        client: entry.client!,
+        cases: entry.cases,
+        ids: entry.ids,
+        database: db,
+        lawyer: _lawyerName,
+        person: OfficeNetwork.instance.me,
+        seesMoney: OfficeNetwork.instance.seesMoney,
+        caseKey: key,
+        hearing: hearing,
+      ),
+    );
+    if (sent != null) db.saveClientRecord(sent);
+  }
+
+  /// The desktop's first page, the briefing
+  /// (docs/design/brifing-taslak.html).
   Widget _desktopHome() => DesktopHome(
     name: _lawyerName,
     recent: _recentDocuments.files,
     office: _office,
-    uyapFolder: UyapSettings.instance.folder,
     onSearch: (text) async {
       await _selectGroup('all');
       if (!mounted) return;
@@ -2223,7 +2446,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     onDrafts: () => unawaited(_openRecovery()),
     onAgenda: () => unawaited(_selectGroup('agenda')),
     onUets: () => unawaited(_selectGroup('uets')),
-    onNotices: () => unawaited(_selectGroup('bildirim')),
+    briefing: _briefing,
+    onDevices: () => unawaited(_selectGroup('senkron')),
+    onRefresh: () => unawaited(_countAgenda()),
     onNewDocument: () => unawaited(_newDocument()),
     onOpenToEdit: () => unawaited(_pickFiles(edit: true)),
     onJoinLive: () => unawaited(_joinRemote()),

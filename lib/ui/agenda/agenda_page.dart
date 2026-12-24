@@ -442,32 +442,7 @@ class _AgendaPageState extends State<AgendaPage> {
     widget.onChanged?.call();
   }
 
-  /// The office's open tasks with a due day, given to this user or by
-  /// them, on that day; a tap opens the task, not a tick.
-  List<AgendaItem> _officeItems() {
-    final net = OfficeNetwork.instance;
-    final me = net.me;
-    if (me.isEmpty) return const [];
-    return [
-      for (final t in net.tasks.all)
-        if (t.dueDay != null &&
-            t.open &&
-            (t.assignees.containsKey(me) || t.by == me))
-          AgendaItem(
-            id: 'gorev-${t.id}',
-            kind: 'task',
-            title: 'Görev: ${t.title}',
-            body: [
-              if (t.cases.isNotEmpty)
-                '${t.cases.first.number} · ${t.cases.first.court}',
-              '${t.byName} → ${t.assignees.values.join(', ')}',
-            ].join('\n'),
-            at: DateTime(t.dueDay!.year, t.dueDay!.month, t.dueDay!.day, 9),
-            allDay: true,
-            updated: t.createdAt,
-          ),
-    ];
-  }
+  List<AgendaItem> _officeItems() => officeAgendaItems(OfficeNetwork.instance);
 
   void _toggle(AgendaItem item) {
     if (item.id.startsWith('gorev-')) {
@@ -3023,9 +2998,53 @@ class _StatSlot extends StatelessWidget {
       narrow ? SizedBox(width: 168, child: child) : Expanded(child: child);
 }
 
+/// The office's open tasks with a due day, given to this user or by
+/// them, on that day; a tap opens the task, not a tick.
+List<AgendaItem> officeAgendaItems(OfficeNetwork net) {
+  final me = net.me;
+  if (me.isEmpty) return const [];
+  return [
+    for (final t in net.tasks.all)
+      if (t.dueDay != null &&
+          t.open &&
+          (t.assignees.containsKey(me) || t.by == me))
+        AgendaItem(
+          id: 'gorev-${t.id}',
+          kind: 'task',
+          title: 'Görev: ${t.title}',
+          body: [
+            if (t.cases.isNotEmpty)
+              '${t.cases.first.number} · ${t.cases.first.court}',
+            '${t.byName} → ${t.assignees.values.join(', ')}',
+          ].join('\n'),
+          at: DateTime(t.dueDay!.year, t.dueDay!.month, t.dueDay!.day, 9),
+          allDay: true,
+          updated: t.createdAt,
+        ),
+  ];
+}
+
+/// "Ajandaya ekle", from another page: a [kind] on [day], tied to a case.
+/// Null when it was given up.
+Future<AgendaItem?> askAgendaItem(
+  BuildContext context, {
+  required DateTime day,
+  String kind = 'task',
+  String? caseKey,
+}) => showDialog<AgendaItem>(
+  context: context,
+  builder: (_) => _AddItemDialog(day: day, kind: kind, caseKey: caseKey),
+);
+
 class _AddItemDialog extends StatefulWidget {
-  const _AddItemDialog({required this.day, this.caseKey, this.hearingKey});
+  const _AddItemDialog({
+    required this.day,
+    this.kind = 'task',
+    this.caseKey,
+    this.hearingKey,
+  });
   final DateTime day;
+  final String kind;
   final String? caseKey, hearingKey;
 
   @override
@@ -3054,7 +3073,7 @@ const _courts = {
 };
 
 class _AddItemDialogState extends State<_AddItemDialog> {
-  String _kind = 'task';
+  late String _kind = widget.kind;
 
   // The deadline calculator (UYGULAMAPLANI §11): from what was served, on
   // which day, before which kind of court.

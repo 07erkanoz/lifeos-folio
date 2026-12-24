@@ -124,11 +124,18 @@ class HearingSyncResult {
   const HearingSyncResult(this.hearings, this.complete, this.errors);
 }
 
+/// How far ahead hearings are looked for: courts give days up to a year on.
+const hearingsAhead = 365;
+
 /// Asks one portal for the hearings from [daysBefore] days ago to
 /// [daysAfter] days ahead, window by window, and merges the answer into
 /// [db] (UYGULAMAPLANI §9.7). A window that fails makes the answer
 /// incomplete, and the next windows are still asked; a lost session stops
 /// it.
+///
+/// Then those later, to [daysFar] days ahead, as an answer of its own: a
+/// portal that will not be asked so far ahead leaves what is near read
+/// whole, and is asked no further.
 Future<HearingSyncResult> syncHearings(
   PortalChannel channel,
   PortalDatabase db,
@@ -137,11 +144,54 @@ Future<HearingSyncResult> syncHearings(
   DateTime? now,
   int daysBefore = 30,
   int daysAfter = 90,
+  int daysFar = hearingsAhead,
   int windowDays = 29,
 }) async {
   final today = now ?? DateTime.now();
-  final from = DateTime(today.year, today.month, today.day - daysBefore);
-  final to = DateTime(today.year, today.month, today.day + daysAfter);
+  DateTime day(int n) => DateTime(today.year, today.month, today.day + n);
+  final near = await _readHearings(
+    channel,
+    db,
+    query,
+    from: day(-daysBefore),
+    to: day(daysAfter),
+    windowDays: windowDays,
+  );
+  if (daysFar <= daysAfter || near.errors.any(_sessionLost)) return near;
+  final far = await _readHearings(
+    channel,
+    db,
+    query,
+    from: day(daysAfter + 1),
+    to: day(daysFar),
+    windowDays: windowDays,
+    stopAtError: true,
+  );
+  if (far.complete) {
+    db.setMeta(
+      'hearings_far_at:${channel.name}',
+      DateTime.now().toIso8601String(),
+    );
+  }
+  return HearingSyncResult(
+    near.hearings + far.hearings,
+    near.complete,
+    near.errors,
+  );
+}
+
+bool _sessionLost(String error) => error.toLowerCase().contains('oturum');
+
+Future<HearingSyncResult> _readHearings(
+  PortalChannel channel,
+  PortalDatabase db,
+  Future<List<Map<String, Object?>>> Function(DateTime from, DateTime to)
+  query, {
+  required DateTime from,
+  required DateTime to,
+  required int windowDays,
+  bool stopAtError = false,
+}) async {
   final asked = DateTime.now().toUtc();
   final found = <String, PortalHearing>{};
   final cases = <String, PortalCase>{};
@@ -165,7 +215,7 @@ Future<HearingSyncResult> syncHearings(
       }
     } catch (e) {
       errors.add('${start.day}.${start.month}.${start.year}: $e');
-      if ('$e'.toLowerCase().contains('oturum')) break;
+      if (stopAtError || _sessionLost('$e')) break;
     }
   }
   final complete = errors.isEmpty;

@@ -7,6 +7,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../services/legal/citation.dart' show upperTr;
 import '../../services/ai/ai_assistant.dart';
+import '../../services/ai/ai_atolye.dart';
 import '../ai/ai_settings_section.dart';
 import '../../services/office/office_network.dart';
 import '../../services/editor/editor_settings.dart';
@@ -163,6 +164,8 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     _scroll.addListener(_followScroll);
     unawaited(_load());
+    // Back from the phone's own settings, where one may have been removed.
+    _resumed = AppLifecycleListener(onResume: () => unawaited(_lookApps(_db)));
     if (PhoneSaveFolder.available) unawaited(_loadSaveFolder());
   }
 
@@ -179,8 +182,24 @@ class _SettingsPageState extends State<SettingsPage> {
     if (folder != null && mounted) setState(() => _saveFolder = folder);
   }
 
+  late final AppLifecycleListener _resumed;
+
+  /// Whether Hat, LifeOS Launcher and Atölye are on this phone, asked
+  /// again: nothing is said here of one that is not.
+  Future<void> _lookApps(PortalDatabase? db) async {
+    final hat = await HatBridge.lookHere(db);
+    final launcher = await LauncherBridge.lookHere(db);
+    await AiAtolye.look();
+    if (!mounted) return;
+    setState(() {
+      _hatHere = hat;
+      _launcherHere = launcher;
+    });
+  }
+
   @override
   void dispose() {
+    _resumed.dispose();
     _scroll.removeListener(_followScroll);
     _scroll.dispose();
     _search.dispose();
@@ -189,7 +208,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _load() async {
     // A test reads no lawyer's real profile, snippets or database.
-    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return _lookApps(null);
+    }
     final profile = await LawyerProfile.load();
     int? snippets;
     try {
@@ -199,8 +220,7 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       db = await PortalDatabase.shared();
     } catch (_) {}
-    final hatHere = await HatBridge.lookHere(db);
-    final launcherHere = await LauncherBridge.lookHere(db);
+    await _lookApps(db);
     var version = '';
     try {
       final info = await PackageInfo.fromPlatform();
@@ -214,11 +234,9 @@ class _SettingsPageState extends State<SettingsPage> {
       if (db != null) {
         _alerts = UyapNoticeAlerts.of(db);
         _agendaNames = LifeosAgenda.showsNames(db);
-        _hatHere = hatHere;
         _hatInfo = HatBridge.gives(db);
         _hatMoney = HatBridge.givesMoney(db);
         _hatNotes = HatBridge.takesNotes(db);
-        _launcherHere = launcherHere;
         _launcherInfo = LauncherBridge.gives(db);
       }
       _version = version;
@@ -897,7 +915,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: settingsSwitch(_agendaNames, _setAgendaNames),
               ),
             ),
-          if (Platform.isAndroid && _launcherHere)
+          if (_launcherHere)
             _Entry(
               'lifeos launcher brifing ana ekran duruşma kvkk',
               SettingsRow(
@@ -912,7 +930,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: settingsSwitch(_launcherInfo, _setLauncher),
               ),
             ),
-          if (Platform.isAndroid && _hatHere) ...[
+          if (_hatHere) ...[
             _Entry(
               'hat telefon arama müvekkil kartı kvkk',
               SettingsRow(
@@ -1413,11 +1431,13 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
       // The lawyer's own AI programs and keys; on a phone its keys.
       if (AiAssistant.configurable)
-        const _Section('ai', 'Yapay zekâ', Icons.auto_awesome_outlined, [
+        _Section('ai', 'Yapay zekâ', Icons.auto_awesome_outlined, [
           _Entry(
-            'yapay zeka claude codex chatgpt antigravity gemini özet kvkk onay '
-            'ses sesli konuşma folio ajan açıl',
-            AiSettingsSection(),
+            // The programs and the voice are the computer's: on a phone they
+            // are not found, as nothing there is of them.
+            'yapay zeka claude chatgpt gemini özet kvkk onay '
+            '${AiAssistant.phone ? (AiAtolye.installed.value ? 'atölye termux codex' : '') : 'codex antigravity ses sesli konuşma folio ajan açıl'}',
+            const AiSettingsSection(),
           ),
         ]),
       _Section('about', 'Hakkında', Icons.info_outline_rounded, [

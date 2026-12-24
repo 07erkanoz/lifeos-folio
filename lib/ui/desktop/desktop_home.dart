@@ -5,15 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
-import '../../services/legal/citation.dart' show upperTr;
 import '../../models/evrak_file.dart';
+import '../../services/office/office_network.dart';
+import '../../services/portal/briefing.dart';
 import '../../services/portal/portal_channel.dart';
-import '../../services/portal/portal_database.dart';
-import '../../services/portal/observed.dart';
-import '../../services/portal/portal_hearing.dart';
 import '../../services/portal/portal_sync.dart';
-import '../../services/portal/uyap_notice.dart';
-import '../../services/uets/notice_matcher.dart';
+import '../../services/sync/own_remote.dart';
 import '../../services/uets/uets_api.dart';
 import '../../services/uyap/uyap_case_links.dart';
 import '../../services/uyap/uyap_mobile_api.dart';
@@ -27,42 +24,70 @@ import '../search/home_search_box.dart';
 import '../widgets/uyap_connect_view.dart';
 import '../theme/folio_palette.dart';
 import '../live/live_hub.dart';
+import 'briefing_board.dart';
 
 /// What the desktop's first page shows of the office, gathered by the home
 /// page from the portal database.
 class DesktopHomeOffice {
   const DesktopHomeOffice({
-    this.today = const [],
-    this.next,
-    this.deadlines = const [],
+    this.briefing = const Briefing(),
+    this.loaded = true,
     this.unread = 0,
-    this.newest,
-    this.notices = const [],
-    this.noticesUnread = 0,
   });
 
-  /// Today's hearings, and the next when there are none.
-  final List<PortalHearing> today;
-  final PortalHearing? next;
+  final Briefing briefing;
 
-  /// The deadlines still open, soonest first.
-  final List<AgendaItem> deadlines;
+  /// False until it was gathered once: nothing is said to be empty before.
+  final bool loaded;
 
-  /// The UETS notices unread, and the newest of them.
+  /// The UETS notices unread.
   final int unread;
-  final UetsMessage? newest;
-
-  /// UYAP's notifications not yet read: how many, and the newest few with
-  /// the case each is tied to (its number and court, when it has one).
-  final List<({UyapNotice notice, String? caseLine})> notices;
-  final int noticesUnread;
 }
 
-/// The desktop's first page (docs/design/masaustu-anasayfa-taslak.png): the
-/// greeting and the day's count, the search, the three portals with what
-/// they are doing and for how much longer, the document worked on last to
-/// go back to, the documents opened lately, today's hearings or the next
-/// one, the deadlines coming and UETS.
+/// What the "Cihazlarım" card says of the person's other devices.
+class HomeDevices {
+  const HomeDevices({required this.status, this.ok = false, this.none = false});
+
+  final String status;
+
+  /// All kept alike lately; no other device yet.
+  final bool ok, none;
+
+  /// As [net] and the relay know them at [now].
+  static HomeDevices of(OfficeNetwork net, OwnRemote relay, DateTime now) {
+    final own = net.ownKnown;
+    if (own.isEmpty) {
+      return const HomeDevices(
+        status: 'Telefonunuzu ya da öteki bilgisayarınızı ekleyin',
+        none: true,
+      );
+    }
+    DateTime? last(String id) {
+      final a = net.synced[id], b = relay.metAt[id];
+      return a == null || (b != null && b.isAfter(a)) ? b : a;
+    }
+
+    final online = own.where((d) => net.isOnline(d.deviceId)).length;
+    final times = [for (final d in own) ?last(d.deviceId)]..sort();
+    String clock(DateTime t) =>
+        '${'${t.hour}'.padLeft(2, '0')}:${'${t.minute}'.padLeft(2, '0')}';
+    final count = own.length == 1
+        ? (online == 1 ? '${own.single.name} ağda' : own.single.name)
+        : '${own.length} cihaz${online > 0 ? ', $online ağda' : ''}';
+    final at = times.lastOrNull;
+    return HomeDevices(
+      status: at == null
+          ? '$count. Bu açılışta henüz eşitlenmedi'
+          : '$count. Son eşitleme ${clock(at)}',
+      ok: times.length == own.length || online > 0,
+    );
+  }
+}
+
+/// The desktop's first page, a briefing (docs/design/brifing-taslak.html):
+/// the day in one sentence, the portals and the person's devices, what came
+/// new from UYAP beside the days ahead, the chosen one read next to them,
+/// and the documents worked on last.
 class DesktopHome extends StatefulWidget {
   const DesktopHome({
     super.key,
@@ -82,11 +107,13 @@ class DesktopHome extends StatefulWidget {
     this.onJoinLive,
     this.onShareLive,
     this.onShareLiveFile,
-    this.onNotices,
+    this.briefing,
+    this.onDevices,
+    this.devices,
+    this.onRefresh,
     this.search,
     this.onFound,
     this.onShowCases,
-    this.uyapFolder,
     this.links,
     this.now,
   });
@@ -124,11 +151,18 @@ class DesktopHome extends StatefulWidget {
   /// [EvrakFile] shared live: opened in the editor, its code made.
   final ValueChanged<EvrakFile>? onShareLiveFile;
 
-  /// UYAP Bildirimleri; null where it is not shown.
-  final VoidCallback? onNotices;
+  /// What the briefing's buttons do; null shows it alone.
+  final BriefingHandlers? briefing;
 
-  /// Where UYAP's documents are saved: "UYAP'tan inen".
-  final String? uyapFolder;
+  /// Senkron, from "Cihazlarım"; null hides the card. What it says of them
+  /// is asked of the network, unless [devices] is given.
+  final VoidCallback? onDevices;
+  final HomeDevices? devices;
+
+  /// The briefing made again: as the hours pass, what is said of the day's
+  /// hearings changes.
+  final VoidCallback? onRefresh;
+
   final UyapCaseLinks? links;
   final DateTime Function()? now;
 
@@ -136,13 +170,56 @@ class DesktopHome extends StatefulWidget {
   State<DesktopHome> createState() => _DesktopHomeState();
 }
 
-enum _Filter { all, petitions, uyap, scans, week }
-
 class _DesktopHomeState extends State<DesktopHome> {
   /// The search field's, for Ctrl K.
   final _searchFocus = FocusNode();
-  _Filter _filter = _Filter.all;
+
+  /// The briefing's item read beside the lists, and those put aside here
+  /// until the page is given a briefing without them.
+  String? _chosen;
+  final _aside = <String>{};
+  final _board = FocusNode(debugLabel: 'briefing');
+
+  /// The briefing as it stands, without what was just put aside.
+  Briefing get _briefing {
+    final b = widget.office.briefing;
+    if (_aside.isEmpty) return b;
+    bool stays(BriefingItem i) => !_aside.contains(i.token);
+    return Briefing(
+      sentence: b.sentence,
+      news: b.news.where(stays).toList(),
+      recent: b.news.take(b.recent ?? b.news.length).where(stays).length,
+      groups: [
+        for (final g in b.groups)
+          BriefingGroup(
+            g.title,
+            g.items.where(stays).toList(),
+            empty: g.items.isEmpty ? g.empty : 'Hepsi tamam.',
+          ),
+      ],
+      routine: b.routine,
+      own: b.own,
+      readAt: b.readAt,
+      stale: b.stale,
+    );
+  }
+
+  /// [items] put aside at once; the one after them is read next.
+  void _putAside(List<BriefingItem> items) {
+    final all = [for (final i in _briefing.items) i.id];
+    final gone = {for (final i in items) i.id};
+    final at = all.indexWhere(gone.contains);
+    final next =
+        all.skip(at < 0 ? 0 : at).where((i) => !gone.contains(i)).firstOrNull ??
+        all.where((i) => !gone.contains(i)).lastOrNull;
+    setState(() {
+      _aside.addAll([for (final i in items) i.token]);
+      _chosen = next;
+    });
+  }
+
   Timer? _tick;
+  int _ticks = 0;
 
   /// The case each document is written for, as far as it is known.
   final _cases = <String, UyapCaseLink?>{};
@@ -172,6 +249,7 @@ class _DesktopHomeState extends State<DesktopHome> {
       if (!mounted) return;
       setState(() {});
       unawaited(_restat());
+      if (++_ticks % 10 == 0) widget.onRefresh?.call();
     });
     _loadCases();
   }
@@ -187,10 +265,13 @@ class _DesktopHomeState extends State<DesktopHome> {
       _stats.clear();
     }
     _loadCases();
+    final now = {for (final i in widget.office.briefing.items) i.token};
+    _aside.removeWhere((t) => !now.contains(t));
   }
 
   @override
   void dispose() {
+    _board.dispose();
     _tick?.cancel();
     _searchFocus.dispose();
     super.dispose();
@@ -305,39 +386,10 @@ class _DesktopHomeState extends State<DesktopHome> {
     return ext.isEmpty || ext.length > 4 ? f.format.label : ext;
   }
 
-  static (Color, Color) _kindColors(String kind) => switch (kind) {
-    'UDF' => (tone(const Color(0xFFFFF1E2)), tone(const Color(0xFFC26A00))),
-    'PDF' => (AgendaColors.deadlineFill, AgendaColors.deadline),
-    'DOCX' || 'DOC' => (AgendaColors.hearingFill, AgendaColors.hearing),
-    _ => (tone(const Color(0xFFF1F3F7)), tone(const Color(0xFF4B5465))),
-  };
-
-  Widget _kindBadge(String kind, {double w = 34, double h = 38}) {
-    final (fill, ink) = _kindColors(kind);
-    return Container(
-      width: w,
-      height: h,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: Text(
-        kind,
-        maxLines: 1,
-        overflow: TextOverflow.clip,
-        style: TextStyle(
-          fontSize: w < 30 ? 9 : 10,
-          fontWeight: FontWeight.w800,
-          color: ink,
-        ),
-      ),
-    );
-  }
-
-  Widget _card({required Widget child, EdgeInsets? padding}) {
+  Widget _card({Key? key, required Widget child, EdgeInsets? padding}) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
+      key: key,
       padding: padding ?? const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
         color: scheme.surface,
@@ -347,36 +399,6 @@ class _DesktopHomeState extends State<DesktopHome> {
       child: child,
     );
   }
-
-  Widget _kicker(String text, {String? link, VoidCallback? onLink, Key? key}) =>
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: .9,
-                color: AgendaColors.muted,
-              ),
-            ),
-          ),
-          if (link != null)
-            InkWell(
-              key: key,
-              onTap: onLink,
-              child: Text(
-                '$link →',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ),
-            ),
-        ],
-      );
 
   @override
   Widget build(BuildContext context) {
@@ -392,87 +414,39 @@ class _DesktopHomeState extends State<DesktopHome> {
         color: dark ? Theme.of(context).colorScheme.surface : AgendaColors.page,
         child: LayoutBuilder(
           builder: (context, box) {
-            final wide = box.maxWidth >= 1080;
-            // The list takes what the window leaves; in a low one it keeps
-            // a height of its own and the column scrolls.
-            final hero = _nextToday();
-            Widget leftColumn(bool fill) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (hero != null) ...[
-                  _heroCard(context, hero),
-                  const SizedBox(height: 16),
-                ],
-                _continue(context),
-                const SizedBox(height: 16),
-                if (fill)
-                  Expanded(child: _recentCard(context))
-                else
-                  SizedBox(height: 420, child: _recentCard(context)),
-              ],
-            );
-            final left = leftColumn(false);
-            final right = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // The portals beside the day on a wide window, one under
-                // another; across the top on a narrow one.
-                if (wide) ...[
-                  _portals(context, stacked: true),
-                  const SizedBox(height: 16),
-                ],
-                _todayCard(context),
-                const SizedBox(height: 16),
-                _deadlinesCard(context),
-                const SizedBox(height: 16),
-                if (widget.onNotices != null) ...[
-                  _noticesCard(context),
-                  const SizedBox(height: 16),
-                ],
-                _uetsCard(context),
-              ],
-            );
+            final wide = box.maxWidth >= 1000;
             final top = [
               _head(context),
               const SizedBox(height: 16),
-              _counts(context),
+              _saying(context),
               const SizedBox(height: 16),
-              if (!wide) ...[_portals(context), const SizedBox(height: 16)],
+              _portals(context, wide: wide),
+              const SizedBox(height: 16),
             ];
-            if (!wide) {
-              return ListView(
-                padding: const EdgeInsets.fromLTRB(24, 22, 24, 24),
-                children: [...top, left, const SizedBox(height: 16), right],
+            final board = _boardCard(context);
+            final bottom = [const SizedBox(height: 16), _documents(context)];
+            // The lists take what the window leaves; in a low one they keep
+            // a height of their own and the page scrolls.
+            if (wide && box.maxHeight >= 800) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(28, 18, 28, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...top,
+                    Expanded(child: board),
+                    ...bottom,
+                  ],
+                ),
               );
             }
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(28, 22, 28, 22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ...top,
-                  Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, column) =>
-                                column.maxHeight >= 600
-                                ? leftColumn(true)
-                                : SingleChildScrollView(child: left),
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        SizedBox(
-                          width: 380,
-                          child: SingleChildScrollView(child: right),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 22),
+              children: [
+                ...top,
+                SizedBox(height: 460, child: board),
+                ...bottom,
+              ],
             );
           },
         ),
@@ -480,62 +454,93 @@ class _DesktopHomeState extends State<DesktopHome> {
     );
   }
 
-  Widget _head(BuildContext context) {
+  Widget _boardCard(BuildContext context) {
+    final h = widget.briefing;
+    return BriefingBoard(
+      briefing: _briefing,
+      loaded: widget.office.loaded,
+      selected: _chosen,
+      focusNode: _board,
+      onSelect: (id) => setState(() => _chosen = id),
+      onAgenda: widget.onAgenda,
+      handlers: BriefingHandlers(
+        onAction: (item, action) {
+          h?.onAction(item, action);
+          // Decided on: it goes to the agenda, or off the page.
+          if (action.what == BriefingDo.notOurs) _putAside([item]);
+        },
+        onLine: (item, line) => h?.onLine(item, line),
+        onRead: (items) {
+          h?.onRead(items);
+          _putAside(items);
+        },
+        onDone: (item) {
+          h?.onDone(item);
+          _putAside([item]);
+        },
+      ),
+    );
+  }
+
+  /// The day in one sentence, and when UYAP was read.
+  Widget _saying(BuildContext context) {
     final now = _now();
-    final o = widget.office;
-    final today = DateTime(now.year, now.month, now.day);
-    final dueToday = o.deadlines
-        .where(
-          (d) =>
-              d.at != null &&
-              DateTime(d.at!.year, d.at!.month, d.at!.day) == today,
-        )
-        .length;
-    final summary = [
-      '${now.day} ${_months[now.month - 1]} ${now.year} ${_days[now.weekday - 1]}',
-      o.today.isEmpty ? 'bugün duruşma yok' : '${o.today.length} duruşma',
-      if (dueToday > 0) '$dueToday süre bugün',
-    ].join(' · ');
+    final b = widget.office.briefing;
+    final at = b.readAt;
+    final line = [
+      widget.name.isEmpty
+          ? _greeting(now)
+          : '${_greeting(now)}, ${widget.name}',
+      '${now.day} ${_months[now.month - 1]} ${_days[now.weekday - 1]}',
+      if (at != null && !b.stale) 'UYAP ${_ago(at)} okundu',
+    ].join('  ·  ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!widget.office.loaded)
+          const SizedBox(height: 30)
+        else
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 980),
+            child: BriefingSentence(
+              pieces: b.sentence,
+              onItem: (id) {
+                setState(() => _chosen = id);
+                _board.requestFocus();
+              },
+            ),
+          ),
+        const SizedBox(height: 5),
+        Text(
+          line,
+          key: const ValueKey('home-line'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 13, color: AgendaColors.muted),
+        ),
+      ],
+    );
+  }
+
+  Widget _head(BuildContext context) {
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.name.isEmpty
-                    ? _greeting(now)
-                    : '${_greeting(now)}, ${widget.name}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -.5,
-                ),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620),
+              child: HomeSearchBox(
+                focusNode: _searchFocus,
+                search: widget.search,
+                onSearch: widget.onSearch,
+                onFound: widget.onFound,
+                onShowCases: widget.onShowCases,
               ),
-              const SizedBox(height: 3),
-              Text(
-                summary,
-                style: TextStyle(fontSize: 13, color: AgendaColors.muted),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 16),
-        Flexible(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
-            child: HomeSearchBox(
-              focusNode: _searchFocus,
-              search: widget.search,
-              onSearch: widget.onSearch,
-              onFound: widget.onFound,
-              onShowCases: widget.onShowCases,
             ),
           ),
         ),
+        const SizedBox(width: 12),
         if (widget.onJoinLive != null || widget.onShareLive != null) ...[
           const SizedBox(width: 10),
           _liveButton(context),
@@ -703,244 +708,6 @@ class _DesktopHomeState extends State<DesktopHome> {
     );
   }
 
-  /// The day's numbers, each a door to its page: hearings today, deadlines
-  /// within a week, notices unread, UYAP's notifications unread.
-  Widget _counts(BuildContext context) {
-    final o = widget.office;
-    final now = _now();
-    final today = DateTime(now.year, now.month, now.day);
-    final week = o.deadlines.where((d) {
-      final at = d.at;
-      if (at == null) return false;
-      final day = DateTime(at.year, at.month, at.day);
-      return !day.isBefore(today) &&
-          day.isBefore(today.add(const Duration(days: 8)));
-    }).length;
-    Widget tile(
-      Key key,
-      IconData icon,
-      Color fill,
-      Color tint,
-      int value,
-      String label,
-      VoidCallback? onTap,
-    ) => Expanded(
-      child: Material(
-        color: Theme.of(context).colorScheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: key,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: fill,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, color: tint, size: 19),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '$value',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -.4,
-                          height: 1.1,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: AgendaColors.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    return Row(
-      children: [
-        tile(
-          const ValueKey('home-count-hearings'),
-          Icons.gavel_rounded,
-          AgendaColors.hearingFill,
-          AgendaColors.hearing,
-          o.today.length,
-          'Bugünkü duruşma',
-          widget.onAgenda,
-        ),
-        const SizedBox(width: 12),
-        tile(
-          const ValueKey('home-count-deadlines'),
-          Icons.timer_outlined,
-          AgendaColors.deadlineFill,
-          AgendaColors.deadline,
-          week,
-          '7 gün içinde süre',
-          widget.onAgenda,
-        ),
-        const SizedBox(width: 12),
-        tile(
-          const ValueKey('home-count-uets'),
-          Icons.mark_email_unread_outlined,
-          AgendaColors.taskFill,
-          AgendaColors.task,
-          o.unread,
-          'Okunmamış tebligat',
-          widget.onUets,
-        ),
-        if (widget.onNotices != null) ...[
-          const SizedBox(width: 12),
-          tile(
-            const ValueKey('home-count-notices'),
-            Icons.notifications_none_rounded,
-            AgendaColors.eHearingFill,
-            AgendaColors.eHearing,
-            o.noticesUnread,
-            'Okunmamış UYAP bildirimi',
-            widget.onNotices,
-          ),
-        ],
-      ],
-    );
-  }
-
-  /// Today's next hearing still to come, for the banner over the
-  /// documents; none once the day's are over.
-  PortalHearing? _nextToday() {
-    final now = _now();
-    for (final h in widget.office.today) {
-      if (h.at.isAfter(now)) return h;
-    }
-    return null;
-  }
-
-  /// The next hearing, today: when, where and how long until, in the one
-  /// strong colour of the page.
-  Widget _heroCard(BuildContext context, PortalHearing h) {
-    final until = h.at.difference(_now());
-    final relative = until.inHours < 1
-        ? '${until.inMinutes} DK SONRA'
-        : '${until.inHours} SA SONRA';
-    final kind = (h.kind?.value ?? '').trim();
-    const white = Colors.white;
-    return Container(
-      key: const ValueKey('home-hero'),
-      padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: white.withValues(alpha: .16),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  'Bugün',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: white.withValues(alpha: .85),
-                  ),
-                ),
-                Text(
-                  _clock(h.at),
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    color: white,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${h.isEHearing ? 'SIRADAKİ E-DURUŞMA' : 'SIRADAKİ DURUŞMA'} · $relative',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: .6,
-                    color: white.withValues(alpha: .85),
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  '${h.court} · ${h.number}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: white,
-                  ),
-                ),
-                if (kind.isNotEmpty)
-                  Text(
-                    kind,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: white.withValues(alpha: .9),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          FilledButton(
-            key: const ValueKey('home-hero-agenda'),
-            onPressed: widget.onAgenda,
-            style: FilledButton.styleFrom(
-              backgroundColor: white,
-              foregroundColor: const Color(0xFF1D4ED8),
-              visualDensity: VisualDensity.compact,
-            ),
-            child: const Text('Ajandada aç'),
-          ),
-        ],
-      ),
-    );
-  }
-
   // The portals.
 
   static String _left(DateTime until) {
@@ -951,7 +718,7 @@ class _DesktopHomeState extends State<DesktopHome> {
     return '${d.inMinutes} dk';
   }
 
-  Widget _portals(BuildContext context, {bool stacked = false}) {
+  Widget _portals(BuildContext context, {required bool wide}) {
     final web = UyapWebService.instance;
     final mobile = UyapMobileApi.instance;
     final uets = UetsApi.instance;
@@ -968,7 +735,12 @@ class _DesktopHomeState extends State<DesktopHome> {
             sync?.state(c) ?? const ChannelSync();
         String last(PortalChannel c) {
           final at = state(c).finished;
-          return at == null ? '' : ' · son senkron ${_clock(at)}';
+          return at == null ? '' : ', ${_clock(at)} alındı';
+        }
+
+        String under(PortalChannel c) {
+          final progress = state(c).progress;
+          return progress == null ? 'Alınıyor…' : 'Alınıyor, $progress';
         }
 
         final webSession = web.session.value;
@@ -978,24 +750,30 @@ class _DesktopHomeState extends State<DesktopHome> {
             uetsSession != null &&
             uetsSession.expires.difference(DateTime.now()).inMinutes < 10;
         final mobileState = state(PortalChannel.uyapMobile);
-        Widget lay(List<Widget> three) => stacked
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (i, w) in three.indexed) ...[
-                    if (i > 0) const SizedBox(height: 8),
-                    w,
-                  ],
-                ],
-              )
-            : Row(
-                children: [
-                  for (final (i, w) in three.indexed) ...[
-                    if (i > 0) const SizedBox(width: 12),
-                    Expanded(child: w),
-                  ],
-                ],
-              );
+        Widget lay(List<Widget> cards) {
+          final rows = wide
+              ? [cards]
+              : [cards.take(2).toList(), cards.skip(2).toList()];
+          return Column(
+            children: [
+              for (final (n, row) in rows.indexed) ...[
+                if (n > 0) const SizedBox(height: 10),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, w) in row.indexed) ...[
+                        if (i > 0) const SizedBox(width: 10),
+                        Expanded(child: w),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          );
+        }
+
         return lay([
           _portal(
             key: const ValueKey('home-portal-web'),
@@ -1006,16 +784,18 @@ class _DesktopHomeState extends State<DesktopHome> {
             dot: web.connected
                 ? AgendaColors.ok
                 : tone(const Color(0xFF9AA2B1)),
-            status: web.connected && state(PortalChannel.uyapWeb).running
-                ? 'Güncelleniyor${state(PortalChannel.uyapWeb).progress == null ? '…' : ' · ${state(PortalChannel.uyapWeb).progress}'}'
-                : web.connected && webSession != null
-                ? 'Bağlı · ${webSession.user} · '
-                      '${_left(DateTime.now().add(webSession.remaining()))} kaldı'
-                      '${last(PortalChannel.uyapWeb)}'
-                : 'Bağlı değil · portföy, duruşma ve tam evrak için',
+            hint: webSession?.user,
+            status: !web.connected
+                ? 'Bağlı değil'
+                : state(PortalChannel.uyapWeb).running
+                ? under(PortalChannel.uyapWeb)
+                : webSession == null
+                ? 'Bağlı'
+                : '${_left(DateTime.now().add(webSession.remaining()))} kaldı'
+                      '${last(PortalChannel.uyapWeb)}',
             busy: state(PortalChannel.uyapWeb).running,
             connected: web.connected,
-            action: web.connected ? 'Senkronize et' : 'Bağlan',
+            action: web.connected ? 'Yenile' : 'Bağlan',
             onAction: () => web.connected
                 ? unawaited(
                     PortalSync.instance.syncByHand(PortalChannel.uyapWeb),
@@ -1031,15 +811,16 @@ class _DesktopHomeState extends State<DesktopHome> {
             dot: mobile.connected
                 ? AgendaColors.ok
                 : tone(const Color(0xFF9AA2B1)),
+            optional: true,
             status: !mobile.connected
-                ? 'Bağlı değil · isteğe bağlı, telefondan giriş'
+                ? 'Bağlı değil, isteğe bağlı'
                 : mobileState.running
-                ? 'Güncelleniyor${mobileState.progress == null ? '…' : ' · ${mobileState.progress}'}'
-                : 'Bağlı · ${_left(mobileSession?.expires ?? DateTime.now())} geçerli'
+                ? under(PortalChannel.uyapMobile)
+                : '${_left(mobileSession?.expires ?? DateTime.now())} geçerli'
                       '${last(PortalChannel.uyapMobile)}',
             busy: mobileState.running,
             connected: mobile.connected,
-            action: mobile.connected ? 'Senkronize et' : 'Bağlan',
+            action: mobile.connected ? 'Yenile' : 'Bağlan',
             onAction: () async {
               PortalSync.begin();
               if (mobile.connected) {
@@ -1062,10 +843,18 @@ class _DesktopHomeState extends State<DesktopHome> {
                 : uetsSoon
                 ? AgendaColors.task
                 : AgendaColors.ok,
-            status: uets.connected && uetsSession != null
-                ? '${uetsSoon ? 'Oturum ${_left(uetsSession.expires)} sonra kapanacak' : 'Bağlı · ${_left(uetsSession.expires)} kaldı'}'
-                      ' · ${widget.office.unread} okunmamış'
-                : 'Bağlı değil · ${widget.office.unread} okunmamış',
+            onTap: widget.onUets,
+            status: [
+              if (state(PortalChannel.uets).running)
+                under(PortalChannel.uets)
+              else if (uets.connected && uetsSession != null)
+                uetsSoon
+                    ? '${_left(uetsSession.expires)} sonra kapanacak'
+                    : '${_left(uetsSession.expires)} kaldı'
+              else
+                'Bağlı değil',
+              if (widget.office.unread > 0) '${widget.office.unread} okunmamış',
+            ].join(', '),
             busy: state(PortalChannel.uets).running,
             connected: uets.connected,
             action: uets.connected ? 'Yenile' : 'Bağlan',
@@ -1081,13 +870,39 @@ class _DesktopHomeState extends State<DesktopHome> {
               }
             },
           ),
+          if (widget.onDevices != null) _devicesCard(context),
         ]);
       },
     );
   }
 
+  /// The person's other devices, and whether they are kept alike.
+  Widget _devicesCard(BuildContext context) {
+    Widget card(HomeDevices d) => _portal(
+      key: const ValueKey('home-devices'),
+      icon: Icons.devices_rounded,
+      fill: AgendaColors.taskFill,
+      tint: AgendaColors.task,
+      title: 'Cihazlarım',
+      dot: d.ok ? AgendaColors.ok : tone(const Color(0xFF9AA2B1)),
+      status: d.status,
+      busy: false,
+      connected: true,
+      icons: false,
+      action: d.none ? 'Cihaz ekle' : 'Ayrıntı',
+      onAction: widget.onDevices!,
+    );
+    final given = widget.devices;
+    if (given != null) return card(given);
+    final net = OfficeNetwork.instance, relay = OwnRemote.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([net, relay]),
+      builder: (_, _) => card(HomeDevices.of(net, relay, _now())),
+    );
+  }
+
   Widget _portal({
-    required Key key,
+    required ValueKey<String> key,
     required IconData icon,
     required Color fill,
     required Color tint,
@@ -1098,108 +913,133 @@ class _DesktopHomeState extends State<DesktopHome> {
     required bool connected,
     required String action,
     required VoidCallback onAction,
+    VoidCallback? onTap,
+    String? hint,
+
+    /// Not asked for as the others are: its button is the quieter one.
+    bool optional = false,
+    bool icons = true,
   }) {
-    final scheme = Theme.of(context).colorScheme;
-    return _card(
-      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-      child: Row(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: fill,
-              borderRadius: BorderRadius.circular(10),
+    final style = ButtonStyle(
+      visualDensity: VisualDensity.compact,
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 12),
+      ),
+      textStyle: const WidgetStatePropertyAll(
+        TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+      ),
+    );
+    final words = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 2),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+              ),
             ),
-            child: Icon(icon, color: tint, size: 20),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
+            const SizedBox(width: 7),
+            Expanded(
+              child: Tooltip(
+                message: [?hint, status].join('\n'),
+                child: Text(
+                  status,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: AgendaColors.muted,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: dot,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        status,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AgendaColors.muted,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+              ),
             ),
+          ],
+        ),
+      ],
+    );
+    final button = connected
+        ? icons
+              ? OutlinedButton.icon(
+                  key: ValueKey('${key.value}-action'),
+                  onPressed: busy ? null : onAction,
+                  style: style,
+                  icon: busy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.sync_rounded, size: 16),
+                  label: Text(action),
+                )
+              : OutlinedButton(
+                  key: ValueKey('${key.value}-action'),
+                  onPressed: onAction,
+                  style: style,
+                  child: Text(action),
+                )
+        : optional
+        ? OutlinedButton(
+            key: ValueKey('${key.value}-action'),
+            onPressed: onAction,
+            style: style,
+            child: Text(action),
+          )
+        : FilledButton(
+            key: ValueKey('${key.value}-action'),
+            onPressed: onAction,
+            style: style,
+            child: Text(action),
+          );
+    return _card(
+      key: key,
+      padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+      child: Row(
+        children: [
+          if (MediaQuery.sizeOf(context).width >= 1680) ...[
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: tint, size: 19),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: onTap == null
+                ? words
+                : InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: onTap,
+                    child: words,
+                  ),
           ),
           const SizedBox(width: 8),
-          if (connected)
-            OutlinedButton.icon(
-              key: ValueKey('$key-action'),
-              onPressed: busy ? null : onAction,
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                foregroundColor: scheme.primary,
-                textStyle: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(9),
-                ),
-              ),
-              icon: busy
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.sync_rounded, size: 16),
-              label: Text(action),
-            )
-          else
-            FilledButton(
-              key: ValueKey('$key-action'),
-              onPressed: onAction,
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                textStyle: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(9),
-                ),
-              ),
-              child: Text(action),
-            ),
+          button,
         ],
       ),
     );
@@ -1212,178 +1052,93 @@ class _DesktopHomeState extends State<DesktopHome> {
       if (_statOf(f.path).$1) f,
   ];
 
-  Widget _continue(BuildContext context) {
-    final files = _existing;
-    if (files.isEmpty) {
-      return _card(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _kicker('KALDIĞINIZ YERDEN DEVAM EDİN'),
-            const SizedBox(height: 12),
-            Text(
-              'Açtığınız ve düzenlediğiniz belgeler burada görünür.',
-              style: TextStyle(fontSize: 13, color: AgendaColors.muted),
-            ),
-          ],
+  /// "Kaldığınız belgeler": the three worked on last, each with what else
+  /// can be done of it.
+  Widget _documents(BuildContext context) {
+    final files = _existing.take(3).toList();
+    Widget link(Key key, String text, VoidCallback onTap) => TextButton(
+      key: key,
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        textStyle: const TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
         ),
-      );
-    }
-    final file = files.first;
-    final link = _cases[file.path];
-    final modified = _modified(file);
-    final kind = _kind(file);
-    final stem = p.basenameWithoutExtension(file.path);
-    final others = files.skip(1).take(3).toList();
+      ),
+      child: Text(text),
+    );
     return _card(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _kicker(
-            'KALDIĞINIZ YERDEN DEVAM EDİN',
-            link: 'Tüm taslaklar',
-            onLink: widget.onDrafts,
-          ),
-          const SizedBox(height: 10),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Paper(kind: kind),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      link == null ? stem : '$stem — ${link.number}',
-                      key: const ValueKey('home-continue-title'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    if (link != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AgendaColors.eHearingFill,
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                        child: Text(
-                          link.court,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: AgendaColors.eHearingText,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 4),
-                    Text(
-                      [
-                        if (modified != null)
-                          'Son düzenleme ${_when(modified).toLowerCase()}',
-                        file.format.label,
-                        p.basename(p.dirname(file.path)),
-                      ].join(' · '),
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.6,
-                        color: AgendaColors.muted,
-                      ),
-                    ),
-                    if (link != null) _hearingOf(link),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.icon(
-                          key: const ValueKey('home-continue-edit'),
-                          onPressed: () => widget.onEdit(file),
-                          icon: const Icon(Icons.edit_rounded, size: 16),
-                          label: const Text('Devam et'),
-                        ),
-                        OutlinedButton(
-                          key: const ValueKey('home-continue-preview'),
-                          onPressed: () => widget.onOpen(file),
-                          child: const Text('Önizle'),
-                        ),
-                        if (file.format == EvrakFormat.udf)
-                          OutlinedButton(
-                            key: const ValueKey('home-continue-send'),
-                            onPressed: () => widget.onSendUyap(file),
-                            child: const Text('UYAP’a gönder'),
-                          ),
-                        if (widget.onShareLiveFile case final share?
-                            when LiveHub.shareable(file.format))
-                          OutlinedButton.icon(
-                            key: const ValueKey('home-continue-live'),
-                            onPressed: () => share(file),
-                            icon: const Icon(Icons.cast_rounded, size: 16),
-                            label: const Text('Canlı paylaş'),
-                          ),
-                      ],
-                    ),
-                  ],
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Kaldığınız belgeler',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                 ),
               ),
-              if (others.isNotEmpty) ...[
-                const SizedBox(width: 16),
-                Container(
-                  width: 270,
-                  padding: const EdgeInsets.only(left: 16),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      left: BorderSide(
-                        color: Theme.of(context).colorScheme.outlineVariant,
-                      ),
-                    ),
-                  ),
-                  child: Column(
-                    children: [for (final f in others) _otherRow(f)],
-                  ),
-                ),
-              ],
+              link(const ValueKey('home-drafts'), 'Taslaklar', widget.onDrafts),
+              link(
+                const ValueKey('home-archive'),
+                'Tüm evraklar',
+                widget.onArchive,
+              ),
             ],
           ),
+          if (files.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+              child: Text(
+                'Açtığınız ve düzenlediğiniz belgeler burada görünür.',
+                style: TextStyle(fontSize: 13, color: AgendaColors.muted),
+              ),
+            )
+          else
+            Row(
+              children: [
+                for (final (n, f) in files.indexed)
+                  Expanded(child: _document(context, n, f)),
+                for (var n = files.length; n < 3; n++) const Spacer(),
+              ],
+            ),
         ],
       ),
     );
   }
 
-  /// "Duruşma: 7 Ekim 09:35 (E-duruşma)", the case's next hearing.
-  Widget _hearingOf(UyapCaseLink link) {
-    final o = widget.office;
-    final key = PortalHearingKeys.caseOf(link.number, link.court);
-    final h = [...o.today, ?o.next].where((h) => h.caseKey == key).firstOrNull;
-    if (h == null) return const SizedBox.shrink();
-    return Text(
-      'Duruşma: ${h.at.day} ${_months[h.at.month - 1]} ${_clock(h.at)}'
-      '${h.isEHearing ? ' (e-duruşma)' : ''}',
-      style: TextStyle(fontSize: 12.5, color: AgendaColors.muted),
-    );
-  }
-
-  Widget _otherRow(EvrakFile f) {
+  Widget _document(BuildContext context, int n, EvrakFile f) {
     final link = _cases[f.path];
     final modified = _modified(f);
+    final edits = f.format.canEdit;
     return InkWell(
-      onTap: () => widget.onOpen(f),
+      key: ValueKey('home-recent-$n'),
+      borderRadius: BorderRadius.circular(9),
+      // A PDF is most often read, not written: its pencil is in the menu.
+      onTap: () => edits && f.format != EvrakFormat.pdf
+          ? widget.onEdit(f)
+          : widget.onOpen(f),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
+        padding: const EdgeInsets.fromLTRB(10, 6, 2, 6),
         child: Row(
           children: [
-            _kindBadge(_kind(f)),
-            const SizedBox(width: 10),
+            SizedBox(
+              width: 42,
+              child: Text(
+                _kind(f),
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AgendaColors.muted,
+                ),
+              ),
+            ),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1393,707 +1148,58 @@ class _DesktopHomeState extends State<DesktopHome> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   Text(
                     [
-                      link?.number ?? p.basename(p.dirname(f.path)),
+                      ?link?.number,
                       if (modified != null) _ago(modified),
-                    ].join(' · '),
+                    ].join(', '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: AgendaColors.muted),
+                    style: TextStyle(fontSize: 12, color: AgendaColors.muted),
                   ),
                 ],
               ),
+            ),
+            PopupMenuButton<VoidCallback>(
+              key: ValueKey('home-recent-menu-$n'),
+              tooltip: 'Belge seçenekleri',
+              icon: Icon(
+                Icons.more_vert_rounded,
+                size: 18,
+                color: AgendaColors.muted,
+              ),
+              onSelected: (run) => run(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: () => widget.onOpen(f),
+                  child: const Text('Önizle'),
+                ),
+                if (edits)
+                  PopupMenuItem(
+                    value: () => widget.onEdit(f),
+                    child: const Text('Düzenle'),
+                  ),
+                if (f.format == EvrakFormat.udf)
+                  PopupMenuItem(
+                    key: const ValueKey('home-recent-send'),
+                    value: () => widget.onSendUyap(f),
+                    child: const Text('UYAP’a gönder'),
+                  ),
+                if (widget.onShareLiveFile case final share?
+                    when LiveHub.shareable(f.format))
+                  PopupMenuItem(
+                    value: () => share(f),
+                    child: const Text('Canlı paylaş'),
+                  ),
+              ],
             ),
           ],
         ),
       ),
     );
   }
-
-  // The documents opened lately.
-
-  bool _shows(EvrakFile f) {
-    final kind = _kind(f);
-    final name = p.basename(f.path).toLowerCase();
-    switch (_filter) {
-      case _Filter.all:
-        return true;
-      case _Filter.petitions:
-        return const {'UDF', 'DOCX', 'DOC', 'RTF', 'ODT'}.contains(kind);
-      case _Filter.uyap:
-        final folder = widget.uyapFolder;
-        return folder != null && p.isWithin(folder, f.path);
-      case _Filter.scans:
-        return name.startsWith('tarama');
-      case _Filter.week:
-        final m = _modified(f);
-        return m != null && _now().difference(m) < const Duration(days: 7);
-    }
-  }
-
-  Widget _recentCard(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final rows = [
-      for (final f in _existing)
-        if (_shows(f)) f,
-    ];
-    Widget chip(_Filter f, String label) {
-      final on = _filter == f;
-      return Padding(
-        padding: const EdgeInsets.only(right: 6),
-        child: Material(
-          color: on ? tone(const Color(0xFFEAF0F9)) : scheme.surface,
-          shape: StadiumBorder(
-            side: BorderSide(
-              color: on ? tone(const Color(0xFFCFDDF1)) : scheme.outlineVariant,
-            ),
-          ),
-          child: InkWell(
-            key: ValueKey('home-filter-${f.name}'),
-            customBorder: const StadiumBorder(),
-            onTap: () => setState(() => _filter = f),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: on ? FontWeight.w700 : FontWeight.w400,
-                  color: on ? scheme.primary : null,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    final heading = TextStyle(
-      fontSize: 11,
-      fontWeight: FontWeight.w700,
-      color: AgendaColors.muted,
-    );
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _kicker(
-            'SON EVRAKLAR',
-            link: 'Arşivde ara',
-            onLink: widget.onArchive,
-            key: const ValueKey('home-archive'),
-          ),
-          const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                chip(_Filter.all, 'Tümü'),
-                chip(_Filter.petitions, 'Dilekçeler'),
-                chip(_Filter.uyap, 'UYAP’tan inen'),
-                chip(_Filter.scans, 'Taramalar'),
-                chip(_Filter.week, 'Bu hafta'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              children: [
-                Expanded(flex: 5, child: Text('Evrak', style: heading)),
-                Expanded(flex: 2, child: Text('Dosya', style: heading)),
-                Expanded(flex: 2, child: Text('Klasör', style: heading)),
-                Expanded(flex: 2, child: Text('Değişiklik', style: heading)),
-                const SizedBox(width: 36),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: scheme.outlineVariant),
-          Expanded(
-            child: rows.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        // Nothing on this computer yet: what comes here.
-                        _existing.isEmpty
-                            ? 'Bilgisayarınızda henüz evrak yok. Yazdığınız '
-                                  'dilekçeler, UYAP’tan indirdiğiniz evraklar '
-                                  've taramalarınız burada görünür. UYAP '
-                                  'evraklarını dosyanın sayfasından '
-                                  'indirebilirsiniz.'
-                            : 'Bu süzgece uyan evrak yok.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AgendaColors.muted),
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    itemCount: rows.length,
-                    separatorBuilder: (_, _) => Divider(
-                      height: 1,
-                      color: tone(const Color(0xFFF0F2F6)),
-                    ),
-                    itemBuilder: (context, i) {
-                      final f = rows[i];
-                      final m = _modified(f);
-                      return InkWell(
-                        key: ValueKey('home-recent-$i'),
-                        onTap: () => widget.onOpen(f),
-                        onDoubleTap: () => widget.onEdit(f),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 8,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                flex: 5,
-                                child: Row(
-                                  children: [
-                                    _kindBadge(_kind(f), w: 26, h: 30),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        p.basename(f.path),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Text(
-                                  _cases[f.path]?.number ?? '—',
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Text(
-                                  p.basename(p.dirname(f.path)),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Text(
-                                  m == null ? '' : _when(m),
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 36,
-                                child:
-                                    widget.onShareLiveFile != null &&
-                                        LiveHub.shareable(f.format)
-                                    ? IconButton(
-                                        key: ValueKey('home-recent-live-$i'),
-                                        tooltip: 'Canlı paylaş',
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: () =>
-                                            widget.onShareLiveFile!(f),
-                                        icon: Icon(
-                                          Icons.cast_rounded,
-                                          size: 18,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        ),
-                                      )
-                                    : null,
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // Today, the deadlines, UETS.
-
-  Widget _hearingBlock(PortalHearing h) {
-    final e = h.isEHearing;
-    final until = h.at.difference(_now());
-    final relative = until.isNegative
-        ? 'geçti'
-        : until.inHours < 1
-        ? '${until.inMinutes} dk sonra'
-        : '${until.inHours} sa sonra';
-    final kind = (h.kind?.value ?? '').trim();
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 50,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                _clock(h.at),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: e
-                      ? AgendaColors.eHearingText
-                      : AgendaColors.hearingText,
-                ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-              decoration: BoxDecoration(
-                color: e ? AgendaColors.eHearingFill : AgendaColors.hearingFill,
-                borderRadius: BorderRadius.circular(8),
-                border: Border(
-                  left: BorderSide(
-                    color: e ? AgendaColors.eHearing : AgendaColors.hearing,
-                    width: 3,
-                  ),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${e ? 'E-duruşma' : 'Duruşma'} · ${h.court}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: e
-                          ? AgendaColors.eHearingText
-                          : AgendaColors.hearingText,
-                    ),
-                  ),
-                  Text(
-                    [h.number, if (kind.isNotEmpty) kind, relative].join(' · '),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: e
-                          ? AgendaColors.eHearingText
-                          : AgendaColors.hearingText,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _todayCard(BuildContext context) {
-    final now = _now();
-    final o = widget.office;
-    final next = o.next;
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _kicker(
-            'BUGÜN · ${now.day} ${upperTr(_months[now.month - 1])}',
-            link: 'Ajanda',
-            onLink: widget.onAgenda,
-            key: const ValueKey('home-agenda'),
-          ),
-          for (final h in o.today) _hearingBlock(h),
-          if (o.today.isEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              'SIRADAKİ',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                letterSpacing: .6,
-                color: AgendaColors.hearing,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Container(
-              key: const ValueKey('home-next'),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-              ),
-              child: Text.rich(
-                TextSpan(
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: AgendaColors.muted,
-                    height: 1.4,
-                  ),
-                  children: next == null
-                      ? const [TextSpan(text: 'Bugün ve yakında duruşma yok.')]
-                      : [
-                          const TextSpan(text: 'Bugün duruşma yok. Sıradaki: '),
-                          TextSpan(
-                            text:
-                                '${next.at.day} ${_months[next.at.month - 1]} '
-                                '${_days[next.at.weekday - 1]} ${_clock(next.at)}',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: AgendaColors.hearingText,
-                            ),
-                          ),
-                          TextSpan(text: ' · ${next.court} · ${next.number}'),
-                        ],
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _deadlinesCard(BuildContext context) {
-    final now = _now();
-    final today = DateTime(now.year, now.month, now.day);
-    final items = widget.office.deadlines.take(4).toList();
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _kicker('YAKLAŞAN SÜRELER', link: 'Tümü', onLink: widget.onAgenda),
-          const SizedBox(height: 4),
-          if (items.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Yaklaşan süre yok.',
-                style: TextStyle(fontSize: 12.5, color: AgendaColors.muted),
-              ),
-            ),
-          for (final (i, d) in items.indexed) ...[
-            if (i > 0) Divider(height: 1, color: tone(const Color(0xFFF0F2F6))),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                children: [
-                  () {
-                    final at = d.at!;
-                    final days = DateTime(
-                      at.year,
-                      at.month,
-                      at.day,
-                    ).difference(today).inDays;
-                    final (fill, ink) = days <= 0
-                        ? (AgendaColors.deadlineFill, AgendaColors.deadlineText)
-                        : days <= 3
-                        ? (AgendaColors.taskFill, AgendaColors.taskText)
-                        : (
-                            tone(const Color(0xFFF1F3F7)),
-                            tone(const Color(0xFF4B5465)),
-                          );
-                    return Container(
-                      width: 58,
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      decoration: BoxDecoration(
-                        color: fill,
-                        borderRadius: BorderRadius.circular(9),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            '${days < 0 ? 0 : days}',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: ink,
-                              height: 1.1,
-                            ),
-                          ),
-                          Text(
-                            days <= 0 ? 'BUGÜN' : 'GÜN',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: ink,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }(),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          d.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          [
-                            '${d.at!.day} ${_months[d.at!.month - 1]} '
-                                '${_days[d.at!.weekday - 1]}',
-                            if (d.body.trim().isNotEmpty) d.body.trim(),
-                          ].join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: AgendaColors.muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  /// UYAP's notifications not yet read, the newest three with their case.
-  Widget _noticesCard(BuildContext context) {
-    final o = widget.office;
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _kicker(
-            o.noticesUnread > 0
-                ? 'UYAP BİLDİRİMLERİ · ${o.noticesUnread} OKUNMAMIŞ'
-                : 'UYAP BİLDİRİMLERİ',
-            link: 'Tümü',
-            onLink: widget.onNotices,
-            key: const ValueKey('home-notices'),
-          ),
-          const SizedBox(height: 6),
-          if (o.notices.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                'Okunmamış bildirim yok',
-                style: TextStyle(fontSize: 13),
-              ),
-            ),
-          for (final (i, (:notice, :caseLine)) in o.notices.indexed)
-            InkWell(
-              onTap: widget.onNotices,
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  border: i == o.notices.length - 1
-                      ? null
-                      : Border(
-                          bottom: BorderSide(
-                            color: tone(const Color(0xFFF0F2F6)),
-                          ),
-                        ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.notifications_active_outlined,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            notice.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            [
-                              caseLine ?? 'Dosyası bulunamadı',
-                              if (notice.sentAt != null) _ago(notice.sentAt!),
-                            ].join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: AgendaColors.muted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _uetsCard(BuildContext context) {
-    final o = widget.office;
-    final newest = o.newest;
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _kicker(
-            'UETS',
-            link: 'Tebligatlarım',
-            onLink: widget.onUets,
-            key: const ValueKey('home-uets'),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (o.unread > 0) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AgendaColors.deadline,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Text(
-                    '${o.unread}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      o.unread > 0
-                          ? 'okunmamış tebligat'
-                          : 'Okunmamış tebligat yok',
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    if (newest != null)
-                      Text(
-                        'En yenisi: ${(newest.sender.trim().isEmpty ? newest.subject : newest.sender)}'
-                        '${noticeKind(newest).isEmpty ? '' : ' · ${noticeKind(newest)}'}'
-                        '${newest.sent == null ? '' : ' · ${_ago(newest.sent!)}'}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AgendaColors.muted,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// A sheet of paper, the document's first page as a drawing.
-class _Paper extends StatelessWidget {
-  const _Paper({required this.kind});
-  final String kind;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 108,
-    height: 140,
-    decoration: BoxDecoration(
-      color: Colors.white,
-      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-      borderRadius: BorderRadius.circular(6),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x0F000000),
-          blurRadius: 6,
-          offset: Offset(0, 2),
-        ),
-      ],
-    ),
-    child: Stack(
-      children: [
-        Positioned(
-          left: 12,
-          right: 12,
-          top: 16,
-          child: Column(
-            children: [
-              for (var i = 0; i < 12; i++)
-                Container(
-                  height: 2,
-                  margin: const EdgeInsets.only(bottom: 6),
-                  color: i == 0
-                      ? tone(const Color(0xFF9AA3B2))
-                      : tone(const Color(0xFFC3CAD6)),
-                ),
-            ],
-          ),
-        ),
-        Positioned(
-          right: 6,
-          bottom: 6,
-          child: Text(
-            kind,
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w800,
-              color: tone(const Color(0xFF9AA3B2)),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-/// The hearing key's case part, for a document's case.
-abstract final class PortalHearingKeys {
-  static String caseOf(String number, String court) => caseKey(number, court);
 }

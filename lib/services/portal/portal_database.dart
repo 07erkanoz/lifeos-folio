@@ -306,6 +306,9 @@ class PortalDatabase {
       // When the lawyer said a notification read or unread: the later word
       // stands on their other devices, not whichever device asked last.
       ('uyap_notice', 'okundu_an', 'TEXT'),
+      // When a hearing was first listed here: what took a moved one's place
+      // is told from one that was there all along. Null from before.
+      ('hearings', 'ilk', 'TEXT'),
     ]) {
       final has = _db
           .select('PRAGMA table_info($table)')
@@ -917,8 +920,15 @@ class PortalDatabase {
           ]);
           if (there.isNotEmpty) continue;
           _db.execute(
-            'INSERT INTO hearings(key, case_key, at, json) VALUES(?,?,?,?)',
-            [h.key, h.caseKey, h.at.toIso8601String(), jsonEncode(h.toJson())],
+            'INSERT INTO hearings(key, case_key, at, json, ilk) '
+            'VALUES(?,?,?,?,?)',
+            [
+              h.key,
+              h.caseKey,
+              h.at.toIso8601String(),
+              jsonEncode(h.toJson()),
+              DateTime.now().toIso8601String(),
+            ],
           );
         }
       });
@@ -948,10 +958,13 @@ class PortalDatabase {
     List<PortalHearing> incoming, {
     required bool complete,
     Set<String> unread = const {},
+    DateTime? now,
   }) => _transaction(() {
-    final read = _db.prepare('SELECT json FROM hearings WHERE key=?');
+    final first = (now ?? DateTime.now()).toIso8601String();
+    final read = _db.prepare('SELECT json, ilk FROM hearings WHERE key=?');
     final write = _db.prepare(
-      'INSERT OR REPLACE INTO hearings(key, case_key, at, json) VALUES(?,?,?,?)',
+      'INSERT OR REPLACE INTO hearings(key, case_key, at, json, ilk) '
+      'VALUES(?,?,?,?,?)',
     );
     try {
       for (final one in incoming) {
@@ -968,6 +981,7 @@ class PortalDatabase {
           merged.caseKey,
           merged.at.toIso8601String(),
           jsonEncode(merged.toJson()),
+          rows.isEmpty ? first : rows.first['ilk'],
         ]);
       }
     } finally {
@@ -976,6 +990,7 @@ class PortalDatabase {
     }
     if (channel == PortalChannel.uyapWeb && complete && incoming.isNotEmpty) {
       final keep = {for (final h in incoming) h.key};
+      final gone = <PortalHearing>[];
       for (final old in hearings(from: from, to: to)) {
         // A day only a notice's papers set (an inspection) is not UYAP's
         // to take off (refreshNoticeEvents keeps those).
@@ -986,10 +1001,66 @@ class PortalDatabase {
             !paperOnly &&
             !unread.contains(old.number)) {
           _db.execute('DELETE FROM hearings WHERE key=?', [old.key]);
+          gone.add(old);
         }
       }
+      _noteGone(gone);
     }
   });
+
+  /// When each coming hearing of [caseKey] was first listed here, by its
+  /// key; without those kept from before it was noted.
+  Map<String, DateTime> hearingsListedAt(String caseKey) => {
+    for (final r in _db.select(
+      'SELECT key, ilk FROM hearings WHERE case_key=? AND ilk IS NOT NULL',
+      [caseKey],
+    ))
+      r['key'] as String: ?DateTime.tryParse('${r['ilk']}'),
+  };
+
+  static const _goneKey = 'durusma_kalkan';
+
+  /// Keeps which coming hearings UYAP stopped listing, to be said: their
+  /// day was changed, most often.
+  void _noteGone(List<PortalHearing> gone) {
+    final now = DateTime.now();
+    final came = [
+      for (final h in gone)
+        if (h.at.isAfter(now)) (caseKey: h.caseKey, at: h.at, noted: now),
+    ];
+    if (came.isEmpty) return;
+    final all = [...came, ...goneHearings()].take(60);
+    setMeta(
+      _goneKey,
+      jsonEncode([
+        for (final g in all)
+          {
+            'dosya': g.caseKey,
+            'gun': g.at.toIso8601String(),
+            'goruldu': g.noted.toIso8601String(),
+          },
+      ]),
+    );
+  }
+
+  /// The coming hearings UYAP's list no longer names, the last noticed
+  /// first: which case's, what day it was, and when it was noticed.
+  List<({String caseKey, DateTime at, DateTime noted})> goneHearings() {
+    final raw = meta(_goneKey);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      return [
+        for (final g in jsonDecode(raw) as List)
+          (
+            caseKey: '${(g as Map)['dosya']}',
+            at: DateTime.parse('${g['gun']}'),
+            noted: DateTime.parse('${g['goruldu']}'),
+          ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
 
   // UETS
 

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -31,7 +32,11 @@ class LauncherBridge {
   /// The launcher is on this phone, signed as ours (last asked).
   static bool here = false;
 
+  @visibleForTesting
+  static bool? hereForTest;
+
   static Future<bool> lookHere(PortalDatabase? db) async {
+    if (hereForTest case final given?) return here = given;
     if (!Platform.isAndroid) return here = false;
     try {
       here = await _channel.invokeMethod<bool>('launcherKurulu') ?? false;

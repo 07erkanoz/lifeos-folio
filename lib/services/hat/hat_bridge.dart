@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -43,10 +44,18 @@ class HatBridge {
 
   /// Hat is on this phone, signed as Hat (last asked): the settings, the
   /// card's switch and the file are there only then.
-  static bool here = false;
+  static bool get here => present.value;
+  static set here(bool on) => present.value = on;
+
+  /// [here], for a page or a dialog open while Hat is removed.
+  static final present = ValueNotifier<bool>(false);
+
+  @visibleForTesting
+  static bool? hereForTest;
 
   /// Asked of Android again; kept for the background task, which cannot ask.
   static Future<bool> lookHere(PortalDatabase? db) async {
+    if (hereForTest case final given?) return here = given;
     if (!Platform.isAndroid) return here = false;
     try {
       here = await _channel.invokeMethod<bool>('hatKurulu') ?? false;

@@ -7,6 +7,7 @@ import '../../models/json_shape.dart';
 import '../portal/case_sections.dart';
 import '../portal/observed.dart' show caseKey;
 import '../portal/portal_channel.dart';
+import '../portal/hearing_sync.dart' show hearingsAhead;
 import '../portal/portal_database.dart';
 import '../portal/portal_hearing.dart';
 import '../portal/portal_sync.dart';
@@ -53,15 +54,25 @@ class UyapOwnSync {
     'web_enriched_at',
     'hearings_at:uyapMobile',
     'hearings_at:uyapWeb',
+    'hearings_far_at:uyapMobile',
+    'hearings_far_at:uyapWeb',
     PortalSync.noticesAtKey,
     'uyap_notice_mobile',
     'uyap_notice_web',
   ];
 
-  /// The hearings given: a month back to three ahead, as UYAP is read.
+  /// The hearings given: a month back to three ahead, as UYAP is read: the
+  /// last day whole, whatever the hour now.
   static ({DateTime from, DateTime to}) window(DateTime now) => (
     from: now.subtract(const Duration(days: 30)),
-    to: now.add(const Duration(days: 90)),
+    to: DateTime(now.year, now.month, now.day + 91),
+  );
+
+  /// Those after [window], up to a year ahead: given apart, as a Folio from
+  /// before them knows of [window]'s alone.
+  static ({DateTime from, DateTime to}) farWindow(DateTime now) => (
+    from: window(now).to,
+    to: DateTime(now.year, now.month, now.day + hearingsAhead + 1),
   );
 
   // Small enough parts for a message of a megabyte, a case's long list of
@@ -113,11 +124,15 @@ class UyapOwnSync {
         for (final e in db.uyapNoticeKeys().entries) e.key: e.value,
       },
       'durusmalar': PortalDatabase.digestOf(jsonEncode(hearings)),
+      'durusmalarUzak': PortalDatabase.digestOf(
+        jsonEncode(_hearings(db, far: true)),
+      ),
     };
   }
 
-  List<Map<String, Object?>> _hearings(PortalDatabase db) {
-    final w = window(DateTime.now());
+  List<Map<String, Object?>> _hearings(PortalDatabase db, {bool far = false}) {
+    final now = DateTime.now();
+    final w = far ? farWindow(now) : window(now);
     final list = [
       for (final h in db.hearings(from: w.from, to: w.to)) h.toJson(),
     ]..sort((a, b) => '${a['key']}'.compareTo('${b['key']}'));
@@ -315,37 +330,46 @@ class UyapOwnSync {
       return there != null && (here == null || there.isAfter(here));
     }
 
-    if ((newerThere('hearings_at:uyapMobile') ||
-            newerThere('hearings_at:uyapWeb')) &&
-        '${theirs['durusmalar']}' !=
-            PortalDatabase.digestOf(jsonEncode(_hearings(db)))) {
-      final answer = await asked({'parca': 'durusmalar'});
-      final got = answer?['durusmalar'];
-      if (got is! List) whole = false;
-      if (got is List) {
-        final list = [
+    for (final (part, at, far) in const [
+      ('durusmalar', 'hearings_at', false),
+      ('durusmalarUzak', 'hearings_far_at', true),
+    ]) {
+      if (!newerThere('$at:uyapMobile') && !newerThere('$at:uyapWeb')) {
+        continue;
+      }
+      if (theirs[part] == null ||
+          '${theirs[part]}' ==
+              PortalDatabase.digestOf(jsonEncode(_hearings(db, far: far)))) {
+        continue;
+      }
+      final got = (await asked({'parca': part}))?[part];
+      if (got is! List) {
+        whole = false;
+        continue;
+      }
+      final now = DateTime.now();
+      final theirWeb = DateTime.tryParse('${stamped['$at:uyapWeb'] ?? ''}');
+      final removes =
+          theirWeb != null &&
+          _sameDay(theirWeb, now) &&
+          newerThere('$at:uyapWeb');
+      final w = far ? farWindow(now) : window(now);
+      db.mergeHearings(
+        removes ? PortalChannel.uyapWeb : PortalChannel.uyapMobile,
+        w.from,
+        // A Folio from before (it says nothing of the later ones) gives the
+        // last day up to the hour alone: what it does not name of that day
+        // is not taken off.
+        far || theirs['durusmalarUzak'] != null
+            ? w.to
+            : DateTime(now.year, now.month, now.day + 90),
+        [
           for (final h in got)
             if (h is Map) PortalHearing.fromJson(h.cast<String, Object?>()),
-        ];
-        final theirWeb = DateTime.tryParse(
-          '${stamped['hearings_at:uyapWeb'] ?? ''}',
-        );
-        final myWeb = DateTime.tryParse(db.meta('hearings_at:uyapWeb') ?? '');
-        final now = DateTime.now();
-        final removes =
-            theirWeb != null &&
-            _sameDay(theirWeb, now) &&
-            (myWeb == null || theirWeb.isAfter(myWeb));
-        final w = window(now);
-        db.mergeHearings(
-          removes ? PortalChannel.uyapWeb : PortalChannel.uyapMobile,
-          w.from,
-          w.to,
-          list,
-          complete: removes,
-        );
-        changed = true;
-      }
+        ],
+        complete: removes,
+      );
+      changed = true;
     }
 
     // The times, last and only with all of it here: a reading another own
@@ -529,6 +553,8 @@ class UyapOwnSync {
         };
       case 'durusmalar':
         return {'durusmalar': _hearings(db)};
+      case 'durusmalarUzak':
+        return {'durusmalarUzak': _hearings(db, far: true)};
     }
     return const {};
   }

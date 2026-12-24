@@ -31,6 +31,7 @@ import '../uyap/uyap_web_service.dart';
 import 'hearing_sync.dart';
 import 'observed.dart';
 import 'portal_case.dart';
+import 'case_record_facts.dart';
 import 'case_sections.dart';
 import 'portal_channel.dart';
 import 'uyap_job.dart';
@@ -1558,9 +1559,13 @@ class PortalSync extends ChangeNotifier {
     final parties = <String, List<TarafKaydi>>{};
     final fetched = <String, List<UyapParty>>{};
     try {
-      for (final (record, _) in await UyapCaseStore.instance.cases(
-        counted: false,
-      )) {
+      final records = await UyapCaseStore.instance.cases(counted: false);
+      if (catchUpWithRecords(await _database(), [
+        for (final (record, _) in records) record,
+      ])) {
+        portfolioVersion.value++;
+      }
+      for (final (record, _) in records) {
         if (record.parties.isEmpty) continue;
         final key = caseKey(record.number, record.court);
         fetched[key] = record.parties;
@@ -2862,6 +2867,15 @@ class PortalSync extends ChangeNotifier {
         record.parties,
         source: web ? 'uyap_web' : 'uyap_mobil',
       );
+    }
+    if (web &&
+        (outcomes.isEmpty ||
+            outcomes.any(
+              (o) =>
+                  o.section == CaseSection.particulars &&
+                  o.result == SectionResult.read,
+            ))) {
+      keepRecordFacts(db, db.caseOf(key), record, DateTime.now());
     }
     // Its parties, money or account did not come, or only some sections
     // were asked for: not counted read whole.
