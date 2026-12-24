@@ -12,6 +12,7 @@ import '../uyap/uyap_mobile_api.dart';
 import 'agenda_reminders.dart';
 import 'portal_database.dart';
 import '../hat/hat_bridge.dart';
+import '../launcher/launcher_bridge.dart';
 import 'portal_sync.dart';
 import 'uyap_notice.dart';
 import 'uyap_notice_alerts.dart';
@@ -181,6 +182,12 @@ void folioBackgroundDispatcher() {
     if (Platform.isAndroid) {
       try {
         await HatBridge.runOnce(
+          await PortalDatabase.shared(),
+        ).timeout(const Duration(minutes: 1));
+      } catch (_) {}
+      // The launcher's briefing.
+      try {
+        await LauncherBridge.runOnce(
           await PortalDatabase.shared(),
         ).timeout(const Duration(minutes: 1));
       } catch (_) {}

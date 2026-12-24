@@ -77,6 +77,7 @@ class MainActivity : FlutterActivity() {
                 "atolyeKurulu" -> result.success(atolyeBridge!!.installed())
                 // Hat (telefon uygulaması) yüklü ve imzası doğru mu: Hat ayarları yalnız o zaman.
                 "hatKurulu" -> result.success(HatSaglayici.kurulu(this))
+                "launcherKurulu" -> result.success(LauncherSaglayici.kurulu(this))
                 "atolyeBaglan" -> atolyeBridge!!.connect(result)
                 // The gallery asks for this one: the chosen folder is read
                 // where it is when that is possible, because a camera roll is

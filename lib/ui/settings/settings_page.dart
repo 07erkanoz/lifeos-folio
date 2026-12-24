@@ -25,6 +25,7 @@ import '../../services/portal/portal_sync.dart';
 import '../../services/portal/uyap_notice.dart';
 import '../../services/portal/lifeos_agenda.dart';
 import '../../services/hat/hat_bridge.dart';
+import '../../services/launcher/launcher_bridge.dart';
 import '../../services/portal/uyap_notice_alerts.dart';
 import '../../services/search/library_controller.dart';
 import '../../services/uets/uets_api.dart';
@@ -137,6 +138,8 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _hatInfo = false;
   bool _hatMoney = false;
   bool _hatNotes = true;
+  bool _launcherHere = false;
+  bool _launcherInfo = false;
   String _version = '';
   String? _update;
   UpdateManifest? _newer;
@@ -197,6 +200,7 @@ class _SettingsPageState extends State<SettingsPage> {
       db = await PortalDatabase.shared();
     } catch (_) {}
     final hatHere = await HatBridge.lookHere(db);
+    final launcherHere = await LauncherBridge.lookHere(db);
     var version = '';
     try {
       final info = await PackageInfo.fromPlatform();
@@ -214,6 +218,8 @@ class _SettingsPageState extends State<SettingsPage> {
         _hatInfo = HatBridge.gives(db);
         _hatMoney = HatBridge.givesMoney(db);
         _hatNotes = HatBridge.takesNotes(db);
+        _launcherHere = launcherHere;
+        _launcherInfo = LauncherBridge.gives(db);
       }
       _version = version;
     });
@@ -236,6 +242,14 @@ class _SettingsPageState extends State<SettingsPage> {
     if (info != null) HatBridge.setGives(db, info);
     if (money != null) HatBridge.setGivesMoney(db, money);
     if (notes != null) HatBridge.setTakesNotes(db, notes);
+    unawaited(HatBridgeWriter.refresh());
+  }
+
+  void _setLauncher(bool on) {
+    setState(() => _launcherInfo = on);
+    final db = _db;
+    if (db == null) return;
+    LauncherBridge.setGives(db, on);
     unawaited(HatBridgeWriter.refresh());
   }
 
@@ -881,6 +895,21 @@ class _SettingsPageState extends State<SettingsPage> {
                     : 'Bildirim merkezindeki ajandada yalnızca dosya numarası '
                           've mahkeme yazar; müvekkil adı masaüstüne verilmez.',
                 trailing: settingsSwitch(_agendaNames, _setAgendaNames),
+              ),
+            ),
+          if (Platform.isAndroid && _launcherHere)
+            _Entry(
+              'lifeos launcher brifing ana ekran duruşma kvkk',
+              SettingsRow(
+                key: const ValueKey('settings-launcher-info'),
+                icon: Icons.home_outlined,
+                title: 'LifeOS Launcher brifinginde göster',
+                subtitle: _launcherInfo
+                    ? 'Yaklaşan duruşmalar, süreler ve işler ana ekrandaki '
+                          'brifingde görünür. Müvekkil adı, para ve gizli '
+                          'kayıtlar hiç gitmez.'
+                    : 'LifeOS Launcher, Folio bilgisi göremez.',
+                trailing: settingsSwitch(_launcherInfo, _setLauncher),
               ),
             ),
           if (Platform.isAndroid && _hatHere) ...[

@@ -9,6 +9,7 @@ import '../clients/client.dart';
 import '../clients/client_accounts.dart';
 import '../clients/client_overview.dart';
 import '../editor/lawyer_profile.dart';
+import '../launcher/launcher_bridge.dart';
 import '../office/office_network.dart';
 import '../office/office_task.dart';
 import '../platform/app_directories.dart';
@@ -923,6 +924,7 @@ class HatBridgeWriter {
       final wasHere = HatBridge.here;
       if (force || _revision == null) await HatBridge.lookHere(db);
       if (HatBridge.here != wasHere) force = true;
+      if (force || _revision == null) await LauncherBridge.lookHere(db);
       var waiting = false;
       for (final name in const ['gelen', 'numara']) {
         final incoming = Directory(p.join(dir.path, name));
@@ -936,6 +938,11 @@ class HatBridgeWriter {
         return;
       }
       await HatBridge.runOnce(db, now: now, installed: HatBridge.here);
+      await LauncherBridge.runOnce(
+        db,
+        now: now,
+        installed: LauncherBridge.here,
+      );
       _revision = db.revision;
       _day = today;
     } catch (_) {

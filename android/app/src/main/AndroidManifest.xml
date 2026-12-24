@@ -35,6 +35,11 @@
             android:name=".HatSaglayici"
             android:authorities="${applicationId}.hat"
             android:exported="true" />
+        <!-- LifeOS Launcher brifingi için salt okunur özet; çağıranın paketi ve imzası denetlenir. -->
+        <provider
+            android:name=".LauncherSaglayici"
+            android:authorities="${applicationId}.launcher"
+            android:exported="true" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.outgoing"
@@ -152,6 +157,8 @@
         <package android:name="tr.com.lifeos.atolye" />
         <!-- Hat: veri kapısında imzası denetlenir. -->
         <package android:name="com.erkan.hat.telefon" />
+        <!-- LifeOS Launcher: veri kapısında imzası denetlenir. -->
+        <package android:name="com.erkan.lifeos.launcher" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="*/*" />
