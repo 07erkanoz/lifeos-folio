@@ -30,10 +30,12 @@ class BriefingSentence extends StatefulWidget {
     super.key,
     required this.pieces,
     required this.onItem,
+    this.size = 22,
   });
 
   final List<BriefingPiece> pieces;
   final ValueChanged<String> onItem;
+  final double size;
 
   @override
   State<BriefingSentence> createState() => _BriefingSentenceState();
@@ -81,14 +83,26 @@ class _BriefingSentenceState extends State<BriefingSentence> {
     return Text.rich(
       TextSpan(children: [for (final p in widget.pieces) span(p)]),
       key: const ValueKey('briefing-sentence'),
-      style: const TextStyle(
-        fontSize: 22,
+      style: TextStyle(
+        fontSize: widget.size,
         height: 1.35,
         fontWeight: FontWeight.w600,
         letterSpacing: -.3,
       ),
     );
   }
+}
+
+/// "UYAP bugün 08:47 okundu"; empty when it is not known, or so long ago
+/// that the sentence itself says it.
+String briefingReadLine(Briefing b, DateTime now) {
+  final at = b.readAt;
+  if (at == null || b.stale) return '';
+  String two(int v) => '$v'.padLeft(2, '0');
+  final today =
+      at.year == now.year && at.month == now.month && at.day == now.day;
+  return 'UYAP ${today ? 'bugün' : 'dün'} ${two(at.hour)}:${two(at.minute)} '
+      'okundu';
 }
 
 /// The home page's one card: what came from UYAP, the days ahead, and the
@@ -103,9 +117,14 @@ class BriefingBoard extends StatefulWidget {
     this.loaded = true,
     this.onAgenda,
     this.focusNode,
+    this.phone = false,
   });
 
   final Briefing briefing;
+
+  /// On a phone the lists stand one under the other, as tall as they are,
+  /// and [onSelect] opens the one tapped: nothing is read beside them.
+  final bool phone;
 
   /// False until it was gathered once: nothing is said to be empty before.
   final bool loaded;
@@ -183,6 +202,7 @@ class _BriefingBoardState extends State<BriefingBoard> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final line = BorderSide(color: scheme.outlineVariant);
+    if (widget.phone) return _stacked(context, scheme, line);
     return Focus(
       focusNode: _focus,
       onKeyEvent: _key,
@@ -241,6 +261,37 @@ class _BriefingBoardState extends State<BriefingBoard> {
     );
   }
 
+  Widget _stacked(BuildContext context, ColorScheme scheme, BorderSide line) {
+    Widget card(String name, List<Widget> children) => Container(
+      key: ValueKey('briefing-card-$name'),
+      clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border.fromBorderSide(line),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+    if (!widget.loaded) {
+      return card('news', [
+        const SizedBox(height: 10),
+        _quiet('Dosyalarınıza bakılıyor…'),
+      ]);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        card('news', _news(context, few: true)),
+        const SizedBox(height: 12),
+        card('days', _days(context)),
+      ],
+    );
+  }
+
   Widget _quiet(String text) => Padding(
     padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
     child: Text(
@@ -259,7 +310,8 @@ class _BriefingBoardState extends State<BriefingBoard> {
     // Those older than a week stand behind a button; in a narrow window all
     // but a few do.
     final recent = b.recent ?? b.news.length;
-    final shown = few && recent > _fewNews + 1 ? _fewNews : recent;
+    final most = widget.phone ? _fewNews - 1 : _fewNews;
+    final shown = few && recent > most + 1 ? most : recent;
     final cut =
         !_allNews &&
         b.news.length > shown &&
@@ -405,13 +457,30 @@ class _BriefingBoardState extends State<BriefingBoard> {
         ),
       ),
       if (g.items.isEmpty) _quiet(g.empty),
-      for (final i in g.items) _row(context, i),
+      for (final i in _cutDays(g) ? g.items.take(_fewDays) : g.items)
+        _row(context, i),
+      if (_cutDays(g))
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const ValueKey('briefing-days-more'),
+            onPressed: () => setState(() => _allDays = true),
+            child: Text('${g.items.length - _fewDays} kayıt daha'),
+          ),
+        ),
     ],
   ];
 
+  /// On a phone the days after tomorrow show their first few: the page goes
+  /// on under them.
+  static const _fewDays = 4;
+  bool _allDays = false;
+  bool _cutDays(BriefingGroup g) =>
+      widget.phone && !_allDays && g.later && g.items.length > _fewDays + 1;
+
   Widget _row(BuildContext context, BriefingItem i) {
     final scheme = Theme.of(context).colorScheme;
-    final on = _chosen?.id == i.id;
+    final on = !widget.phone && _chosen?.id == i.id;
     final ink = switch (i.tone) {
       BriefingTone.urgent => AgendaColors.deadline,
       BriefingTone.soon => AgendaColors.taskText,
@@ -428,7 +497,7 @@ class _BriefingBoardState extends State<BriefingBoard> {
           key: ValueKey('briefing-item-${i.id}'),
           canRequestFocus: false,
           borderRadius: BorderRadius.circular(9),
-          onTap: () => _choose(i.id),
+          onTap: () => widget.phone ? widget.onSelect(i.id) : _choose(i.id),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
             child: Row(
@@ -469,7 +538,7 @@ class _BriefingBoardState extends State<BriefingBoard> {
                       const SizedBox(height: 1),
                       Text(
                         i.line,
-                        maxLines: 1,
+                        maxLines: widget.phone ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12.5,
@@ -489,28 +558,51 @@ class _BriefingBoardState extends State<BriefingBoard> {
 
   Widget _detail(BuildContext context) {
     final i = _chosen;
-    if (i == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'Bugün bekleyen bir şey yok.',
-            style: TextStyle(fontSize: 14, color: AgendaColors.muted),
-          ),
+    if (i != null) return BriefingDetail(item: i, handlers: widget.handlers);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(
+          'Bugün bekleyen bir şey yok.',
+          style: TextStyle(fontSize: 14, color: AgendaColors.muted),
         ),
-      );
-    }
+      ),
+    );
+  }
+}
+
+/// One thing of the briefing, read whole: what came, its documents, and
+/// what can be done with it. Beside the lists on a wide page, in a sheet
+/// ([sheet], as tall as what it says) on a phone.
+class BriefingDetail extends StatelessWidget {
+  const BriefingDetail({
+    super.key,
+    required this.item,
+    required this.handlers,
+    this.sheet = false,
+  });
+
+  final BriefingItem item;
+  final BriefingHandlers handlers;
+  final bool sheet;
+
+  @override
+  Widget build(BuildContext context) {
+    final i = item;
     final muted = TextStyle(fontSize: 13, color: AgendaColors.muted);
     final head = muted.copyWith(fontWeight: FontWeight.w600);
-    final h = widget.handlers;
+    final h = handlers;
+    final side = sheet ? 20.0 : 24.0;
     return Column(
       key: ValueKey('briefing-detail-${i.id}'),
+      mainAxisSize: sheet ? MainAxisSize.min : MainAxisSize.max,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
+        Flexible(
+          fit: sheet ? FlexFit.loose : FlexFit.tight,
           child: SelectionArea(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+              padding: EdgeInsets.fromLTRB(side, sheet ? 0 : 20, side, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -557,7 +649,7 @@ class _BriefingBoardState extends State<BriefingBoard> {
         ),
         if (i.actions.isNotEmpty || i.canRead || i.canFinish)
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 18),
+            padding: EdgeInsets.fromLTRB(side, 8, side, 18),
             child: Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -636,7 +728,7 @@ class _BriefingBoardState extends State<BriefingBoard> {
     return InkWell(
       key: ValueKey('briefing-line-${l.document ?? l.caseKey}'),
       borderRadius: BorderRadius.circular(6),
-      onTap: () => widget.handlers.onLine(i, l),
+      onTap: () => handlers.onLine(i, l),
       child: row,
     );
   }

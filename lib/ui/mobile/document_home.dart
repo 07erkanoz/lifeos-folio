@@ -6,18 +6,10 @@ import '../../models/evrak_file.dart';
 import '../agenda/agenda_page.dart' show AgendaColors;
 import '../help/help_button.dart';
 
-/// The next hearing as the first page shows it, under the agenda's card:
-/// "09:20 · Antalya 3. Asliye Hukuk · 2025/412" over "Ön inceleme
-/// duruşması · 2 sa sonra".
-class NextHearingLine {
-  const NextHearingLine(this.title, this.detail);
-  final String title, detail;
-}
-
 /// The phone's first page (UYGULAMAPLANI §13, docs/design/mobil-anasayfa-
-/// taslak.png): the day and the portals, the office (the agenda with the
-/// next hearing, UETS, the UYAP cases, each with what waits in it), what
-/// is done with documents, and the documents opened last.
+/// taslak.png): the day, its briefing with the portals, the office (the
+/// agenda, UETS, the UYAP cases, each with what waits in it), what is done
+/// with documents, and the documents opened last.
 class MobileDocumentHome extends StatelessWidget {
   final List<EvrakFile> recent;
   final VoidCallback onOpen, onNew, onArchive, onRecovery;
@@ -37,14 +29,12 @@ class MobileDocumentHome extends StatelessWidget {
   /// "Av. Deniz Yılmaz", for the greeting; empty for none.
   final String name;
 
-  /// The portals' state, under the greeting.
-  final Widget? channels;
+  /// The day's briefing ([MobileBriefing]), under the search.
+  final Widget? briefing;
 
-  /// The office: the hearings and deadlines today and the next hearing,
-  /// the UETS notices unread, the cases kept and their new documents; and
+  /// The office: the hearings and deadlines today, the UETS notices unread, the cases kept and their new documents; and
   /// the way to each.
   final int agendaToday, deadlinesToday, uetsUnread, uyapCases, uyapFresh;
-  final NextHearingLine? next;
   final VoidCallback? onAgenda, onUets, onUyap;
 
   final DateTime Function()? now;
@@ -63,13 +53,12 @@ class MobileDocumentHome extends StatelessWidget {
     required this.onShare,
     required this.recoveryCount,
     this.name = '',
-    this.channels,
+    this.briefing,
     this.agendaToday = 0,
     this.deadlinesToday = 0,
     this.uetsUnread = 0,
     this.uyapCases = 0,
     this.uyapFresh = 0,
-    this.next,
     this.onAgenda,
     this.onUets,
     this.onUyap,
@@ -461,7 +450,7 @@ class MobileDocumentHome extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          if (channels != null) ...[channels!, const SizedBox(height: 14)],
+          if (briefing != null) ...[briefing!, const SizedBox(height: 20)],
           _heading('BÜRO'),
           _office(
             context,
@@ -474,62 +463,6 @@ class MobileDocumentHome extends StatelessWidget {
             urgent: agendaToday > 0 || deadlinesToday > 0,
             onTap: onAgenda,
           ),
-          if (next != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: InkWell(
-                key: const ValueKey('mobile-next-hearing'),
-                onTap: onAgenda,
-                borderRadius: BorderRadius.circular(12),
-                // The next hearing in the page's one strong colour.
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                  decoration: const BoxDecoration(
-                    borderRadius: BorderRadius.all(Radius.circular(12)),
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'SIRADAKİ DURUŞMA',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.6,
-                          color: Color(0xCCFFFFFF),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        next!.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        next!.detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Color(0xDDFFFFFF),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
           _office(
             context,
             key: const ValueKey('mobile-uets'),

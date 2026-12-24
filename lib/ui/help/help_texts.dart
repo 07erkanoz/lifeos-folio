@@ -86,8 +86,8 @@ abstract final class Help {
       HelpPart('Yeni gelenler', [
         'UYAP’tan dosyalarınıza gelen evraklar, okunmamış tebligatlar, günü '
             'değişen duruşmalar ve kapanan dosyalar.',
-        'Bir satıra basınca ayrıntısı sağda açılır. Ok tuşlarıyla gezip '
-            'Enter ile açabilirsiniz.',
+        'Bir satıra basınca ayrıntısı açılır. Bilgisayarda ok tuşlarıyla '
+            'gezip Enter ile açabilirsiniz.',
         'Okundu say, yeniliği listeden kaldırır; evrak dosyasında kalır.',
         'Tebliğ mazbataları, makbuzlar ve sizin gönderdikleriniz tek tek '
             'yazılmaz, yalnız sayılır.',
@@ -99,9 +99,8 @@ abstract final class Help {
             'gelmez. Süreyi buradan ekleyebilirsiniz.',
       ]),
       HelpPart('UYAP’a bağlanmak', [
-        'UYAP Web kartında Bağlan’a basın ve e-imzanız ya da mobil '
-            'imzanızla girin.',
-        'İsterseniz UYAP Mobil kartından e-Devlet ile de bağlanın. Biri '
+        'UYAP Web’den bağlanın: e-imzanız ya da mobil imzanızla girin.',
+        'İsterseniz UYAP Mobil’den e-Devlet ile de bağlanın. Biri '
             'yeter; ikisi de bağlıysa Folio her işi en uygun olanla yapar.',
         'İlk bağlantıda kurulum ekranı açılır. UYAP Mobil ile başlamanız '
             'önerilir: dosya listeniz, müvekkilleriniz ve evrak listeleri '
@@ -112,8 +111,8 @@ abstract final class Help {
         'Yenile, UYAP’taki son durumu hemen getirir.',
         'Folio’nun UYAP’ı kendiliğinden okumasını isterseniz Ayarlar › '
             'Bağlantılar’dan açın.',
-        'Cihazlarım kartı, telefonunuzla ve öteki bilgisayarlarınızla en son '
-            'ne zaman eşitlendiğini gösterir.',
+        'Cihazlarım, öteki cihazlarınızla en son ne zaman eşitlendiğini '
+            'gösterir.',
       ]),
     ],
     'Kaldığınız belgeler, son çalıştığınız belgeleri tek tıkla açar.',

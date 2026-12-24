@@ -122,8 +122,16 @@ class BriefingItem {
 }
 
 class BriefingGroup {
-  const BriefingGroup(this.title, this.items, {this.empty = ''});
+  const BriefingGroup(
+    this.title,
+    this.items, {
+    this.empty = '',
+    this.later = false,
+  });
   final String title, empty;
+
+  /// The days after tomorrow: told short where there is little room.
+  final bool later;
   final List<BriefingItem> items;
 }
 
@@ -171,6 +179,30 @@ class Briefing {
     ...news,
     for (final g in groups) ...g.items,
   ];
+
+  /// It without the items just put aside, by their [BriefingItem.token].
+  Briefing without(Set<String> aside) {
+    if (aside.isEmpty) return this;
+    bool stays(BriefingItem i) => !aside.contains(i.token);
+    return Briefing(
+      sentence: sentence,
+      news: news.where(stays).toList(),
+      recent: news.take(recent ?? news.length).where(stays).length,
+      groups: [
+        for (final g in groups)
+          BriefingGroup(
+            g.title,
+            g.items.where(stays).toList(),
+            empty: g.items.isEmpty ? g.empty : 'Hepsi tamam.',
+            later: g.later,
+          ),
+      ],
+      routine: routine,
+      own: own,
+      readAt: readAt,
+      stale: stale,
+    );
+  }
 }
 
 const _doneKey = 'brifing_tamam';
@@ -304,6 +336,7 @@ Briefing buildBriefing(
   String Function(String caseKey)? side,
   bool Function(String caseKey)? writable,
   List<AgendaItem> tasks = const [],
+  bool ai = true,
 }) => _Builder(
   db,
   {for (final r in records) caseKey(r.number, r.court): r},
@@ -312,6 +345,7 @@ Briefing buildBriefing(
   side ?? (_) => '',
   writable ?? (_) => false,
   tasks,
+  ai,
 ).build();
 
 class _Builder {
@@ -323,6 +357,7 @@ class _Builder {
     this.side,
     this.writable,
     this.tasks,
+    this.ai,
   );
 
   final PortalDatabase db;
@@ -332,6 +367,9 @@ class _Builder {
   final String Function(String) side;
   final bool Function(String) writable;
   final List<AgendaItem> tasks;
+
+  /// Whether the assistant can be asked here.
+  final bool ai;
 
   late final today = _dayOf(now);
   late final cases = db.cases();
@@ -548,7 +586,7 @@ class _Builder {
       actions: [
         BriefingAction(BriefingDo.openDocument, 'Evrakı aç', target: first.key),
         _openCase(),
-        const BriefingAction(BriefingDo.askAi, 'Yapay zekâya sor'),
+        if (ai) const BriefingAction(BriefingDo.askAi, 'Yapay zekâya sor'),
         if (decision != null)
           const BriefingAction(BriefingDo.addDeadline, 'Süre ekle'),
       ],
@@ -907,7 +945,8 @@ class _Builder {
         empty: 'Ajandanızda bugün için duruşma, süre ya da iş yok.',
       ),
       if (tomorrow.isNotEmpty) BriefingGroup('Yarın', tomorrow),
-      if (later.isNotEmpty) BriefingGroup('Önümüzdeki günler', later),
+      if (later.isNotEmpty)
+        BriefingGroup('Önümüzdeki günler', later, later: true),
     ];
   }
 

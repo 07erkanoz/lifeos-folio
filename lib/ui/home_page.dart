@@ -122,6 +122,7 @@ import '../services/update/update_check.dart';
 import 'widgets/update_card.dart';
 import '../services/platform/document_scan.dart';
 import 'mobile/document_home.dart';
+import 'mobile/mobile_briefing.dart';
 import 'mobile/mobile_drawer.dart';
 import 'mobile/mobile_gallery.dart';
 import 'mobile/photo_editor.dart';
@@ -170,6 +171,12 @@ class HomePage extends StatefulWidget {
   final ThemeController appearance;
   final EditorDrafts? drafts;
   final VoidCallback? onEscape;
+
+  /// The window taken for a phone's or a tablet's, which it is not where
+  /// the tests run.
+  @visibleForTesting
+  static bool handheldForTest = false;
+
   const HomePage({
     super.key,
     this.initialPaths = const [],
@@ -313,6 +320,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _openMobileArchive() => setState(() {
+    if (_group == 'home') _group = 'all';
     _showLibrary = true;
     _mobileArchive = true;
   });
@@ -333,14 +341,20 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     onShare: (file) => _previewAction('share', file),
     agendaToday: _agendaToday,
     deadlinesToday: _deadlinesToday,
-    next: _nextHearing,
     uetsUnread: _uetsUnread,
     uyapCases: _portfolioOpen ?? _uyapCases.length,
     uyapFresh: _uyapCases.fold(0, (sum, c) => sum + c.$1.fresh.length),
     name: _lawyerName,
-    channels: PortalSync.started == null
-        ? null
-        : const PortalChannelBar(phone: true),
+    briefing: MobileBriefing(
+      office: _office,
+      handlers: _briefing,
+      channels: PortalSync.started == null
+          ? null
+          : const PortalChannelBar(phone: true),
+      onAgenda: () => unawaited(_selectGroup('agenda')),
+      onDevices: () => unawaited(_selectGroup('senkron')),
+      onRefresh: () => unawaited(_countAgenda()),
+    ),
     onAgenda: () => unawaited(_selectGroup('agenda')),
     onUets: () => unawaited(_selectGroup('uets')),
     onUyap: () => unawaited(_selectGroup('uyap')),
@@ -461,14 +475,26 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         mounted;
   }
 
+  /// A document opened over the page, and whether the page is seen.
+  @visibleForTesting
+  Future<void> openPaths(List<String> paths) => _addFiles(paths, index: false);
+  @visibleForTesting
+  bool get showsLibrary => _showLibrary;
+
   Future<void> _goLibrary() async {
     if (!await _leaveEditor()) return;
     _stopPreviewSpeech();
     _setFullScreen(false);
-    setState(() {
-      _showLibrary = true;
-      _mobileArchive = false;
-    });
+    // A phone goes back to its first page, a wide window to the page the
+    // document was opened from; folded or unfolded after, it is still that.
+    if (_phone) {
+      _goHome();
+    } else {
+      setState(() {
+        _showLibrary = true;
+        _mobileArchive = _group != 'home';
+      });
+    }
     unawaited(_checkRecovery());
   }
 
@@ -787,38 +813,53 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     } else if (!_showLibrary) {
       await _goLibrary();
+    } else if ((_phone && !_mobileArchive) ||
+        ((_phone || _handheld) && _group == 'home')) {
+      // The first page: from here back leaves Folio.
+      if (allowExit &&
+          Platform.isAndroid &&
+          await _drafts.confirm(context) &&
+          mounted) {
+        await SystemNavigator.pop();
+      }
     } else if (_group.startsWith('uyap:')) {
       // A case's page: its preview first, then back to the portfolio, not
       // out of Dava Dosyalarım.
       if (!CaseDetailPage.closePreview()) setState(() => _group = 'uyap');
-    } else if (_phone && _isOfficePage(_group)) {
+    } else if ((_phone || _handheld) && _isOfficePage(_group)) {
       // A phone's office pages come from its first page: back goes there,
       // not to the archive.
-      setState(() {
-        _group = 'all';
-        _mobileArchive = false;
-      });
+      _goHome();
     } else if (_library.query.isNotEmpty) {
       _searchController.clear();
       _library.setQuery('');
-    } else if (_phone && _group == 'images' && _galleryFromHome) {
+    } else if (_group == 'images' && _galleryFromHome) {
       // The gallery came from the first page: back to it, not to Tüm
       // Evraklar on the way.
       await _selectGroup('all');
-      if (mounted) setState(() => _mobileArchive = false);
+      if (mounted) _goHome();
     } else if (_library.sourceId != null ||
         _library.extensions.isNotEmpty ||
         _group != 'all') {
       await _selectGroup('all');
+    } else if (_phone || _handheld) {
+      _goHome();
     } else if (_mobileArchive) {
       setState(() => _mobileArchive = false);
-    } else if (allowExit &&
-        Platform.isAndroid &&
-        await _drafts.confirm(context) &&
-        mounted) {
-      await SystemNavigator.pop();
     }
   }
+
+  /// The first page. Its group is its own, so that a phone unfolded or
+  /// folded there stays there.
+  void _goHome() => setState(() {
+    _group = 'home';
+    _mobileArchive = false;
+    _showLibrary = true;
+  });
+
+  /// A phone or a tablet, however wide it is held.
+  static bool get _handheld =>
+      Platform.isAndroid || Platform.isIOS || HomePage.handheldForTest;
 
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
@@ -968,12 +1009,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _newEditorOpened = false;
   bool _isNewDocument = false;
 
-  /// The desktop opens on its first page; a phone has a first page of its
-  /// own, and tests start in the archive.
+  /// Folio opens on its first page, laid out for a phone or for a wide
+  /// window; tests start in the archive.
   String _group =
-      Platform.isAndroid ||
-          Platform.isIOS ||
-          Platform.environment.containsKey('FLUTTER_TEST')
+      Platform.environment.containsKey('FLUTTER_TEST') &&
+          !HomePage.handheldForTest
       ? 'all'
       : 'home';
 
@@ -1730,7 +1770,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
-  /// The phone's gallery opened from its first page: back goes there.
+  /// The gallery opened from the phone's first page, which a tablet's narrow
+  /// room has too: back goes there.
   bool _galleryFromHome = false;
 
   Future<void> _selectGroup(String value, {bool asked = false}) async {
@@ -1834,15 +1875,13 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// UYAP's notifications not yet read, for the badge beside them.
   int _uyapNoticesUnread = 0;
 
-  /// The deadlines that end today, and the next hearing, for the phone's
-  /// first page.
+  /// The deadlines that end today, for the phone's first page.
   int _deadlinesToday = 0;
-  NextHearingLine? _nextHearing;
 
   /// The cases with news in them, for the badge beside Dava Dosyalarım.
   int _uyapFresh = 0;
 
-  /// The office as the desktop's first page shows it.
+  /// The office as the first page shows it.
   DesktopHomeOffice _office = const DesktopHomeOffice(loaded: false);
 
   /// "Av. Deniz Yılmaz": the profile's lawyer, else the UYAP Mobil user.
@@ -1926,11 +1965,6 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  static const _shortMonths = [
-    'Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', //
-    'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara',
-  ];
-
   /// Counted once at a time: asked again while counting, counted once more
   /// after, not once for each time asked.
   Future<void> _countAgenda() async {
@@ -1974,50 +2008,16 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
           .agenda(from: today, to: tomorrow)
           .where((i) => i.kind == 'deadline' && !i.done)
           .length;
-      final next = db
-          .hearings(from: now, to: today.add(const Duration(days: 31)))
-          .firstOrNull;
       final unreadNotices = [
         for (final n in db.uyapNotices())
           if (!n.read) n,
       ];
-      NextHearingLine? line;
-      if (next != null) {
-        String two(int v) => v.toString().padLeft(2, '0');
-        final t = next.at;
-        final day = DateTime(t.year, t.month, t.day);
-        final clock = '${two(t.hour)}:${two(t.minute)}';
-        final when = day == today
-            ? clock
-            : day == tomorrow
-            ? 'Yarın $clock'
-            : '${t.day} ${_shortMonths[t.month - 1]} $clock';
-        final court = next.court.replaceFirst(
-          RegExp(r'\s+Mahkemesi$', caseSensitive: false),
-          '',
-        );
-        final left = t.difference(now);
-        final relative = left.inHours < 24
-            ? '${left.inHours == 0 ? left.inMinutes : left.inHours} '
-                  '${left.inHours == 0 ? 'dk' : 'sa'} sonra'
-            : '${left.inDays} gün sonra';
-        line = NextHearingLine(
-          '$when · $court · ${next.number}',
-          [
-            (next.kind?.value ?? '').trim().isEmpty
-                ? (next.isEHearing ? 'E-duruşma' : 'Duruşma')
-                : next.kind!.value.trim(),
-            relative,
-          ].join(' · '),
-        );
-      }
       if (mounted) {
         setState(() {
           _agendaToday = count;
           _uetsUnread = unread;
           _uyapNoticesUnread = unreadNotices.length;
           _deadlinesToday = deadlines;
-          _nextHearing = line;
           _portfolioOpen = open == 0 ? null : open;
           _uyapFresh = db
               .caseStates()
@@ -2026,13 +2026,13 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
               .length;
         });
       }
-      if (!_phone) await _brief(db, unread);
+      await _brief(db, unread);
     } catch (_) {
       // The badge is a convenience; the agenda shows the same when opened.
     }
   }
 
-  /// The desktop's first page's briefing, made of what is kept here.
+  /// The first page's briefing, made of what is kept here.
   Future<void> _brief(PortalDatabase db, int unread) async {
     final records = [
       for (final (r, _) in await UyapCaseStore.instance.cases(counted: false))
@@ -2076,6 +2076,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       side: side,
       writable: writable.contains,
       tasks: officeAgendaItems(OfficeNetwork.instance),
+      ai: AiAssistant.shown,
     );
     if (!mounted) return;
     setState(
@@ -2451,10 +2452,18 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     onRefresh: () => unawaited(_countAgenda()),
     onNewDocument: () => unawaited(_newDocument()),
     onOpenToEdit: () => unawaited(_pickFiles(edit: true)),
+    onScan: DocumentScan.available ? () => unawaited(_scanToPdf()) : null,
     onJoinLive: () => unawaited(_joinRemote()),
     onShareLive: () => unawaited(_liveHub(join: false)),
     onShareLiveFile: (file) => unawaited(_shareLive(file)),
   );
+
+  /// The first page in [room]: beside a book-held Fold's hinge, or with
+  /// large type on a small tablet, there is a phone's room and no more.
+  Widget _homeFor(double room) {
+    final type = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return room / math.max(1.0, type) < 620 ? _mobileHome() : _desktopHome();
+  }
 
   Widget _agendaPage() => AgendaPage(
     key: ValueKey('agenda-$_agendaDay-$_agendaHearing'),
@@ -2706,7 +2715,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _panelFixed = compact || !_showLibrary;
       if (!folded || mobile) _panelPeek = _panelTapped = false;
       final scheme = Theme.of(context).colorScheme;
-      final mobileHome = mobile && !_mobileArchive;
+      final mobileHome = mobile && (!_mobileArchive || _group == 'home');
       // Typing on a phone held on its side, or with large type: the keyboard
       // leaves too little for the heading, the search field, its filters,
       // the index line and a result. The heading and the index line step
@@ -2732,7 +2741,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
           math.max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14);
       final newLabel = pageRoom >= 900
           ? 'Yeni belge oluştur'
-          : pageRoom >= 420
+          : pageRoom >= 480
           ? 'Yeni belge'
           : null;
       return PopScope<Object?>(
@@ -2749,6 +2758,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
               if (!await _leaveEditor() || !context.mounted) return;
               if (mobile) {
                 setState(() {
+                  if (_group == 'home') _group = 'all';
                   _mobileArchive = true;
                   _showLibrary = true;
                 });
@@ -3204,7 +3214,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   : _isUyapGroup(_group)
                                                   ? _uyapPage()
                                                   : _group == 'home'
-                                                  ? _desktopHome()
+                                                  ? _homeFor(box.maxWidth)
                                                   : _group == 'agenda'
                                                   ? _agendaPage()
                                                   : _group == 'uets'
@@ -3627,12 +3637,15 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         : OfficeInbox.instance.unread,
     tasksOpen: _officeTasks,
     uyapAvailable: true,
-    showHome: !(Platform.isAndroid || Platform.isIOS),
+    showHome: true,
     uyapFresh: _uyapFresh,
     selectFolder: (id) async {
       _closeDrawer();
       if (!await _leaveEditor()) return;
       setState(() {
+        // The folder's documents are the archive's, not the page's that
+        // stood there.
+        if (_isFullPage(_group) || _isUyapGroup(_group)) _group = 'all';
         _showLibrary = true;
         _mobileArchive = true;
       });
@@ -3657,10 +3670,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     uyapCases: _portfolioOpen ?? _uyapCases.length,
     onHome: () {
       _closeDrawer();
-      setState(() {
-        _mobileArchive = false;
-        _showLibrary = true;
-      });
+      _goHome();
     },
     onGroup: (value) {
       _closeDrawer();

@@ -33,6 +33,9 @@ import 'package:evrak_convert/ui/agenda/agenda_page.dart';
 import 'package:evrak_convert/ui/agenda/uets_page.dart';
 import 'package:evrak_convert/ui/desktop/briefing_board.dart';
 import 'package:evrak_convert/ui/desktop/desktop_home.dart';
+import 'package:evrak_convert/ui/agenda/channel_bar.dart';
+import 'package:evrak_convert/ui/mobile/document_home.dart';
+import 'package:evrak_convert/ui/mobile/mobile_briefing.dart';
 import 'package:evrak_convert/ui/portfolio/case_detail_page.dart';
 import 'package:evrak_convert/ui/portfolio/portfolio_page.dart';
 import 'package:evrak_convert/ui/portfolio/portfolio_rows.dart' show titleName;
@@ -1078,6 +1081,65 @@ void main() {
       await _shot(tester, 'ofis-anasayfa-durusma');
       _size(tester, const Size(1000, 760));
       await _shot(tester, 'ofis-anasayfa-dar');
+      // An unfolded phone, beside the panel's icons.
+      _size(tester, const Size(774, 900));
+      await _shot(tester, 'ofis-anasayfa-katlanir');
+      _size(tester, phone);
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: MobileDocumentHome(
+              recent: recent,
+              onOpen: () {},
+              onNew: () {},
+              onArchive: () {},
+              onGallery: () {},
+              onScan: () {},
+              onLive: () {},
+              onRecovery: () {},
+              onRecent: (_) {},
+              onShare: (_) {},
+              recoveryCount: 0,
+              name: lawyer,
+              agendaToday: 1,
+              uetsUnread: 1,
+              uyapCases: 38,
+              uyapFresh: 3,
+              now: () => now,
+              briefing: MobileBriefing(
+                office: _homeOffice(db),
+                now: () => now,
+                channels: const PortalChannelBar(phone: true),
+                devices: const HomeDevices(
+                  status: 'Büro bilgisayarı ağda. Son eşitleme 08:12',
+                  ok: true,
+                ),
+                onDevices: () {},
+                onAgenda: () {},
+                handlers: BriefingHandlers(
+                  onAction: (_, _) {},
+                  onLine: (_, _) {},
+                  onRead: (_) {},
+                  onDone: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+      await _shot(tester, 'telefon-anasayfa');
+      await tester.tap(
+        find
+            .byWidgetPredicate(
+              (w) => w.key.toString().contains('briefing-item-evrak:'),
+            )
+            .first,
+      );
+      await _shot(tester, 'telefon-anasayfa-ayrinti');
+      _size(tester, const Size(390, 1900));
+      await tester.tapAt(const Offset(200, 20));
+      await _shot(tester, 'telefon-anasayfa-uzun');
     } finally {
       debugDisableShadows = true;
     }

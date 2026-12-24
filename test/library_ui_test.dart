@@ -132,6 +132,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Belge aç'), findsOneWidget);
     expect(find.text('Yeni belge'), findsOneWidget);
+    // Under the day's briefing.
+    await tester.scrollUntilVisible(
+      find.text('Arşivde ara'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Arşivde ara'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);

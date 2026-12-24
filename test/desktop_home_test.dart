@@ -158,6 +158,9 @@ void main() {
     Size(1200, 860),
     Size(1000, 700),
     Size(780, 640),
+    // An unfolded phone, beside the panel's icons.
+    Size(774, 880),
+    Size(624, 800),
   ]) {
     testWidgets('the briefing fits ${size.width} px', (tester) async {
       await pump(tester, size, office: office(count: 40));

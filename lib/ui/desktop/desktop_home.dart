@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -104,6 +105,7 @@ class DesktopHome extends StatefulWidget {
     required this.onUets,
     this.onNewDocument,
     this.onOpenToEdit,
+    this.onScan,
     this.onJoinLive,
     this.onShareLive,
     this.onShareLiveFile,
@@ -144,6 +146,9 @@ class DesktopHome extends StatefulWidget {
   /// live sharing, the UYAP panel and the network are.
   final VoidCallback? onNewDocument, onOpenToEdit;
 
+  /// Camera to PDF; null where there is no scanner.
+  final VoidCallback? onScan;
+
   /// A document shared live from another office joined by its code; one
   /// chosen to share live (Canlı belge, approved mockup 26 Ekim 2026).
   final VoidCallback? onJoinLive, onShareLive;
@@ -181,28 +186,7 @@ class _DesktopHomeState extends State<DesktopHome> {
   final _board = FocusNode(debugLabel: 'briefing');
 
   /// The briefing as it stands, without what was just put aside.
-  Briefing get _briefing {
-    final b = widget.office.briefing;
-    if (_aside.isEmpty) return b;
-    bool stays(BriefingItem i) => !_aside.contains(i.token);
-    return Briefing(
-      sentence: b.sentence,
-      news: b.news.where(stays).toList(),
-      recent: b.news.take(b.recent ?? b.news.length).where(stays).length,
-      groups: [
-        for (final g in b.groups)
-          BriefingGroup(
-            g.title,
-            g.items.where(stays).toList(),
-            empty: g.items.isEmpty ? g.empty : 'Hepsi tamam.',
-          ),
-      ],
-      routine: b.routine,
-      own: b.own,
-      readAt: b.readAt,
-      stale: b.stale,
-    );
-  }
+  Briefing get _briefing => widget.office.briefing.without(_aside);
 
   /// [items] put aside at once; the one after them is read next.
   void _putAside(List<BriefingItem> items) {
@@ -414,7 +398,10 @@ class _DesktopHomeState extends State<DesktopHome> {
         color: dark ? Theme.of(context).colorScheme.surface : AgendaColors.page,
         child: LayoutBuilder(
           builder: (context, box) {
-            final wide = box.maxWidth >= 1000;
+            // By the reader's text size: large type leaves four cards no
+            // room beside each other.
+            final type = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final wide = box.maxWidth / math.max(1.0, type) >= 1000;
             final top = [
               _head(context),
               const SizedBox(height: 16),
@@ -444,7 +431,12 @@ class _DesktopHomeState extends State<DesktopHome> {
               padding: const EdgeInsets.fromLTRB(24, 18, 24, 22),
               children: [
                 ...top,
-                SizedBox(height: 460, child: board),
+                // A tablet's page, or an unfolded phone's, is tall: the lists
+                // take what is left of it.
+                SizedBox(
+                  height: math.max(460, box.maxHeight - 440),
+                  child: board,
+                ),
                 ...bottom,
               ],
             );
@@ -486,14 +478,13 @@ class _DesktopHomeState extends State<DesktopHome> {
   Widget _saying(BuildContext context) {
     final now = _now();
     final b = widget.office.briefing;
-    final at = b.readAt;
     final line = [
       widget.name.isEmpty
           ? _greeting(now)
           : '${_greeting(now)}, ${widget.name}',
       '${now.day} ${_months[now.month - 1]} ${_days[now.weekday - 1]}',
-      if (at != null && !b.stale) 'UYAP ${_ago(at)} okundu',
-    ].join('  ·  ');
+      briefingReadLine(b, now),
+    ].where((s) => s.isNotEmpty).join('  ·  ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -676,10 +667,18 @@ class _DesktopHomeState extends State<DesktopHome> {
             item(
               const ValueKey('home-editor-open'),
               Icons.folder_open_outlined,
-              'Bilgisayardan aç…',
+              Platform.isAndroid || Platform.isIOS
+                  ? 'Cihazdan aç…'
+                  : 'Bilgisayardan aç…',
               widget.onOpenToEdit,
             ),
-
+            if (widget.onScan case final scan?)
+              item(
+                const ValueKey('home-editor-scan'),
+                Icons.document_scanner_outlined,
+                'Kameradan PDF tara…',
+                scan,
+              ),
             if (editable.length > 1) ...[
               const Divider(height: 8),
               for (final f in editable.skip(1).take(5))

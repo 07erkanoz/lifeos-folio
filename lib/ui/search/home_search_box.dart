@@ -121,25 +121,31 @@ class _HomeSearchBoxState extends State<HomeSearchBox> {
               fillColor: scheme.surface,
               prefixIcon: const Icon(Icons.search_rounded, size: 20),
               hintText: 'Evrak adı ya da içinde geçen bir kelime…',
-              suffixIcon: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Container(
-                  // Its own width: aligned, it took the whole field's
-                  // and left nothing for what is typed.
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: scheme.outlineVariant),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    Platform.isMacOS ? '⌘ K' : 'Ctrl K',
-                    style: TextStyle(fontSize: 11, color: AgendaColors.muted),
-                  ),
-                ),
-              ),
+              // A phone or a tablet has no such key.
+              suffixIcon: Platform.isAndroid || Platform.isIOS
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Container(
+                        // Its own width: aligned, it took the whole field's
+                        // and left nothing for what is typed.
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: scheme.outlineVariant),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          Platform.isMacOS ? '⌘ K' : 'Ctrl K',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AgendaColors.muted,
+                          ),
+                        ),
+                      ),
+                    ),
               suffixIconConstraints: const BoxConstraints(minHeight: 44),
               contentPadding: const EdgeInsets.symmetric(vertical: 14),
               enabledBorder: OutlineInputBorder(
