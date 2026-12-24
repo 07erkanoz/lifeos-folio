@@ -125,6 +125,55 @@ Uint8List _udf() => Uint8List.fromList(
   ),
 );
 
+/// UYAP's service as it is since December 2026: a request sent in chunks,
+/// its length not told, is answered 500 and nothing else.
+Future<bool> refusesChunked(HttpRequest request) async {
+  if (request.contentLength >= 0) return false;
+  await request.drain<void>();
+  request.response
+    ..statusCode = 500
+    ..write('Internal Error');
+  await request.response.close();
+  return true;
+}
+
+/// A service on this machine giving [answers] one after the other, the last
+/// again and again; and a client that asks it.
+Future<(MobileSignatureClient, List<String>)> _service(
+  List<(int, String)> answers,
+) async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  addTearDown(() => server.close(force: true));
+  final asked = <String>[];
+  server.listen((request) async {
+    await utf8.decoder.bind(request).join();
+    asked.add(request.headers.value('soapaction')!.replaceAll('"', ''));
+    final (status, body) =
+        answers[asked.length > answers.length
+            ? answers.length - 1
+            : asked.length - 1];
+    request.response
+      ..statusCode = status
+      ..headers.contentType = ContentType('text', 'xml', charset: 'utf-8')
+      ..write(body);
+    await request.response.close();
+  });
+  return (
+    MobileSignatureClient(
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/'),
+    ),
+    asked,
+  );
+}
+
+Matcher _says(String text) => throwsA(
+  isA<MobileSignatureException>().having(
+    (e) => e.message,
+    'message',
+    contains(text),
+  ),
+);
+
 int _signers(Uint8List udf) => SignedData.signerCount(
   Uint8List.fromList(
     ZipDecoder().decodeBytes(udf).findFile('sign.sgn')!.content,
@@ -221,6 +270,7 @@ void main() {
     addTearDown(() => server.close(force: true));
     final seen = <(String?, String?, String)>[];
     server.listen((request) async {
+      if (await refusesChunked(request)) return;
       final body = await utf8.decoder.bind(request).join();
       seen.add((
         request.headers.value('user-agent'),
@@ -308,5 +358,92 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('a service that is down, one that trips over itself, and a number '
+      'without a mobile signature are told apart', () async {
+    Future<Object?> ask(MobileSignatureClient client) =>
+        client.requestCode(content, '05321234567', MobileOperator.turkcell);
+
+    final (down, _) = await _service([(500, 'Internal Error')]);
+    await expectLater(ask(down), _says('HTTP 500'));
+
+    const tripped =
+        '<r><resultCode>999</resultCode><message>javax.xml.ws.soap.'
+        'SOAPFaultException: java.util.ConcurrentModificationException'
+        '</message></r>';
+    const code =
+        '<r><resultCode>0</resultCode><apTransId>T-7</apTransId>'
+        '<fingerPrint>AB12</fingerPrint></r>';
+    final (once, asked) = await _service([(200, tripped), (200, code)]);
+    expect(await ask(once), (transaction: 'T-7', code: 'AB12'));
+    expect(asked, ['getHash', 'getHash']);
+    final (always, times) = await _service([(200, tripped)]);
+    await expectLater(ask(always), _says('biraz sonra yeniden deneyin'));
+    expect(times, hasLength(2), reason: 'bir kez daha denenir, sürekli değil');
+
+    final (none, _) = await _service([
+      (
+        200,
+        '<r><resultCode>9</resultCode><message>05321234567 icin parmakizi '
+            'degeri hesaplanamadi: 05321234567 icin sertifika bilgileri '
+            'alinamadi!</message></r>',
+      ),
+    ]);
+    await expectLater(ask(none), _says('mobil imza bulunamadı'));
+    final (turkcell, _) = await _service([
+      (
+        200,
+        '<r><resultCode>9</resultCode><message>05321234567 icin sertifika '
+            'bilgisi alinamadi: UNKNOWN_CLIENT 05321234567</message></r>',
+      ),
+    ]);
+    await expectLater(ask(turkcell), _says('mobil imza bulunamadı'));
+  });
+
+  test('a TC number is taken only when its digits check out', () {
+    expect(MobileUdfSigner.identity('11111111110'), '11111111110');
+    expect(MobileUdfSigner.identity(' 111 111 111 10 '), '11111111110');
+    expect(MobileUdfSigner.identity('11111111111'), isNull);
+    expect(MobileUdfSigner.identity('01111111110'), isNull);
+    expect(MobileUdfSigner.identity('1111111111'), isNull);
+  });
+
+  test('a signature given by someone other than the TC number asked for is '
+      'not put into the document', () async {
+    final dir = await Directory.systemTemp.createTemp('folio-mobile-other-');
+    addTearDown(() => dir.delete(recursive: true));
+    final previous = DocumentHistory.instance;
+    DocumentHistory.instance = DocumentHistory(
+      directory: Directory('${dir.path}/history'),
+    );
+    addTearDown(() => DocumentHistory.instance = previous);
+    final file = File('${dir.path}/tutanak.udf');
+    await file.writeAsBytes(udf);
+    final (client, _) = await _service([
+      (
+        200,
+        '<r><resultCode>0</resultCode><apTransId>T-1</apTransId>'
+            '<fingerPrint>1</fingerPrint></r>',
+      ),
+      (
+        200,
+        '<r><resultCode>0</resultCode><identityNo>11111111110</identityNo>'
+            '<data>${base64Encode(signatureForTest(content))}</data></r>',
+      ),
+    ]);
+    final signer = MobileUdfSigner(client: client);
+    final request = await signer.start(
+      file.path,
+      '05321234567',
+      MobileOperator.turkcell,
+    );
+    await expectLater(
+      signer.finish(request, identity: '10000000146'),
+      _says('sahibine ait değil'),
+    );
+    expect(await file.readAsBytes(), udf);
+    await signer.finish(request, identity: '11111111110');
+    expect(_signers(await file.readAsBytes()), 1);
   });
 }

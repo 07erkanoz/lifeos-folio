@@ -70,6 +70,7 @@ class _Setup {
     final setup = _Setup(dir, file, udf, server);
     await tester.runAsync(() async {
       server.listen((request) async {
+        if (await mobile.refusesChunked(request)) return;
         final operation = request.headers
             .value('soapaction')!
             .replaceAll('"', '');
@@ -85,7 +86,7 @@ class _Setup {
           operation == 'getHash'
               ? '<r><resultCode>0</resultCode><apTransId>T-1</apTransId>'
                     '<fingerPrint>9C4E</fingerPrint></r>'
-              : '<r><resultCode>0</resultCode><identityNo>1</identityNo><data>'
+              : '<r><resultCode>0</resultCode><identityNo>11111111110</identityNo><data>'
                     '${base64Encode(mobile.signatureForTest(content))}</data></r>',
         );
         // Once given up on, the reader is gone before the answer is out.
@@ -240,7 +241,7 @@ void main() {
     await helpers.ready(tester, () => setup.closed);
     await setup.settings(tester);
 
-    // The spouse signs the next one: "Başka biri", a name and a number.
+    // The spouse signs the next one: "Başka biri", a TC number and a phone.
     setup.closed = false;
     await _open(
       tester,
@@ -252,14 +253,28 @@ void main() {
     await tester.pump();
     expect(find.textContaining('onun telefonuna gelir'), findsOneWidget);
     expect(find.text('0532 123 45 67'), findsNothing);
-    await tester.enterText(
-      find.byKey(const ValueKey('mobile-signer-name')),
-      'Av. Çiğdem Öz',
-    );
+    expect(find.textContaining('Adı'), findsNothing);
+    final identity = find.byKey(const ValueKey('mobile-signer-identity'));
+    bool canSign() =>
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('sign-mobile')))
+            .onPressed !=
+        null;
     await tester.enterText(
       find.byKey(const ValueKey('mobile-phone')),
       '0544 765 43 21',
     );
+    await tester.pump();
+    expect(canSign(), isFalse, reason: 'TC kimlik numarası yazılmadı');
+    await tester.enterText(identity, '11111111111');
+    await tester.pump();
+    expect(find.textContaining('geçerli değil'), findsOneWidget);
+    expect(canSign(), isFalse);
+    await tester.enterText(identity, '11111111110');
+    await tester.pump();
+    expect(find.textContaining('geçerli değil'), findsNothing);
+    expect(canSign(), isTrue);
+    await tester.ensureVisible(find.text('Vodafone'));
     await tester.tap(find.text('Vodafone'));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('sign-mobile')));
@@ -280,7 +295,8 @@ void main() {
     expect(kept['operator'], MobileOperator.turkcell.code);
     expect(kept['imzacilar'], [
       {
-        'ad': 'Av. Çiğdem Öz',
+        'ad': '',
+        'tc': '11111111110',
         'phone': '05447654321',
         'operator': MobileOperator.vodafone.code,
       },
@@ -294,12 +310,11 @@ void main() {
       'Numaranızı ve operatörünüzü kontrol edip imzalayın.',
     );
     expect(find.text('0532 123 45 67'), findsOneWidget);
-    await tester.ensureVisible(
-      find.widgetWithText(ChoiceChip, 'Av. Çiğdem Öz'),
-    );
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Av. Çiğdem Öz'));
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '…4321'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '…4321'));
     await tester.pump();
     expect(find.text('05447654321'), findsOneWidget);
+    expect(find.text('11111111110'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const ValueKey('mobile-signer-me')));
     await tester.tap(find.byKey(const ValueKey('mobile-signer-me')));
     await tester.pump();

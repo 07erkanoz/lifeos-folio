@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../../services/editor/lawyer_profile.dart';
@@ -20,11 +21,13 @@ import '../../services/signing/imz_file.dart';
 enum _Method { card, mobile }
 
 /// Someone else who signs on this device with their own mobile signature
-/// (another lawyer sharing the computer): their number and operator, kept
-/// here only when asked.
+/// (another lawyer sharing the computer): their TC number, phone and
+/// operator, kept here only when asked. The name is their certificate's,
+/// known once they have signed; [identity] is empty in what older versions
+/// kept.
 class _Signer {
-  const _Signer(this.name, this.phone, this.operator);
-  final String name, phone;
+  const _Signer(this.name, this.identity, this.phone, this.operator);
+  final String name, identity, phone;
   final MobileOperator operator;
 
   /// Shown on the chip: the name, else the number's last four digits.
@@ -33,6 +36,7 @@ class _Signer {
 
   Map<String, Object?> toJson() => {
     'ad': name,
+    if (identity.isNotEmpty) 'tc': identity,
     'phone': phone,
     'operator': operator.code,
   };
@@ -44,6 +48,7 @@ class _Signer {
     final op = j['operator'];
     return _Signer(
       '${j['ad'] ?? ''}'.trim(),
+      MobileUdfSigner.identity('${j['tc'] ?? ''}') ?? '',
       phone,
       MobileOperator.byCode(op is int ? op : null) ?? MobileOperator.turkcell,
     );
@@ -80,7 +85,7 @@ class _SigningDialogState extends State<SigningDialog> {
   final _driver = TextEditingController();
   final _pin = TextEditingController();
   final _phone = TextEditingController();
-  final _signerName = TextEditingController();
+  final _identity = TextEditingController();
 
   /// Who signs with the mobile signature: null the lawyer whose Folio this
   /// is; else one of [_others], or a new one ([_others].length).
@@ -117,7 +122,8 @@ class _SigningDialogState extends State<SigningDialog> {
   bool get _canSignMobile =>
       !_busy &&
       widget.filePath != null &&
-      MobileUdfSigner.phone(_phone.text) != null;
+      MobileUdfSigner.phone(_phone.text) != null &&
+      (_who == null || MobileUdfSigner.identity(_identity.text) != null);
   bool get _desktop =>
       Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
@@ -212,8 +218,8 @@ class _SigningDialogState extends State<SigningDialog> {
   }
 
   String get _mobileHint => _who != null
-      ? 'İmzalayacak kişinin numarasını ve operatörünü seçin. Onay isteği '
-            'onun telefonuna gelir; imza onun adına atılır.'
+      ? 'İmzalayacak kişinin TC kimlik ve telefon numarasını yazıp '
+            'operatörünü seçin. Onay isteği onun telefonuna gelir.'
       : _phone.text.isEmpty
       ? 'Numaranızı yazıp operatörünüzü seçin.'
       : 'Numaranızı ve operatörünüzü kontrol edip imzalayın.';
@@ -227,6 +233,7 @@ class _SigningDialogState extends State<SigningDialog> {
         _ownOperator = _operator;
       }
       _who = who;
+      _error = null;
       if (who == null) {
         _phone.text = _ownPhone;
         _operator = _ownOperator ?? _operator;
@@ -234,11 +241,11 @@ class _SigningDialogState extends State<SigningDialog> {
       } else if (who < _others.length) {
         _phone.text = _others[who].phone;
         _operator = _others[who].operator;
-        _signerName.text = _others[who].name;
+        _identity.text = _others[who].identity;
         _remember = true;
       } else {
         _phone.clear();
-        _signerName.clear();
+        _identity.clear();
         _remember = true;
       }
       _status = _mobileHint;
@@ -247,7 +254,8 @@ class _SigningDialogState extends State<SigningDialog> {
 
   /// What is kept after a mobile signature: the lawyer's own number, or
   /// the other signer in the list of others; never one over the other.
-  Map<String, Object?> _mobileKept() {
+  /// [name] is the one in the certificate that signed.
+  Map<String, Object?> _mobileKept(String? name) {
     if (_who == null) {
       return {
         'method': 'mobile',
@@ -256,12 +264,13 @@ class _SigningDialogState extends State<SigningDialog> {
       };
     }
     final phone = MobileUdfSigner.phone(_phone.text)!;
+    final identity = MobileUdfSigner.identity(_identity.text)!;
     final others = [
       for (final o in _others)
-        if (o.phone != phone) o,
+        if (o.phone != phone && o.identity != identity) o,
     ];
     if (_remember) {
-      others.insert(0, _Signer(_signerName.text.trim(), phone, _operator));
+      others.insert(0, _Signer(name?.trim() ?? '', identity, phone, _operator));
     }
     return {
       'method': 'mobile',
@@ -294,7 +303,10 @@ class _SigningDialogState extends State<SigningDialog> {
 
   Future<void> _signMobile() async {
     final phone = MobileUdfSigner.phone(_phone.text);
-    if (phone == null || widget.filePath == null) return;
+    if (phone == null || !_canSignMobile) return;
+    final identity = _who == null
+        ? null
+        : MobileUdfSigner.identity(_identity.text);
     _cancelled = false;
     await _run(() async {
       final client = widget.mobileClient?.call() ?? MobileSignatureClient();
@@ -309,11 +321,12 @@ class _SigningDialogState extends State<SigningDialog> {
         setState(() {
           _code = request.code;
           _status =
-              'Telefonunuza onay isteği gönderildi. Bildirimdeki kodu '
-              'kontrol edip onaylayın.';
+              '${_who == null ? 'Telefonunuza' : 'İmzalayacak kişinin telefonuna'} '
+              'onay isteği gönderildi. Bildirimdeki kod buradakiyle aynıysa '
+              'onaylanmalı.';
         });
-        final path = await signer.finish(request);
-        unawaited(_keep(_mobileKept()));
+        final path = await signer.finish(request, identity: identity);
+        unawaited(_keep(_mobileKept(signer.signerName)));
         if (!mounted) return;
         Navigator.pop(context, path);
       } catch (e) {
@@ -450,7 +463,7 @@ class _SigningDialogState extends State<SigningDialog> {
     _pin.dispose();
     _driver.dispose();
     _phone.dispose();
-    _signerName.dispose();
+    _identity.dispose();
     super.dispose();
   }
 
@@ -505,14 +518,26 @@ class _SigningDialogState extends State<SigningDialog> {
       const SizedBox(height: 14),
       if (_who != null) ...[
         TextField(
-          key: const ValueKey('mobile-signer-name'),
-          controller: _signerName,
+          key: const ValueKey('mobile-signer-identity'),
+          controller: _identity,
           enabled: !_busy,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Adı (isteğe bağlı)',
-            hintText: 'Av. Ad Soyad',
-            prefixIcon: Icon(Icons.person_outline_rounded, size: 19),
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.next,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(11),
+          ],
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: 'TC kimlik no',
+            hintText: '11 haneli',
+            prefixIcon: const Icon(Icons.badge_outlined, size: 19),
+            helperText: 'İmza başkasına ait çıkarsa belgeye eklenmez.',
+            errorText:
+                _identity.text.length == 11 &&
+                    MobileUdfSigner.identity(_identity.text) == null
+                ? 'Bu numara geçerli değil, kontrol edin.'
+                : null,
           ),
         ),
         const SizedBox(height: 12),
@@ -598,8 +623,9 @@ class _SigningDialogState extends State<SigningDialog> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Telefonunuzdaki bildirimde aynı kodu gördüğünüzde onaylayın. '
-                'Onay birkaç dakika sürebilir.',
+                '${_who == null ? 'Telefonunuzdaki' : 'İmzalayacak kişinin telefonundaki'} '
+                'bildirimde aynı kod görünüyorsa onaylanmalı. Onay birkaç '
+                'dakika sürebilir.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
               ),

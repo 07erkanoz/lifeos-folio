@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import '../editor/document_history.dart';
+import '../udf/signature_parser.dart';
+import 'identity_number.dart';
 import 'signed_data.dart';
 import 'udf_signing_service.dart';
 
@@ -57,6 +59,11 @@ class MobileSigningRequest {
 /// UYAP rejects it. With the editor's `Axis/1.3` it happened 0 times in 5,
 /// with curl's own header 5 times in 5. [SignedData.sign] refuses such a
 /// signature all the same, since nothing else would notice.
+///
+/// ══ The length must be told. ══ Axis 1.3 sends a `Content-Length`; Dart,
+/// left to itself, sends the body in chunks. Since UYAP renewed the service
+/// (seen 2026-12-24) a chunked request in the editor's form is answered
+/// `500 Internal Error`, or not at all, whatever is in it.
 class MobileSignatureClient {
   MobileSignatureClient({Uri? endpoint}) : endpoint = endpoint ?? _endpoint;
 
@@ -105,11 +112,15 @@ class MobileSignatureClient {
     String phone,
     MobileOperator operator,
   ) async {
-    final answer = await _call('getHash', {
+    Future<String> ask() => _call('getHash', {
       'dataToBeSigned': base64Encode(content),
       'telNo': phone,
       'gsmOperator': '${operator.code}',
     }, const Duration(seconds: 60));
+    var answer = await ask();
+    // The service now and then trips over itself (a Java exception for an
+    // answer). Nothing has reached the phone yet: asked once more.
+    if (_tripped(answer)) answer = await ask();
     _check(answer, 'Doğrulama kodu alınamadı.');
     final transaction = field(answer, 'apTransId');
     if (transaction == null || transaction.isEmpty) {
@@ -161,7 +172,9 @@ class MobileSignatureClient {
       final request = await client.postUrl(endpoint);
       headers.forEach(request.headers.set);
       request.headers.set('SOAPAction', '"$operation"');
-      request.add(utf8.encode(envelope(operation, fields)));
+      final body = utf8.encode(envelope(operation, fields));
+      request.contentLength = body.length; // see the class comment
+      request.add(body);
       final response = await request.close().timeout(timeout);
       final text = await response
           .transform(utf8.decoder)
@@ -169,7 +182,9 @@ class MobileSignatureClient {
           .timeout(timeout);
       if (response.statusCode != 200) {
         throw MobileSignatureException(
-          'Mobil imza servisi ${response.statusCode} yanıtı verdi.',
+          'UYAP’ın mobil imza servisi şu an yanıt veremiyor '
+          '(HTTP ${response.statusCode}). Belge değişmedi; biraz sonra '
+          'yeniden deneyin.',
         );
       }
       return text;
@@ -185,17 +200,40 @@ class MobileSignatureClient {
       throw MobileSignatureException(
         'UYAP mobil imza servisine ulaşılamadı: ${e.message}',
       );
+    } on TlsException catch (e) {
+      throw MobileSignatureException(
+        'UYAP mobil imza servisine güvenli bağlantı kurulamadı: ${e.message}',
+      );
     }
   }
 
   static void _check(String answer, String fallback) {
     if (field(answer, 'resultCode') != '0') {
-      final message = field(answer, 'message');
+      final message = field(answer, 'message') ?? '';
       throw MobileSignatureException(
-        message == null || message.isEmpty ? fallback : message,
+        message.isEmpty
+            ? fallback
+            : _tripped(answer)
+            ? '$fallback UYAP’ın mobil imza servisi hata verdi; biraz sonra '
+                  'yeniden deneyin.'
+            : _noSignature.hasMatch(message)
+            ? 'Bu numarada mobil imza bulunamadı. Telefon numarasını ve '
+                  'operatörü kontrol edin.'
+            : message,
       );
     }
   }
+
+  /// How the operators say that a number has no mobile signature with them.
+  static final _noSignature = RegExp(
+    r'sertifika bilgi(si|leri) alinamadi|UNKNOWN_CLIENT',
+  );
+
+  /// Whether [answer] tells of an exception inside the service.
+  static bool _tripped(String answer) =>
+      field(answer, 'resultCode') != '0' &&
+      RegExp(r'\b(java|javax|com|org)\.[\w.]*(Exception|Error)\b')
+          .hasMatch(field(answer, 'message') ?? '');
 
   /// The text of the first element called [name], whatever its prefix.
   static String? field(String xml, String name) {
@@ -232,6 +270,15 @@ class MobileUdfSigner {
   MobileUdfSigner({MobileSignatureClient? client})
     : client = client ?? MobileSignatureClient();
   final MobileSignatureClient client;
+
+  /// The name in the certificate of who signed, once [finish] is done.
+  String? signerName;
+
+  /// The TC number in [typed], or null when it is not one.
+  static String? identity(String typed) {
+    final digits = typed.replaceAll(RegExp(r'\s'), '');
+    return isIdentityNumber(digits) ? digits : null;
+  }
 
   /// `05XXXXXXXXX` from however the number was typed, or null.
   static String? phone(String typed) {
@@ -275,10 +322,31 @@ class MobileUdfSigner {
   /// Waits for the signer, checks the signature covers the document, and
   /// puts the signed UDF where the unsigned one was — unless the file changed
   /// meanwhile. The document as it was before is kept in its history first.
-  Future<String> finish(MobileSigningRequest request) async {
+  ///
+  /// With [identity], the TC number of who is to sign, a signature of anyone
+  /// else is refused. The service is asked by phone number alone: a digit
+  /// off, and another person's phone may be the one that approves.
+  Future<String> finish(
+    MobileSigningRequest request, {
+    String? identity,
+  }) async {
     final answer = await client.awaitSignature(request.transaction);
     final Uint8List output;
     try {
+      final signer = UdfSignatureParser.parse(
+        SignedData.detach(answer.signature),
+      ).firstOrNull;
+      signerName = signer?.signerName;
+      if (identity != null) {
+        // The certificate's word first; the service's where it has none.
+        final signed = signer?.subjectIdentifier ?? answer.identity;
+        if (!signed.contains(identity)) {
+          throw const MobileSignatureException(
+            'İmza, yazdığınız TC kimlik numarasının sahibine ait değil; '
+            'belgeye eklenmedi. TC kimlik ve telefon numarasını kontrol edin.',
+          );
+        }
+      }
       output = SignedData.sign(request.original, answer.signature);
     } on FormatException catch (e) {
       throw MobileSignatureException(e.message);

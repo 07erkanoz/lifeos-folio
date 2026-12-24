@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart'
 import 'package:path/path.dart' as p;
 
 import '../pdf/pdf_pages.dart';
+import '../signing/identity_number.dart';
 import '../voice/ajan_bridge.dart';
 import '../platform/app_directories.dart';
 import '../platform/app_edition.dart';
@@ -1621,16 +1622,8 @@ abstract final class AiAssistant {
   /// [text] with Turkish identity numbers (11 digits that check out) hidden.
   static String maskIdentityNumbers(String text) => text.replaceAllMapped(
     RegExp(r'(?<!\d)[1-9]\d{10}(?!\d)'),
-    (m) => _isIdentityNumber(m[0]!) ? '***********' : m[0]!,
+    (m) => isIdentityNumber(m[0]!) ? '***********' : m[0]!,
   );
-
-  static bool _isIdentityNumber(String n) {
-    final d = [for (final c in n.codeUnits) c - 48];
-    final odd = d[0] + d[2] + d[4] + d[6] + d[8];
-    final even = d[1] + d[3] + d[5] + d[7];
-    if ((odd * 7 - even) % 10 != d[9]) return false;
-    return d.take(10).reduce((a, b) => a + b) % 10 == d[10];
-  }
 }
 
 /// What the lawyer agreed to once, and how Folio uses the AI programs; in
