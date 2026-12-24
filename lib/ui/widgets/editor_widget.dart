@@ -2136,8 +2136,10 @@ class _EditorWidgetState extends State<EditorWidget>
     _suppressedWord = word == null ? null : at - word.length;
   }
 
-  /// Tab or Enter takes the marked line, the arrows choose, Esc closes; with
-  /// the list closed, Enter opens a line as it always does.
+  /// Tab takes the marked line, the arrows choose, Esc closes. Enter takes
+  /// only a line the arrows chose: the list opens of itself at every pause in
+  /// typing, and an Enter pressed for a new line wrote a suggestion instead.
+  /// Nor does Up, before anything is chosen, keep the caret from moving.
   KeyEventResult? _suggestionKey(KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return null;
     final key = event.logicalKey;
@@ -2146,6 +2148,10 @@ class _EditorWidgetState extends State<EditorWidget>
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
+      if (!_suggestions.chosen) {
+        _hideSuggestions();
+        return null;
+      }
       _suggestions.move(-1);
       return KeyEventResult.handled;
     }
@@ -2155,8 +2161,9 @@ class _EditorWidgetState extends State<EditorWidget>
     }
     final keys = HardwareKeyboard.instance;
     if ((key == LogicalKeyboardKey.tab ||
-            key == LogicalKeyboardKey.enter ||
-            key == LogicalKeyboardKey.numpadEnter) &&
+            _suggestions.chosen &&
+                (key == LogicalKeyboardKey.enter ||
+                    key == LogicalKeyboardKey.numpadEnter)) &&
         event is KeyDownEvent &&
         !keys.isShiftPressed &&
         !keys.isControlPressed &&

@@ -4,6 +4,8 @@ import '../../quill_delta.dart';
 import '../document/attribute.dart';
 import '../document/document.dart';
 import '../document/nodes/embeddable.dart';
+import '../document/nodes/leaf.dart';
+import '../document/nodes/line.dart';
 import 'rule.dart';
 
 /// A heuristic rule for delete operations.
@@ -34,6 +36,44 @@ class EnsureLastLineBreakDeleteRule extends DeleteRule {
     return Delta()
       ..retain(index)
       ..delete(itr.hasNext ? len : len - 1);
+  }
+}
+
+/// Keeps a table or a picture on a line of its own when what stands before
+/// or after it is deleted (Folio): the text beside it is not drawn up onto
+/// its line, and an empty line taken away before it does not give it its
+/// attributes, a picture's size being one of them.
+@immutable
+class KeepEmbedLineRule extends DeleteRule {
+  const KeepEmbedLineRule();
+
+  @override
+  Delta? applyRule(Document document, int index,
+      {int? len, Object? data, Attribute? attribute}) {
+    final end = index + len!;
+    if (end >= document.length) return null;
+    final from = document.queryChild(index), to = document.queryChild(end);
+    final first = from.node, last = to.node;
+    if (first is! Line || last is! Line || identical(first, last)) return null;
+    final embed = Embed.kObjectReplacementCharacter;
+    // Up to the start of its line.
+    if (last.hasEmbed &&
+        to.offset == 0 &&
+        last.toPlainText().startsWith(embed)) {
+      return Delta()
+        ..retain(index)
+        ..delete(from.offset == 0 ? len : len - 1);
+    }
+    // From the end of its line.
+    if (first.hasEmbed &&
+        from.offset == first.length - 1 &&
+        first.toPlainText().startsWith(embed, from.offset - 1) &&
+        to.offset < last.length - 1) {
+      return Delta()
+        ..retain(index + 1)
+        ..delete(len - 1);
+    }
+    return null;
   }
 }
 

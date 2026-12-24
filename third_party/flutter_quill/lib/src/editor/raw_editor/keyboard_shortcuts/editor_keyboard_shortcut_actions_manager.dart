@@ -107,7 +107,7 @@ class EditorKeyboardShortcutsActionsManager {
       QuillEditorUpdateTextSelectionToAdjacentLineAction<
           ExtendSelectionVerticallyToAdjacentLineIntent>(rawEditorState);
 
-  late final _adjacentPageAction =
+  late final adjacentPageAction =
       QuillEditorUpdateTextSelectionToAdjacentPageAction<
           ExtendSelectionVerticallyToAdjacentPageIntent>(rawEditorState);
 
@@ -196,8 +196,10 @@ class EditorKeyboardShortcutsActionsManager {
         NavigateToDocumentBoundaryAction(rawEditorState),
 
     //  Paging and scrolling
-    ExtendSelectionVerticallyToAdjacentPageIntent: _adjacentPageAction,
+    ExtendSelectionVerticallyToAdjacentPageIntent: adjacentPageAction,
     ScrollIntent: QuillEditorScrollAction(rawEditorState),
+    ExtendSelectionToNextParagraphBoundaryIntent:
+        QuillEditorParagraphAction(rawEditorState),
   };
 
   Map<Type, Action<Intent>> get actions => _actions;

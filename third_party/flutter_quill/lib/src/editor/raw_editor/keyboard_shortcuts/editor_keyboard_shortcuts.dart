@@ -109,7 +109,8 @@ class EditorKeyboardShortcuts extends StatelessWidget {
       }
     }
 
-    if (event is! KeyDownEvent) {
+    // FOLIO PATCH: a Tab held down goes on, as any key does.
+    if (event is! KeyDownEvent && !(isTab && event is KeyRepeatEvent)) {
       return KeyEventResult.ignored;
     }
     // Handle indenting blocks when pressing the tab key.
@@ -187,16 +188,36 @@ class EditorKeyboardShortcuts extends StatelessWidget {
       return KeyEventResult.handled;
     }
 
-    if (controller.selection.baseOffset != controller.selection.extentOffset) {
-      if (child.node == null || child.node!.parent == null) {
-        return KeyEventResult.handled;
+    // FOLIO PATCH: Tab as in Word. Over whole paragraphs, or part of more
+    // than one, it indents them; over part of one it takes its place; and
+    // Shift+Tab takes an indent back. With a selection Tab did nothing
+    // outside a list, and Shift+Tab wrote a tab.
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final selection = controller.selection;
+    if (!selection.isCollapsed) {
+      if (readOnly) return KeyEventResult.handled;
+      final line = controller.document.queryChild(selection.start);
+      final length = line.node?.length ?? 0;
+      final whole = line.offset == 0 &&
+          selection.end - selection.start >= length - 1;
+      final within = line.offset + selection.end - selection.start < length;
+      final listed = controller.document
+          .collectStyle(selection.start, 0)
+          .containsKey(Attribute.list.key);
+      if (shift || whole || !within || listed) {
+        controller.indentSelection(!shift);
+      } else {
+        controller.replaceText(
+          selection.start,
+          selection.end - selection.start,
+          '\t',
+          TextSelection.collapsed(offset: selection.start + 1),
+        );
       }
-      final parentBlock = child.node!.parent!;
-      if (parentBlock.style.containsKey(Attribute.ol.key) ||
-          parentBlock.style.containsKey(Attribute.ul.key) ||
-          parentBlock.style.containsKey(Attribute.checked.key)) {
-        controller.indentSelection(!HardwareKeyboard.instance.isShiftPressed);
-      }
+      return KeyEventResult.handled;
+    }
+    if (shift) {
+      if (!readOnly) controller.indentSelection(false);
       return KeyEventResult.handled;
     }
 

@@ -11,8 +11,10 @@ import '../common/utils/embeds.dart';
 import '../delta/delta_diff.dart';
 import '../document/attribute.dart';
 import '../document/document.dart';
+import '../document/nodes/block.dart';
 import '../document/nodes/embeddable.dart';
 import '../document/nodes/leaf.dart';
+import '../document/nodes/line.dart';
 import '../document/structs/doc_change.dart';
 import '../document/style.dart';
 import '../editor/config/editor_config.dart';
@@ -167,7 +169,7 @@ class QuillController extends ChangeNotifier {
       return;
     }
     if (isIncrease) {
-      if (indent.value < 5) {
+      if (indent.value < maxIndent) {
         formatSelection(Attribute.getIndentLevel(indent.value + 1));
       }
       return;
@@ -175,36 +177,37 @@ class QuillController extends ChangeNotifier {
     formatSelection(Attribute.getIndentLevel(indent.value - 1));
   }
 
+  /// The deepest level a paragraph is indented to (Folio): as deep as the
+  /// documents opened have them.
+  static const maxIndent = 8;
+
+  // FOLIO PATCH: a paragraph at a time. Quill counted the letters of the
+  // selection from the start of the paragraph's text and ran over into the
+  // next one, which was indented though it was not selected.
   void _indentSelectionEachLine(bool isIncrease) {
-    final styles = document.collectAllStylesWithOffset(
-      selection.start,
-      selection.end - selection.start,
-    );
-    for (final style in styles) {
-      final indent = style.value.attributes[Attribute.indent.key];
-      final formatIndex = math.max(style.offset, selection.start);
-      final formatLength = math.min(
-            style.offset + (style.length ?? 0),
-            selection.end,
-          ) -
-          style.offset;
-      Attribute? formatAttribute;
-      if (indent == null) {
-        if (isIncrease) {
-          formatAttribute = Attribute.indentL1;
-        }
-      } else if (indent.value == 1 && !isIncrease) {
-        formatAttribute = Attribute.clone(Attribute.indentL1, null);
-      } else if (isIncrease) {
-        if (indent.value < 5) {
-          formatAttribute = Attribute.getIndentLevel(indent.value + 1);
-        }
-      } else {
-        formatAttribute = Attribute.getIndentLevel(indent.value - 1);
+    var at = selection.start;
+    while (at < selection.end) {
+      final line = document.queryChild(at).node;
+      if (line is! Line) break;
+      final start = line.documentOffset;
+      final block = line.parent;
+      final level = (block is Block ? block.style : line.style)
+          .attributes[Attribute.indent.key]
+          ?.value;
+      final now = level is int ? level : 0;
+      final next = isIncrease
+          ? math.max(now, math.min(now + 1, maxIndent))
+          : math.max(0, now - 1);
+      if (next != now) {
+        document.format(
+          start,
+          0,
+          next == 0
+              ? Attribute.clone(Attribute.indentL1, null)
+              : Attribute.getIndentLevel(next),
+        );
       }
-      if (formatAttribute != null) {
-        document.format(formatIndex, formatLength, formatAttribute);
-      }
+      at = start + line.length;
     }
     notifyListeners();
   }
@@ -238,11 +241,9 @@ class QuillController extends ChangeNotifier {
     }
   }
 
-  void _handleHistoryChange(int len) {
+  void _handleHistoryChange(int? len) {
     updateSelection(
-      TextSelection.collapsed(
-        offset: len,
-      ),
+      len == null ? selection : TextSelection.collapsed(offset: len),
       ChangeSource.local,
     );
   }
@@ -318,7 +319,17 @@ class QuillController extends ChangeNotifier {
           ..retain(index)
           ..insert(data)
           ..delete(len);
-        final positionDelta = getPositionDelta(user, delta);
+        var positionDelta = getPositionDelta(user, delta);
+        // FOLIO PATCH: written before a table on the table's line, the text
+        // was given a line of its own; the caret stays at its end.
+        if (data is String && data != '\n') {
+          final written = delta
+              .toList()
+              .where((op) => op.isInsert && op.data is String)
+              .map((op) => op.data)
+              .join();
+          if (written == '$data\n') positionDelta--;
+        }
         _updateSelection(
             textSelection.copyWith(
               baseOffset: textSelection.baseOffset + positionDelta,
@@ -474,7 +485,15 @@ class QuillController extends ChangeNotifier {
         final ignoredStyles = style.attributes.values.where(
           (s) => !s.isInline || s.key == Attribute.link.key,
         );
+        final header = style.attributes[Attribute.header.key]?.value != null;
         toggledStyle = style.removeAll(ignoredStyles.toSet());
+        // FOLIO PATCH: what follows a heading is text again, in the heading's
+        // font but neither as large nor as heavy.
+        if (header) {
+          toggledStyle = toggledStyle
+              .put(Attribute.clone(Attribute.bold, null))
+              .put(Attribute.clone(Attribute.size, null));
+        }
       } else {
         toggledStyle = const Style();
       }

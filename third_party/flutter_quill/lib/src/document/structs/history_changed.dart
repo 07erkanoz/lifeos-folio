@@ -8,5 +8,9 @@ class HistoryChanged {
   );
 
   final bool changed;
-  final int len;
+
+  /// FOLIO PATCH: where the caret goes, the end of the text the step put
+  /// back or took away; null where it only changed how text looks, and the
+  /// selection stays as it is.
+  final int? len;
 }

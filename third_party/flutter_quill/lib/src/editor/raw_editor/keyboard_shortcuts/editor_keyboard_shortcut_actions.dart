@@ -77,13 +77,31 @@ class QuillEditorDeleteTextAction<T extends DirectionalTextEditingIntent>
       );
     }
 
+    // FOLIO PATCH: Backspace at the start of a list item takes it out of the
+    // list, as in Word. It was drawn up onto the item before it.
+    if (!intent.forward && selection.isCollapsed) {
+      final line = state.controller.document.queryChild(selection.start);
+      final style = state.controller.document.collectStyle(selection.start, 0);
+      if (line.offset == 0 && style.containsKey(Attribute.list.key)) {
+        state.controller
+            .formatSelection(Attribute.clone(Attribute.list, null));
+        if (style.containsKey(Attribute.indent.key)) {
+          state.controller
+              .formatSelection(Attribute.clone(Attribute.indentL1, null));
+        }
+        return null;
+      }
+    }
+
     /// Backspace event needs to 'remember' the style of the deleted text.
     /// Example: enter styled text, backspace to erase and reenter - expects to use the same style and not reset to default.
     /// Also must handle situations where text is selected and deleted by backspace.
     /// Note: This implementation is the same as that used by word processors.
     /// Backspace events are handled differently from selection replacement or using the delete key.
+    // FOLIO PATCH: a selection taken away with Delete too. With the whole
+    // document selected, what was typed next lost its font and size.
     Style? postStyle;
-    if (!intent.forward) {
+    if (!intent.forward || !selection.isCollapsed) {
       final start = selection.start + (selection.isCollapsed ? 0 : 1);
       var target = state.controller.document.collectStyle(start, 0);
       if (start > 0) {
@@ -109,7 +127,12 @@ class QuillEditorDeleteTextAction<T extends DirectionalTextEditingIntent>
           }
         }
       }
-      postStyle = target;
+      // Only what letters carry: a line's own attributes were written onto
+      // the letter typed next.
+      postStyle = Style.attr({
+        for (final a in target.attributes.values)
+          if (a.isInline) a.key: a,
+      });
     }
     //
     final result = execute();
@@ -375,8 +398,8 @@ class QuillEditorUpdateTextSelectionToAdjacentLineAction<
     }
     _runSelection = state.textEditingValue.selection;
     final currentSelection = state.controller.selection;
+    // FOLIO PATCH: a selection growing keeps its column too.
     final continueCurrentRun = currentSelection.isValid &&
-        currentSelection.isCollapsed &&
         currentSelection.baseOffset == runSelection.baseOffset &&
         currentSelection.extentOffset == runSelection.extentOffset;
     if (!continueCurrentRun) {
@@ -742,6 +765,50 @@ class NavigateToDocumentBoundaryAction
   }
 }
 
+/// What scrolls the editor up and down: its own view, or, for one that does
+/// not scroll itself, the view it is in (Folio). Page Up and Page Down asked
+/// the editor's own, which was not there, and did nothing but throw.
+ScrollPosition? _verticalScroll(QuillRawEditorState state) =>
+    state.scrollController.hasClients
+        ? state.scrollController.position
+        : Scrollable.maybeOf(state.context, axis: Axis.vertical)?.position;
+
+/// Goes to the start of the paragraph, or of the next one (Folio): Ctrl+Up
+/// and Ctrl+Down, which only scrolled, and with Shift selects up to there.
+class QuillEditorParagraphAction
+    extends ContextAction<ExtendSelectionToNextParagraphBoundaryIntent> {
+  QuillEditorParagraphAction(this.state);
+
+  final QuillRawEditorState state;
+
+  @override
+  void invoke(ExtendSelectionToNextParagraphBoundaryIntent intent,
+      [BuildContext? context]) {
+    final value = state.textEditingValue;
+    final text = value.text, at = value.selection.extentOffset;
+    final int to;
+    if (intent.forward) {
+      final end = text.indexOf('\n', at);
+      to = end < 0 || end + 1 >= text.length ? text.length - 1 : end + 1;
+    } else {
+      to = at < 2 ? 0 : text.lastIndexOf('\n', at - 2) + 1;
+    }
+    Actions.invoke(
+      context!,
+      UpdateSelectionIntent(
+        value,
+        intent.collapseSelection
+            ? TextSelection.collapsed(offset: to)
+            : value.selection.copyWith(extentOffset: to),
+        SelectionChangedCause.keyboard,
+      ),
+    );
+  }
+
+  @override
+  bool get isActionEnabled => state.textEditingValue.selection.isValid;
+}
+
 /// An [Action] that scrolls the Quill editor scroll bar by the amount configured
 /// in the [ScrollIntent] given to it.
 ///
@@ -755,13 +822,14 @@ class QuillEditorScrollAction extends ContextAction<ScrollIntent> {
 
   @override
   void invoke(ScrollIntent intent, [BuildContext? context]) {
-    final sc = state.scrollController;
+    final position = _verticalScroll(state);
+    if (position == null) return;
     final increment = switch (intent.type) {
       ScrollIncrementType.line => 50.0,
-      ScrollIncrementType.page => 0.8 * sc.position.viewportDimension,
+      ScrollIncrementType.page => 0.8 * position.viewportDimension,
     };
-    sc.position.moveTo(
-      sc.position.pixels +
+    position.moveTo(
+      position.pixels +
           (intent.direction == AxisDirection.down ? increment : -increment),
       duration: const Duration(milliseconds: 100),
       curve: Curves.easeInOut,
@@ -790,8 +858,8 @@ class QuillEditorUpdateTextSelectionToAdjacentPageAction<
     }
     _runSelection = state.textEditingValue.selection;
     final currentSelection = state.controller.selection;
+    // FOLIO PATCH: a selection growing keeps its column too.
     final continueCurrentRun = currentSelection.isValid &&
-        currentSelection.isCollapsed &&
         currentSelection.baseOffset == runSelection.baseOffset &&
         currentSelection.extentOffset == runSelection.extentOffset;
     if (!continueCurrentRun) {
@@ -811,12 +879,25 @@ class QuillEditorUpdateTextSelectionToAdjacentPageAction<
       return;
     }
 
-    final currentRun = state.renderEditor
-        .startVerticalCaretMovement(state.renderEditor.selection.extent);
+    final currentRun = _verticalMovementRun ??
+        state.renderEditor
+            .startVerticalCaretMovement(state.renderEditor.selection.extent);
 
-    final pageOffset = 0.8 * state.scrollController.position.viewportDimension;
+    final scroll = _verticalScroll(state);
+    if (scroll == null) return;
+    final pageOffset = 0.8 * scroll.viewportDimension;
+    final editor = state.renderEditor;
+    double height(TextPosition p) =>
+        editor.localToGlobal(editor.getLocalRectForCaret(p).topLeft).dy;
+    final from = height(currentRun.current);
     currentRun.moveVertical(intent.forward ? pageOffset : -pageOffset);
     final newExtent = currentRun.current;
+    // FOLIO PATCH: the page goes with the caret, which stays where it was
+    // on the screen, rather than only until the caret is in sight.
+    if (!state.scrollController.hasClients) {
+      scroll.jumpTo((scroll.pixels + height(newExtent) - from)
+          .clamp(scroll.minScrollExtent, scroll.maxScrollExtent));
+    }
     final newSelection = collapseSelection
         ? TextSelection.fromPosition(newExtent)
         : value.selection.extendTo(newExtent);

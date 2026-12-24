@@ -789,7 +789,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get editorShortcutsList =>
-      'Ctrl+S  Save\nCtrl+Shift+S  Save as\nCtrl+Z  Undo\nCtrl+Y / Ctrl+Shift+Z  Redo\nCtrl+B / I / U  Bold / Italic / Underline\nCtrl+A / C / X / V  Select all / Copy / Cut / Paste\nCtrl+F  Find in document\nCtrl+H  Find and replace\nCtrl+P  Print\nCtrl+L / E / R / J  Align left / Center / Align right / Justify\nCtrl+Shift+L / 8  Bulleted list\nCtrl+Shift+7  Numbered list\nCtrl+M / Ctrl+Shift+M  Increase / decrease indent\n\nOn macOS, use ⌘ instead of Ctrl.';
+      'Ctrl+S  Save\nCtrl+Shift+S  Save as\nCtrl+Z  Undo\nCtrl+Y / Ctrl+Shift+Z  Redo\nCtrl+B / I / U  Bold / Italic / Underline\nCtrl+A / C / X / V  Select all / Copy / Cut / Paste\nCtrl+F  Find in document\nCtrl+H  Find and replace\nCtrl+P  Print\nCtrl+L / E / R / J  Align left / Center / Align right / Justify\nCtrl+Shift+L / 8  Bulleted list\nCtrl+Shift+7  Numbered list\nCtrl+M / Ctrl+Shift+M  Increase / decrease indent\nTab / Shift+Tab  Indent of the selected paragraphs\nCtrl+↑ / ↓  Previous / next paragraph\n\nOn macOS, use ⌘ instead of Ctrl.';
 
   @override
   String get editorOk => 'OK';

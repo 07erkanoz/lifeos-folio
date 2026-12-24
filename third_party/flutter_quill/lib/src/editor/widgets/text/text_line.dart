@@ -1249,16 +1249,33 @@ class RenderEditableTextLine extends RenderEditableBox with QuillPagedHost {
     /// Move up by fraction of the default font height, larger font sizes need larger offset, embed images need larger offset
     for (var offset = 0.5; ; offset += offset < 4 ? 0.25 : 1.0) {
       final pos = _getPosition(position, -offset);
-      if (pos?.offset != position.offset || checkLimit(offset)) {
-        return pos;
-      }
+      // FOLIO PATCH: only a position on a row above.
+      if (pos == null || _rowsApart(pos, position)) return pos;
+      if (checkLimit(offset)) return null;
     }
   }
 
   @override
   TextPosition? getPositionBelow(TextPosition position) {
-    return _getPosition(position, 1.5);
+    // FOLIO PATCH: only a position on a row below, looked for further down
+    // until there is one. A step of a row and a half from a small letter in
+    // a tall row, or from the line a table is on, ended where it began, and
+    // the caret never got past a table.
+    for (var offset = 1.5;; offset += 1) {
+      final pos = _getPosition(position, offset);
+      if (pos == null || _rowsApart(position, pos)) return pos;
+    }
   }
+
+  /// Whether [below] is on a row under [above]'s. Letters of two sizes on
+  /// one row do not stand equally low, which is not another row.
+  bool _rowsApart(TextPosition above, TextPosition below) =>
+      _rowOf(below) - _rowOf(above) > .4 * preferredLineHeight(above);
+
+  /// How far down the line the foot of the letters at [position] is.
+  double _rowOf(TextPosition position) =>
+      getOffsetForCaret(position).dy +
+      (_body!.getFullHeightForCaret(position) ?? 0);
 
   @override
   bool get isRepaintBoundary => true;

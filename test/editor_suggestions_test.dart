@@ -12,9 +12,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Yazarken öneri, gerçek editörde: liste yazma durunca açılır, Tab ya da
-/// Enter alır, Esc o kelime boyunca kapatır; liste kapalıyken Enter satır
-/// açar.
+/// Yazarken öneri, gerçek editörde: liste yazma durunca açılır, Tab alır,
+/// Esc o kelime boyunca kapatır; Enter satır açar, listeden ancak oklarla
+/// seçileni alır.
 void main() {
   late PhraseMemory memory;
   late Directory settingsDir;
@@ -113,15 +113,24 @@ void main() {
     expect(body(controller), 'Borçlu hakkında icra');
   });
 
-  testWidgets('Enter takes the marked suggestion, as Tab does', (tester) async {
+  testWidgets('Enter opens a line though the list is open; once the arrows '
+      'have chosen, it takes the choice', (tester) async {
     final controller = await openEditor(tester);
     await type(tester, controller, 'Gereğini say');
     expect(list, findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(list, findsNothing);
+    expect(body(controller), isNot(contains('saygılarımla')));
+
+    await type(tester, controller, 'Gereğini say');
+    expect(list, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(list, findsNothing);
     expect(body(controller), contains('saygılarımla'));
-    expect(body(controller), isNot(contains('\n')));
   });
 
   testWidgets('with the list closed, Enter opens a line', (tester) async {

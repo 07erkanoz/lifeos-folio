@@ -151,6 +151,39 @@ girintisi var.
   madde işareti artık maddesinin metniyle tek düğümde.
   Bunlarla aynı docx'te tuş başına arayüz karesi 27 ms.
 
+- **Yazma davranışı, Word ve UYAP gibi** (`test/editor_typing_behaviour_test.dart`):
+  - Geri alma (`document/history.dart`): art arda yazılan harfler tek adımdır;
+    1,5 saniyelik ara, başka yere geçmek ya da 40 harften sonra yeni sözcük
+    adımı bitirir. Quill her 400 ms'de bir adım açıyordu: Ctrl+Z üç dört harf
+    siliyor, 100 adımlık sınır 40 saniyelik yazıya yetiyordu (şimdi 1000).
+    İmleç geri gelen ya da giden metnin sonuna gider; yalnız biçim
+    değiştiyse seçim yerinde kalır (`HistoryChanged.len` null).
+  - Enter (`rules/insert.dart`): `AutoExitBlockRule` yalnız liste, alıntı ve
+    kod bloğundan çıkarır. Quill hizalamayı ve girintiyi de blok saydığı için
+    iki yana yaslı paragraftan sonraki ikinci Enter satır açmıyor, hizayı
+    siliyordu. Boş liste maddesinde Enter bir düzey yukarı çıkar, ilk
+    düzeyde listeyi bitirir. Başlıktan sonraki satır kalın ve büyük kalmaz.
+  - `OwnLineForEmbedRule`, `KeepEmbedLineRule`: tablo ve resim kendi satırında
+    kalır. Yanına yazılan metin kendi paragrafını alır, Backspace ve Delete
+    komşu paragrafı tablonun satırına çekmez.
+  - Yazı tipi: yanında örnek alacak metin yoksa en yakın metnin yazı tipi ve
+    boyutu alınır (`_nearestFont`); hepsi seçilip Delete ile silinince de
+    korunur. Satırın öznitelikleri harfe yazılmaz.
+  - Tab: birden çok paragrafı girintiler, satırın seçili parçasının yerine
+    geçer, basılı tutulunca sürer; Shift+Tab girintiyi azaltır. Backspace
+    liste maddesinin başında maddeyi listeden çıkarır. Girinti yalnız seçili
+    paragraflara uygulanır.
+  - Page Up/Down, Ctrl+Page Up/Down: kendisi kaydırmayan editör çevresindeki
+    görünümü kullanır (eskiden hata verip duruyordu). Ctrl+↑/↓ paragraf
+    paragraf gider. Belge sonunda Ctrl+→ geriye dönmez.
+  - ↑/↓ sütununu kısa satırdan geçerken de korur, tablonun üstünden geçer.
+  - Fare: üç tıklama paragrafı seçer; çift tıklayıp sürüklemek sözcük sözcük
+    seçer ve sonraki tıklamayı yutmaz; seçim geriye doğru da başladığı yerden
+    sayılır; Shift+tıklama imleçten seçer; pencerenin altında tutulan fare
+    seçmeyi sürdürür; ilk sürüklemede menü açılmaz.
+  - Kısayollardan belgeye yazılamayanlar (satır içi kod, kod bloğu, alıntı,
+    onay listesi, Başlık 4–6) ve Ctrl+G çıkarıldı.
+
 Uygulama tarafı: `lib/ui/widgets/editor_line_layout.dart`,
 `lib/ui/widgets/editor_tab_spans.dart`, `lib/ui/widgets/editor_pages.dart`;
 testler: `test/editor_line_layout_test.dart`,

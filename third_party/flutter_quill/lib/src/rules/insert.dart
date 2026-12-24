@@ -4,7 +4,10 @@ import '../../quill_delta.dart';
 import '../common/extensions/uri_ext.dart';
 import '../document/attribute.dart';
 import '../document/document.dart';
+import '../document/nodes/block.dart';
 import '../document/nodes/embeddable.dart';
+import '../document/nodes/leaf.dart';
+import '../document/nodes/line.dart';
 import '../document/style.dart';
 import 'rule.dart';
 
@@ -186,6 +189,18 @@ class AutoExitBlockRule extends InsertRule {
     if (cur.isPlain || blockStyle == null) {
       return null;
     }
+    // FOLIO PATCH: only a list, a quote or a code block is left this way.
+    // To Quill an alignment, an indent and a line spacing are blocks too:
+    // the second Enter after a justified paragraph made no line, it took
+    // the alignment away, and the third the indent.
+    final left = [
+      Attribute.list.key,
+      Attribute.codeBlock.key,
+      Attribute.blockQuote.key,
+    ].where((key) => cur.attributes?[key] != null).firstOrNull;
+    if (left == null) {
+      return null;
+    }
     // We are not on an empty line, ignore.
     if (!_isEmptyLine(prev, cur)) {
       return null;
@@ -217,10 +232,18 @@ class AutoExitBlockRule extends InsertRule {
 
     // Here we now know that the line after `cur` is not in the same block
     // therefore we can exit this block.
-    final attributes = cur.attributes ?? <String, dynamic>{};
-    final k =
-        attributes.keys.firstWhere(Attribute.blockKeysExceptHeader.contains);
-    attributes[k] = null;
+    // FOLIO PATCH: an item under another goes up a level, one at the first
+    // level ends the list, its indent with it. Quill took away whichever of
+    // the line's attributes came first, its alignment as a rule, and left
+    // the lawyer in the list.
+    final attributes = Map<String, dynamic>.of(cur.attributes!);
+    final level = attributes[Attribute.indent.key];
+    if (left == Attribute.list.key && level is int && level > 1) {
+      attributes[Attribute.indent.key] = level - 1;
+    } else {
+      attributes[left] = null;
+      if (level != null) attributes[Attribute.indent.key] = null;
+    }
     // retain(1) should be '\n', set it with no attribute
     return Delta()
       ..retain(index + (len ?? 0))
@@ -606,6 +629,14 @@ class PreserveInlineStylesRule extends InsertRule {
       }
     }
     if (attributes.isEmpty) {
+      // FOLIO PATCH: nothing to take the look from right there (an empty
+      // line, a line that holds a table, a selection that began at a
+      // line's end): the font and the size of the nearest text, the text
+      // before it first. Written without them, it came out in the editor's
+      // own font in the middle of a document set in another.
+      attributes.addAll(_nearestFont(documentDelta, index));
+    }
+    if (attributes.isEmpty) {
       return null;
     }
 
@@ -615,6 +646,81 @@ class PreserveInlineStylesRule extends InsertRule {
     return Delta()
       ..retain(index + len)
       ..insert(data, attributes.isEmpty ? null : attributes);
+  }
+}
+
+Map<String, dynamic> _nearestFont(Delta delta, int index) {
+  Map<String, dynamic>? found;
+  var at = 0;
+  for (final op in delta.toList()) {
+    final data = op.data;
+    if (at >= index && found != null) break;
+    if (data is String && data.trim().isNotEmpty) {
+      final a = op.attributes;
+      final font = a?[Attribute.font.key], size = a?[Attribute.size.key];
+      found = {
+        if (font != null) Attribute.font.key: font,
+        if (size != null) Attribute.size.key: size,
+      };
+    }
+    at += op.length!;
+  }
+  return found ?? const {};
+}
+
+/// Text typed beside a table or a picture gets a line of its own (Folio).
+///
+/// Each stands on a line that is its own in every format saved. Text typed
+/// on that line was drawn beside it and, whichever side it was typed on,
+/// saved as the paragraph before it.
+@immutable
+class OwnLineForEmbedRule extends InsertRule {
+  const OwnLineForEmbedRule();
+
+  @override
+  Delta? applyRule(
+    Document document,
+    int index, {
+    int? len,
+    Object? data,
+    Attribute? attribute,
+  }) {
+    // Typed over a selection: the rule on deleting sees to the rest.
+    if (data is! String || (len ?? 0) > 0) return null;
+    final found = document.queryChild(index);
+    final line = found.node;
+    if (line is! Line || !line.hasEmbed) return null;
+    final text = line.toPlainText();
+    final at = found.offset;
+    final embed = Embed.kObjectReplacementCharacter;
+    final after = at > 0 && text.startsWith(embed, at - 1);
+    final before = text.startsWith(embed, at);
+    if (!after && !(before && at == 0)) return null;
+
+    final font = data.contains('\n')
+        ? const <String, dynamic>{}
+        : _nearestFont(document.toDelta(), index);
+    final look = font.isEmpty ? null : font;
+    if (!after) {
+      return Delta()
+        ..retain(index)
+        ..insert(data, look)
+        ..insert(data == '\n' ? '' : '\n');
+    }
+    // The end of its line stays with it, and what followed the caret there,
+    // the line's end as a rule, ends the new line, plain.
+    final block = line.parent;
+    final attributes =
+        (block is Block ? line.style.mergeAll(block.style) : line.style)
+            .toJson();
+    final delta = Delta()
+      ..retain(index)
+      ..insert('\n', attributes);
+    if (data != '\n') delta.insert(data, look);
+    final rest = text.length - at - 1;
+    return delta
+      ..retain(rest)
+      ..retain(1, attributes?.map((key, _) => MapEntry(key, null)));
   }
 }
 

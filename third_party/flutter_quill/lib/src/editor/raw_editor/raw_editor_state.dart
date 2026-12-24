@@ -1039,8 +1039,9 @@ class QuillRawEditorState extends EditorState
     _cursorCont.style = widget.config.cursorStyle;
 
     if (controller != oldWidget.controller) {
-      oldWidget.controller.removeListener(_didChangeTextEditingValue);
-      controller.addListener(_didChangeTextEditingValue);
+      oldWidget.controller
+          .removeListener(_didChangeTextEditingValueListener);
+      controller.addListener(_didChangeTextEditingValueListener);
       updateRemoteValueIfNeeded();
     }
 
@@ -1145,6 +1146,8 @@ class QuillRawEditorState extends EditorState
     }
 
     _shortcutActionsManager.adjacentLineAction
+        .stopCurrentVerticalRunIfSelectionChanges();
+    _shortcutActionsManager.adjacentPageAction
         .stopCurrentVerticalRunIfSelectionChanges();
   }
 

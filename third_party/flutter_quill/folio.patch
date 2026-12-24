@@ -54,6 +54,145 @@ index 06724af..80576f3 100644
 +  if (val == null) return originalColor ?? Colors.black;
    return Color(val);
  }
+diff --git a/lib/src/controller/quill_controller.dart b/lib/src/controller/quill_controller.dart
+index 0d2d291..427c074 100644
+--- a/lib/src/controller/quill_controller.dart
++++ b/lib/src/controller/quill_controller.dart
+@@ -11,8 +11,10 @@ import '../common/utils/embeds.dart';
+ import '../delta/delta_diff.dart';
+ import '../document/attribute.dart';
+ import '../document/document.dart';
++import '../document/nodes/block.dart';
+ import '../document/nodes/embeddable.dart';
+ import '../document/nodes/leaf.dart';
++import '../document/nodes/line.dart';
+ import '../document/structs/doc_change.dart';
+ import '../document/style.dart';
+ import '../editor/config/editor_config.dart';
+@@ -167,7 +169,7 @@ class QuillController extends ChangeNotifier {
+       return;
+     }
+     if (isIncrease) {
+-      if (indent.value < 5) {
++      if (indent.value < maxIndent) {
+         formatSelection(Attribute.getIndentLevel(indent.value + 1));
+       }
+       return;
+@@ -175,36 +177,37 @@ class QuillController extends ChangeNotifier {
+     formatSelection(Attribute.getIndentLevel(indent.value - 1));
+   }
+ 
++  /// The deepest level a paragraph is indented to (Folio): as deep as the
++  /// documents opened have them.
++  static const maxIndent = 8;
++
++  // FOLIO PATCH: a paragraph at a time. Quill counted the letters of the
++  // selection from the start of the paragraph's text and ran over into the
++  // next one, which was indented though it was not selected.
+   void _indentSelectionEachLine(bool isIncrease) {
+-    final styles = document.collectAllStylesWithOffset(
+-      selection.start,
+-      selection.end - selection.start,
+-    );
+-    for (final style in styles) {
+-      final indent = style.value.attributes[Attribute.indent.key];
+-      final formatIndex = math.max(style.offset, selection.start);
+-      final formatLength = math.min(
+-            style.offset + (style.length ?? 0),
+-            selection.end,
+-          ) -
+-          style.offset;
+-      Attribute? formatAttribute;
+-      if (indent == null) {
+-        if (isIncrease) {
+-          formatAttribute = Attribute.indentL1;
+-        }
+-      } else if (indent.value == 1 && !isIncrease) {
+-        formatAttribute = Attribute.clone(Attribute.indentL1, null);
+-      } else if (isIncrease) {
+-        if (indent.value < 5) {
+-          formatAttribute = Attribute.getIndentLevel(indent.value + 1);
+-        }
+-      } else {
+-        formatAttribute = Attribute.getIndentLevel(indent.value - 1);
+-      }
+-      if (formatAttribute != null) {
+-        document.format(formatIndex, formatLength, formatAttribute);
++    var at = selection.start;
++    while (at < selection.end) {
++      final line = document.queryChild(at).node;
++      if (line is! Line) break;
++      final start = line.documentOffset;
++      final block = line.parent;
++      final level = (block is Block ? block.style : line.style)
++          .attributes[Attribute.indent.key]
++          ?.value;
++      final now = level is int ? level : 0;
++      final next = isIncrease
++          ? math.max(now, math.min(now + 1, maxIndent))
++          : math.max(0, now - 1);
++      if (next != now) {
++        document.format(
++          start,
++          0,
++          next == 0
++              ? Attribute.clone(Attribute.indentL1, null)
++              : Attribute.getIndentLevel(next),
++        );
+       }
++      at = start + line.length;
+     }
+     notifyListeners();
+   }
+@@ -238,11 +241,9 @@ class QuillController extends ChangeNotifier {
+     }
+   }
+ 
+-  void _handleHistoryChange(int len) {
++  void _handleHistoryChange(int? len) {
+     updateSelection(
+-      TextSelection.collapsed(
+-        offset: len,
+-      ),
++      len == null ? selection : TextSelection.collapsed(offset: len),
+       ChangeSource.local,
+     );
+   }
+@@ -318,7 +319,17 @@ class QuillController extends ChangeNotifier {
+           ..retain(index)
+           ..insert(data)
+           ..delete(len);
+-        final positionDelta = getPositionDelta(user, delta);
++        var positionDelta = getPositionDelta(user, delta);
++        // FOLIO PATCH: written before a table on the table's line, the text
++        // was given a line of its own; the caret stays at its end.
++        if (data is String && data != '\n') {
++          final written = delta
++              .toList()
++              .where((op) => op.isInsert && op.data is String)
++              .map((op) => op.data)
++              .join();
++          if (written == '$data\n') positionDelta--;
++        }
+         _updateSelection(
+             textSelection.copyWith(
+               baseOffset: textSelection.baseOffset + positionDelta,
+@@ -474,7 +485,15 @@ class QuillController extends ChangeNotifier {
+         final ignoredStyles = style.attributes.values.where(
+           (s) => !s.isInline || s.key == Attribute.link.key,
+         );
++        final header = style.attributes[Attribute.header.key]?.value != null;
+         toggledStyle = style.removeAll(ignoredStyles.toSet());
++        // FOLIO PATCH: what follows a heading is text again, in the heading's
++        // font but neither as large nor as heavy.
++        if (header) {
++          toggledStyle = toggledStyle
++              .put(Attribute.clone(Attribute.bold, null))
++              .put(Attribute.clone(Attribute.size, null));
++        }
+       } else {
+         toggledStyle = const Style();
+       }
 diff --git a/lib/src/document/document.dart b/lib/src/document/document.dart
 index a941c96..07a54fc 100644
 --- a/lib/src/document/document.dart
@@ -72,9 +211,18 @@ index a941c96..07a54fc 100644
      return delta.length == 1 &&
          delta.first.data == '\n' &&
 diff --git a/lib/src/document/history.dart b/lib/src/document/history.dart
-index 2721e83..7a51a9f 100644
+index 2721e83..3a930c0 100644
 --- a/lib/src/document/history.dart
 +++ b/lib/src/document/history.dart
+@@ -7,7 +7,7 @@ class History {
+   History({
+     this.ignoreChange = false,
+     this.interval = 400,
+-    this.maxStack = 100,
++    this.maxStack = 1000,
+     this.userOnly = false,
+     this.lastRecorded = 0,
+   });
 @@ -35,7 +35,7 @@ class History {
    void handleDocChange(DocChange docChange) {
      if (ignoreChange) return;
@@ -84,7 +232,7 @@ index 2721e83..7a51a9f 100644
      } else {
        transform(docChange.change);
      }
-@@ -45,13 +45,21 @@ class History {
+@@ -45,13 +45,49 @@ class History {
      stack.clear();
    }
  
@@ -93,6 +241,18 @@ index 2721e83..7a51a9f 100644
 +  /// elsewhere is not undone together with one made here.
 +  ChangeSource? _lastSource;
 +
++  /// FOLIO PATCH: what was typed last, while the next letter may join it.
++  /// Quill made a step of every 400 ms, so Ctrl+Z took back three or four
++  /// letters at a time and a hundred steps were forty seconds of typing.
++  /// Letters typed one after another are one step, until the typist stops
++  /// for a while, goes elsewhere, or [_Typed.enough] is written and a new
++  /// word begins.
++  _Typed? _typed;
++  int _lastAt = 0;
++
++  /// How long a pause between two letters ends a step, in milliseconds.
++  static const typingPause = 1500;
++
 +  void record(Delta change, Delta before, [ChangeSource? source]) {
      if (change.isEmpty) return;
      stack.redo.clear();
@@ -100,17 +260,139 @@ index 2721e83..7a51a9f 100644
      final timeStamp = DateTime.now().millisecondsSinceEpoch;
 +    final sameSource = source == _lastSource;
 +    _lastSource = source;
++
++    final typed = _Typed.of(change);
++    final last = sameSource && stack.undo.isNotEmpty ? _typed : null;
++    final since = timeStamp - _lastAt;
++    final goesOn = last != null &&
++        (typed != null
++            ? since < typingPause && last.continuedBy(typed)
++            // The look of a letter just typed (Ctrl+B, then the letter) is
++            // recorded after it, as a change of its own.
++            : since < 50 && last.styledBy(change));
++    _lastAt = timeStamp;
++    if (typed != null) {
++      _typed = goesOn ? last.joined(typed) : typed;
++    } else if (!goesOn) {
++      _typed = null;
++    }
  
 -    if (lastRecorded + interval > timeStamp && stack.undo.isNotEmpty) {
-+    if (lastRecorded + interval > timeStamp &&
++    if ((goesOn || lastRecorded + interval > timeStamp) &&
 +        stack.undo.isNotEmpty &&
 +        sameSource) {
        final lastDelta = stack.undo.removeLast();
        undoDelta = undoDelta.compose(lastDelta);
      } else {
-@@ -119,9 +127,7 @@ class History {
+@@ -70,6 +106,7 @@ class History {
+   ///It will override pre local undo delta,replaced by remote change
+   ///
+   void transform(Delta delta) {
++    _typed = null;
+     transformStack(stack.undo, delta);
+     transformStack(stack.redo, delta);
+   }
+@@ -90,14 +127,19 @@ class History {
+       return const HistoryChanged(false, 0);
+     }
+     final delta = source.removeLast();
+-    // look for insert or delete
+-    var len = 0;
+-    final ops = delta.toList();
+-    for (var i = 0; i < ops.length; i++) {
+-      if ((ops[i].key == Operation.insertKey) ||
+-          (ops[i].key == Operation.retainKey)) {
+-        len += ops[i].length ?? 0;
++    _typed = null;
++    // FOLIO PATCH: the caret goes to the end of the last text put back or
++    // taken away. Quill summed every op, so it went to the end of whatever
++    // was only formatted after it too, often another paragraph.
++    int? len;
++    var at = 0;
++    for (final op in delta.toList()) {
++      if (op.isDelete) {
++        len = at;
++        continue;
+       }
++      at += op.length ?? 0;
++      if (op.isInsert) len = at;
+     }
+     final base = Delta.from(doc.toDelta());
+     final inverseDelta = delta.invert(base);
+@@ -118,10 +160,78 @@ class History {
+   }
  }
  
++/// A letter, or a run of them, typed or deleted in one place (Folio).
++class _Typed {
++  const _Typed(this.start, this.end, this.last, {required this.deleted});
++
++  /// The text written, or where the text deleted was.
++  final int start, end;
++
++  /// The last character typed.
++  final String last;
++  final bool deleted;
++
++  /// How much one step holds before the next word starts another.
++  static const enough = 40;
++
++  static _Typed? of(Delta change) {
++    var at = 0;
++    _Typed? found;
++    for (final op in change.toList()) {
++      if (op.isRetain) {
++        if (op.attributes != null) return null;
++        at += op.length!;
++        continue;
++      }
++      if (found != null) return null;
++      if (op.isDelete) {
++        if (op.length! > 2) return null;
++        found = _Typed(at, at + op.length!, '', deleted: true);
++        continue;
++      }
++      final text = op.data;
++      if (text is! String || text.length > 2 || text.contains('\n')) {
++        return null;
++      }
++      at += text.length;
++      found = _Typed(at - text.length, at, text, deleted: false);
++    }
++    return found;
++  }
++
++  bool continuedBy(_Typed next) {
++    if (next.deleted != deleted) return false;
++    if (deleted) {
++      if (end - start >= enough) return false;
++      // Backspace goes back from it, Delete takes from the same place.
++      return next.end == start || next.start == start;
++    }
++    if (next.start != end) return false;
++    final word = last.trim().isEmpty && next.last.trim().isNotEmpty;
++    return !word || end - start < enough;
++  }
++
++  _Typed joined(_Typed next) => deleted
++      ? _Typed(next.start, next.start + (end - start) + (next.end - next.start),
++          '',
++          deleted: true)
++      : _Typed(start, next.end, next.last, deleted: false);
++
++  /// Whether [change] does no more than set the look of the last letter.
++  bool styledBy(Delta change) {
++    if (deleted) return false;
++    final ops = change.toList();
++    if (ops.isEmpty || ops.any((op) => !op.isRetain)) return false;
++    final to = ops.fold<int>(0, (n, op) => n + op.length!);
++    return ops.last.attributes != null &&
++        to == end &&
++        to - ops.last.length! >= start &&
++        ops.take(ops.length - 1).every((op) => op.attributes == null);
++  }
++}
++
  class HistoryStack {
 -  HistoryStack.empty()
 -      : undo = [],
@@ -152,6 +434,21 @@ index 947d3f1..6855435 100644
      }
  
      _offset = offset;
+diff --git a/lib/src/document/structs/history_changed.dart b/lib/src/document/structs/history_changed.dart
+index 7d5b4b8..a9250e1 100644
+--- a/lib/src/document/structs/history_changed.dart
++++ b/lib/src/document/structs/history_changed.dart
+@@ -8,5 +8,9 @@ class HistoryChanged {
+   );
+ 
+   final bool changed;
+-  final int len;
++
++  /// FOLIO PATCH: where the caret goes, the end of the text the step put
++  /// back or took away; null where it only changed how text looks, and the
++  /// selection stays as it is.
++  final int? len;
+ }
 diff --git a/lib/src/editor/config/editor_config.dart b/lib/src/editor/config/editor_config.dart
 index 68526c3..9db74a7 100644
 --- a/lib/src/editor/config/editor_config.dart
@@ -233,7 +530,7 @@ index 68526c3..9db74a7 100644
        customStyleBuilder: customStyleBuilder ?? this.customStyleBuilder,
        customRecognizerBuilder:
 diff --git a/lib/src/editor/editor.dart b/lib/src/editor/editor.dart
-index f1b23db..6c3bf3f 100644
+index f1b23db..cc78c8e 100644
 --- a/lib/src/editor/editor.dart
 +++ b/lib/src/editor/editor.dart
 @@ -23,6 +23,7 @@ import 'widgets/box.dart';
@@ -277,7 +574,102 @@ index f1b23db..6c3bf3f 100644
    set maxContentWidth(double? value) {
      if (_maxContentWidth == value) return;
      _maxContentWidth = value;
-@@ -1131,6 +1144,9 @@ class RenderEditor extends RenderEditableContainerBox
+@@ -921,8 +934,19 @@ class RenderEditor extends RenderEditableContainerBox
+ 
+   bool _isDragging = false;
+ 
+-  void handleDragStart(DragStartDetails details) {
++  void handleDragStart(DragStartDetails details, {int clicks = 1}) {
+     _isDragging = true;
++    _dragUnit = switch (clicks) {
++      1 => null,
++      2 => selectWordAtPosition,
++      _ => selectParagraphAtPosition,
++    };
++    if (_dragUnit case final unit?) {
++      final picked = unit(getPositionForOffset(details.globalPosition));
++      _handleSelectionChange(picked, SelectionChangedCause.drag);
++      _extendSelectionOrigin = picked;
++      return;
++    }
+ 
+     final newSelection = selectPositionAt(
+       from: details.globalPosition,
+@@ -977,31 +1001,52 @@ class RenderEditor extends RenderEditableContainerBox
+ 
+   /// Extends current selection to the position closest to specified offset.
+   void extendSelection(Offset to, {required SelectionChangedCause cause}) {
+-    /// The below logic does not exactly match the native version because
+-    /// we do not allow swapping of base and extent positions.
+-    assert(_extendSelectionOrigin != null);
++    // FOLIO PATCH: from where the selection began to the mouse, and back to
++    // nothing with it. Dragged back over its start, the selection kept its
++    // last letter; selected leftwards, it was turned round, and Shift with
++    // an arrow then moved the wrong end; and Shift+click selected from the
++    // last click, not from the caret an arrow had since moved.
+     final position = getPositionForOffset(to);
++    final origin = cause == SelectionChangedCause.drag
++        ? _extendSelectionOrigin ??
++            TextSelection.collapsed(offset: selection.baseOffset)
++        : TextSelection.collapsed(offset: selection.baseOffset);
++    var from = position.offset, until = position.offset;
++    final unit = cause == SelectionChangedCause.drag ? _dragUnit : null;
++    if (unit != null) {
++      final whole = unit(position);
++      from = whole.start;
++      until = whole.end;
++    }
++    final TextSelection next;
++    if (from < origin.start) {
++      next = TextSelection(baseOffset: origin.end, extentOffset: from);
++    } else if (until > origin.end) {
++      next = TextSelection(baseOffset: origin.start, extentOffset: until);
++    } else {
++      next = origin;
++    }
++    _handleSelectionChange(next.copyWith(affinity: selection.affinity), cause);
++  }
+ 
+-    if (position.offset < _extendSelectionOrigin!.baseOffset) {
+-      _handleSelectionChange(
+-        TextSelection(
+-          baseOffset: position.offset,
+-          extentOffset: _extendSelectionOrigin!.extentOffset,
+-          affinity: selection.affinity,
+-        ),
+-        cause,
+-      );
+-    } else if (position.offset > _extendSelectionOrigin!.extentOffset) {
+-      _handleSelectionChange(
+-        TextSelection(
+-          baseOffset: _extendSelectionOrigin!.baseOffset,
+-          extentOffset: position.offset,
+-          affinity: selection.affinity,
+-        ),
++  /// FOLIO PATCH: what a drag selects by: letters when null, words after a
++  /// double click, paragraphs after a triple one.
++  TextSelection Function(TextPosition position)? _dragUnit;
++
++  /// The paragraph at [position], its closing break left out.
++  TextSelection selectParagraphAtPosition(TextPosition position) {
++    final line = document.queryChild(position.offset).node;
++    if (line == null) return TextSelection.fromPosition(position);
++    final start = line.documentOffset;
++    return TextSelection(
++        baseOffset: start, extentOffset: start + line.length - 1);
++  }
++
++  /// Selects the paragraph the mouse was pressed on (a triple click).
++  void selectParagraph(SelectionChangedCause cause) => _handleSelectionChange(
++        selectParagraphAtPosition(getPositionForOffset(_lastTapDownPosition!)),
+         cause,
+       );
+-    }
+-  }
+ 
+   @override
+   void selectWordEdge(SelectionChangedCause cause) {
+@@ -1131,6 +1176,9 @@ class RenderEditor extends RenderEditableContainerBox
  
      var mainAxisExtent = resolvedPadding!.top;
      var child = firstChild;
@@ -287,7 +679,7 @@ index f1b23db..6c3bf3f 100644
      final innerConstraints = BoxConstraints.tightFor(
              width: math.min(
                  _maxContentWidth ?? double.infinity, constraints.maxWidth))
-@@ -1139,13 +1155,24 @@ class RenderEditor extends RenderEditableContainerBox
+@@ -1139,13 +1187,24 @@ class RenderEditor extends RenderEditableContainerBox
          ? 0.0
          : math.max((constraints.maxWidth - _maxContentWidth!) / 2, 0);
      while (child != null) {
@@ -313,7 +705,81 @@ index f1b23db..6c3bf3f 100644
      mainAxisExtent += resolvedPadding!.bottom;
      size = constraints.constrain(Size(constraints.maxWidth, mainAxisExtent));
  
-@@ -1690,14 +1717,12 @@ class RenderEditableContainerBox extends RenderBox
+@@ -1467,8 +1526,12 @@ class RenderEditor extends RenderEditableContainerBox
+   @override
+   TextPosition getTextPositionAbove(TextPosition position) {
+     final child = childAtPosition(position);
+-    final localPosition =
+-        TextPosition(offset: position.offset - child.container.documentOffset);
++    // FOLIO PATCH: with its affinity. The end of a wrapped row and the start
++    // of the next are one offset; taken for the start, the caret at a row's
++    // end moved from the row after it.
++    final localPosition = TextPosition(
++        offset: position.offset - child.container.documentOffset,
++        affinity: position.affinity);
+ 
+     var newPosition = child.getPositionAbove(localPosition);
+ 
+@@ -1505,6 +1568,7 @@ class RenderEditor extends RenderEditableContainerBox
+     final child = childAtPosition(position);
+     final localPosition = TextPosition(
+       offset: position.offset - child.container.documentOffset,
++      affinity: position.affinity,
+     );
+ 
+     var newPosition = child.getPositionBelow(localPosition);
+@@ -1561,6 +1625,27 @@ class QuillVerticalCaretMovementRun implements Iterator<TextPosition> {
+ 
+   final RenderEditor _editor;
+ 
++  /// FOLIO PATCH: how far across the caret was when the run began. Every row
++  /// it passes is asked for the letter nearest to that, so a short one on
++  /// the way does not draw the caret to the left for the rest of it.
++  double? _across;
++
++  void _step(TextPosition Function(TextPosition) next) {
++    final from = _editor.getLocalRectForCaret(_currentTextPosition);
++    final across = _across ??= from.left;
++    final to = next(_currentTextPosition);
++    final row = _editor.getLocalRectForCaret(to);
++    if ((row.center.dy - from.center.dy).abs() < 1) {
++      _currentTextPosition = to;
++      return;
++    }
++    final kept = _editor.getPositionForOffset(
++        _editor.localToGlobal(Offset(across, row.center.dy)));
++    final keptRow = _editor.getLocalRectForCaret(kept);
++    _currentTextPosition =
++        (keptRow.center.dy - row.center.dy).abs() < row.height ? kept : to;
++  }
++
+   @override
+   TextPosition get current {
+     return _currentTextPosition;
+@@ -1568,18 +1653,18 @@ class QuillVerticalCaretMovementRun implements Iterator<TextPosition> {
+ 
+   @override
+   bool moveNext() {
+-    _currentTextPosition = _editor.getTextPositionBelow(_currentTextPosition);
++    _step(_editor.getTextPositionBelow);
+     return true;
+   }
+ 
+   bool movePrevious() {
+-    _currentTextPosition = _editor.getTextPositionAbove(_currentTextPosition);
++    _step(_editor.getTextPositionAbove);
+     return true;
+   }
+ 
+   void moveVertical(double verticalOffset) {
+-    _currentTextPosition = _editor.getTextPositionMoveVertical(
+-        _currentTextPosition, verticalOffset);
++    _step((position) =>
++        _editor.getTextPositionMoveVertical(position, verticalOffset));
+   }
+ }
+ 
+@@ -1690,14 +1775,12 @@ class RenderEditableContainerBox extends RenderBox
        return lastChild!;
      }
  
@@ -332,7 +798,7 @@ index f1b23db..6c3bf3f 100644
        child = childAfter(child);
      }
  
-@@ -1726,8 +1751,17 @@ class RenderEditableContainerBox extends RenderBox
+@@ -1726,8 +1809,17 @@ class RenderEditableContainerBox extends RenderBox
      final innerConstraints =
          BoxConstraints.tightFor(width: constraints.maxWidth)
              .deflate(_resolvedPadding!);
@@ -413,6 +879,377 @@ index f7f9df7..3a7c9c5 100644
    /// Configures the dialog theme.
    final QuillDialogTheme? dialogTheme;
  
+diff --git a/lib/src/editor/raw_editor/keyboard_shortcuts/default_single_activator_intents.dart b/lib/src/editor/raw_editor/keyboard_shortcuts/default_single_activator_intents.dart
+index 3d0aeb4..b60ef50 100644
+--- a/lib/src/editor/raw_editor/keyboard_shortcuts/default_single_activator_intents.dart
++++ b/lib/src/editor/raw_editor/keyboard_shortcuts/default_single_activator_intents.dart
+@@ -9,6 +9,12 @@ import 'editor_keyboard_shortcut_actions.dart';
+ final _isDesktopMacOS = isMacOS;
+ 
+ @internal
++// FOLIO PATCH: only the keys whose result a document can keep. Taken out:
++// inline code, code block, quote, check list and headings 4 to 6, none of
++// which is written to a UDF (Ctrl+Shift+C, a copy to anyone who also uses a
++// terminal, turned the paragraph into a check list); Ctrl+G, which is a
++// picture's key here and "find next" elsewhere; Ctrl+Up and Ctrl+Down, which
++// go a paragraph as in Word.
+ Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
+   return {
+     const SingleActivator(
+@@ -47,23 +53,6 @@ Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
+       meta: _isDesktopMacOS,
+       shift: true,
+     ): const ToggleTextStyleIntent(Attribute.strikeThrough),
+-    SingleActivator(
+-      LogicalKeyboardKey.backquote,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-    ): const ToggleTextStyleIntent(Attribute.inlineCode),
+-    SingleActivator(
+-      LogicalKeyboardKey.tilde,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-      shift: true,
+-    ): const ToggleTextStyleIntent(Attribute.codeBlock),
+-    SingleActivator(
+-      LogicalKeyboardKey.keyB,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-      shift: true,
+-    ): const ToggleTextStyleIntent(Attribute.blockQuote),
+     SingleActivator(
+       LogicalKeyboardKey.keyK,
+       control: !_isDesktopMacOS,
+@@ -83,12 +72,6 @@ Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
+       meta: _isDesktopMacOS,
+       shift: true,
+     ): const ToggleTextStyleIntent(Attribute.ol),
+-    SingleActivator(
+-      LogicalKeyboardKey.keyC,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-      shift: true,
+-    ): const QuillEditorApplyCheckListIntent(),
+ 
+     // Indents
+     SingleActivator(
+@@ -119,50 +102,27 @@ Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
+       control: !_isDesktopMacOS,
+       meta: _isDesktopMacOS,
+     ): const QuillEditorApplyHeaderIntent(Attribute.h3),
+-    SingleActivator(
+-      LogicalKeyboardKey.digit4,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-    ): const QuillEditorApplyHeaderIntent(Attribute.h4),
+-    SingleActivator(
+-      LogicalKeyboardKey.digit5,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-    ): const QuillEditorApplyHeaderIntent(Attribute.h5),
+-    SingleActivator(
+-      LogicalKeyboardKey.digit6,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-    ): const QuillEditorApplyHeaderIntent(Attribute.h6),
+     SingleActivator(
+       LogicalKeyboardKey.digit0,
+       control: !_isDesktopMacOS,
+       meta: _isDesktopMacOS,
+     ): const QuillEditorApplyHeaderIntent(Attribute.header),
+ 
+-    SingleActivator(
+-      LogicalKeyboardKey.keyG,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-    ): const QuillEditorInsertEmbedIntent(Attribute.image),
+-
+     SingleActivator(
+       LogicalKeyboardKey.keyF,
+       control: !_isDesktopMacOS,
+       meta: _isDesktopMacOS,
+     ): const OpenSearchIntent(),
+ 
+-    //  Arrow key scrolling
+-    SingleActivator(
+-      LogicalKeyboardKey.arrowUp,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-    ): const ScrollIntent(direction: AxisDirection.up),
+-    SingleActivator(
+-      LogicalKeyboardKey.arrowDown,
+-      control: !_isDesktopMacOS,
+-      meta: _isDesktopMacOS,
+-    ): const ScrollIntent(direction: AxisDirection.down),
++    // By paragraphs. Flutter binds these with Shift only; macOS has its own.
++    if (!_isDesktopMacOS) ...{
++      const SingleActivator(LogicalKeyboardKey.arrowUp, control: true):
++          const ExtendSelectionToNextParagraphBoundaryIntent(
++              forward: false, collapseSelection: true),
++      const SingleActivator(LogicalKeyboardKey.arrowDown, control: true):
++          const ExtendSelectionToNextParagraphBoundaryIntent(
++              forward: true, collapseSelection: true),
++    },
+     SingleActivator(
+       LogicalKeyboardKey.pageUp,
+       control: !_isDesktopMacOS,
+diff --git a/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions.dart b/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions.dart
+index c0b9b14..806565f 100644
+--- a/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions.dart
++++ b/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions.dart
+@@ -77,13 +77,31 @@ class QuillEditorDeleteTextAction<T extends DirectionalTextEditingIntent>
+       );
+     }
+ 
++    // FOLIO PATCH: Backspace at the start of a list item takes it out of the
++    // list, as in Word. It was drawn up onto the item before it.
++    if (!intent.forward && selection.isCollapsed) {
++      final line = state.controller.document.queryChild(selection.start);
++      final style = state.controller.document.collectStyle(selection.start, 0);
++      if (line.offset == 0 && style.containsKey(Attribute.list.key)) {
++        state.controller
++            .formatSelection(Attribute.clone(Attribute.list, null));
++        if (style.containsKey(Attribute.indent.key)) {
++          state.controller
++              .formatSelection(Attribute.clone(Attribute.indentL1, null));
++        }
++        return null;
++      }
++    }
++
+     /// Backspace event needs to 'remember' the style of the deleted text.
+     /// Example: enter styled text, backspace to erase and reenter - expects to use the same style and not reset to default.
+     /// Also must handle situations where text is selected and deleted by backspace.
+     /// Note: This implementation is the same as that used by word processors.
+     /// Backspace events are handled differently from selection replacement or using the delete key.
++    // FOLIO PATCH: a selection taken away with Delete too. With the whole
++    // document selected, what was typed next lost its font and size.
+     Style? postStyle;
+-    if (!intent.forward) {
++    if (!intent.forward || !selection.isCollapsed) {
+       final start = selection.start + (selection.isCollapsed ? 0 : 1);
+       var target = state.controller.document.collectStyle(start, 0);
+       if (start > 0) {
+@@ -109,7 +127,12 @@ class QuillEditorDeleteTextAction<T extends DirectionalTextEditingIntent>
+           }
+         }
+       }
+-      postStyle = target;
++      // Only what letters carry: a line's own attributes were written onto
++      // the letter typed next.
++      postStyle = Style.attr({
++        for (final a in target.attributes.values)
++          if (a.isInline) a.key: a,
++      });
+     }
+     //
+     final result = execute();
+@@ -375,8 +398,8 @@ class QuillEditorUpdateTextSelectionToAdjacentLineAction<
+     }
+     _runSelection = state.textEditingValue.selection;
+     final currentSelection = state.controller.selection;
++    // FOLIO PATCH: a selection growing keeps its column too.
+     final continueCurrentRun = currentSelection.isValid &&
+-        currentSelection.isCollapsed &&
+         currentSelection.baseOffset == runSelection.baseOffset &&
+         currentSelection.extentOffset == runSelection.extentOffset;
+     if (!continueCurrentRun) {
+@@ -742,6 +765,50 @@ class NavigateToDocumentBoundaryAction
+   }
+ }
+ 
++/// What scrolls the editor up and down: its own view, or, for one that does
++/// not scroll itself, the view it is in (Folio). Page Up and Page Down asked
++/// the editor's own, which was not there, and did nothing but throw.
++ScrollPosition? _verticalScroll(QuillRawEditorState state) =>
++    state.scrollController.hasClients
++        ? state.scrollController.position
++        : Scrollable.maybeOf(state.context, axis: Axis.vertical)?.position;
++
++/// Goes to the start of the paragraph, or of the next one (Folio): Ctrl+Up
++/// and Ctrl+Down, which only scrolled, and with Shift selects up to there.
++class QuillEditorParagraphAction
++    extends ContextAction<ExtendSelectionToNextParagraphBoundaryIntent> {
++  QuillEditorParagraphAction(this.state);
++
++  final QuillRawEditorState state;
++
++  @override
++  void invoke(ExtendSelectionToNextParagraphBoundaryIntent intent,
++      [BuildContext? context]) {
++    final value = state.textEditingValue;
++    final text = value.text, at = value.selection.extentOffset;
++    final int to;
++    if (intent.forward) {
++      final end = text.indexOf('\n', at);
++      to = end < 0 || end + 1 >= text.length ? text.length - 1 : end + 1;
++    } else {
++      to = at < 2 ? 0 : text.lastIndexOf('\n', at - 2) + 1;
++    }
++    Actions.invoke(
++      context!,
++      UpdateSelectionIntent(
++        value,
++        intent.collapseSelection
++            ? TextSelection.collapsed(offset: to)
++            : value.selection.copyWith(extentOffset: to),
++        SelectionChangedCause.keyboard,
++      ),
++    );
++  }
++
++  @override
++  bool get isActionEnabled => state.textEditingValue.selection.isValid;
++}
++
+ /// An [Action] that scrolls the Quill editor scroll bar by the amount configured
+ /// in the [ScrollIntent] given to it.
+ ///
+@@ -755,13 +822,14 @@ class QuillEditorScrollAction extends ContextAction<ScrollIntent> {
+ 
+   @override
+   void invoke(ScrollIntent intent, [BuildContext? context]) {
+-    final sc = state.scrollController;
++    final position = _verticalScroll(state);
++    if (position == null) return;
+     final increment = switch (intent.type) {
+       ScrollIncrementType.line => 50.0,
+-      ScrollIncrementType.page => 0.8 * sc.position.viewportDimension,
++      ScrollIncrementType.page => 0.8 * position.viewportDimension,
+     };
+-    sc.position.moveTo(
+-      sc.position.pixels +
++    position.moveTo(
++      position.pixels +
+           (intent.direction == AxisDirection.down ? increment : -increment),
+       duration: const Duration(milliseconds: 100),
+       curve: Curves.easeInOut,
+@@ -790,8 +858,8 @@ class QuillEditorUpdateTextSelectionToAdjacentPageAction<
+     }
+     _runSelection = state.textEditingValue.selection;
+     final currentSelection = state.controller.selection;
++    // FOLIO PATCH: a selection growing keeps its column too.
+     final continueCurrentRun = currentSelection.isValid &&
+-        currentSelection.isCollapsed &&
+         currentSelection.baseOffset == runSelection.baseOffset &&
+         currentSelection.extentOffset == runSelection.extentOffset;
+     if (!continueCurrentRun) {
+@@ -811,12 +879,25 @@ class QuillEditorUpdateTextSelectionToAdjacentPageAction<
+       return;
+     }
+ 
+-    final currentRun = state.renderEditor
+-        .startVerticalCaretMovement(state.renderEditor.selection.extent);
++    final currentRun = _verticalMovementRun ??
++        state.renderEditor
++            .startVerticalCaretMovement(state.renderEditor.selection.extent);
+ 
+-    final pageOffset = 0.8 * state.scrollController.position.viewportDimension;
++    final scroll = _verticalScroll(state);
++    if (scroll == null) return;
++    final pageOffset = 0.8 * scroll.viewportDimension;
++    final editor = state.renderEditor;
++    double height(TextPosition p) =>
++        editor.localToGlobal(editor.getLocalRectForCaret(p).topLeft).dy;
++    final from = height(currentRun.current);
+     currentRun.moveVertical(intent.forward ? pageOffset : -pageOffset);
+     final newExtent = currentRun.current;
++    // FOLIO PATCH: the page goes with the caret, which stays where it was
++    // on the screen, rather than only until the caret is in sight.
++    if (!state.scrollController.hasClients) {
++      scroll.jumpTo((scroll.pixels + height(newExtent) - from)
++          .clamp(scroll.minScrollExtent, scroll.maxScrollExtent));
++    }
+     final newSelection = collapseSelection
+         ? TextSelection.fromPosition(newExtent)
+         : value.selection.extendTo(newExtent);
+diff --git a/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions_manager.dart b/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions_manager.dart
+index bb03c29..6fac887 100644
+--- a/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions_manager.dart
++++ b/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcut_actions_manager.dart
+@@ -107,7 +107,7 @@ class EditorKeyboardShortcutsActionsManager {
+       QuillEditorUpdateTextSelectionToAdjacentLineAction<
+           ExtendSelectionVerticallyToAdjacentLineIntent>(rawEditorState);
+ 
+-  late final _adjacentPageAction =
++  late final adjacentPageAction =
+       QuillEditorUpdateTextSelectionToAdjacentPageAction<
+           ExtendSelectionVerticallyToAdjacentPageIntent>(rawEditorState);
+ 
+@@ -196,8 +196,10 @@ class EditorKeyboardShortcutsActionsManager {
+         NavigateToDocumentBoundaryAction(rawEditorState),
+ 
+     //  Paging and scrolling
+-    ExtendSelectionVerticallyToAdjacentPageIntent: _adjacentPageAction,
++    ExtendSelectionVerticallyToAdjacentPageIntent: adjacentPageAction,
+     ScrollIntent: QuillEditorScrollAction(rawEditorState),
++    ExtendSelectionToNextParagraphBoundaryIntent:
++        QuillEditorParagraphAction(rawEditorState),
+   };
+ 
+   Map<Type, Action<Intent>> get actions => _actions;
+diff --git a/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcuts.dart b/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcuts.dart
+index a21b612..ecbf116 100644
+--- a/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcuts.dart
++++ b/lib/src/editor/raw_editor/keyboard_shortcuts/editor_keyboard_shortcuts.dart
+@@ -109,7 +109,8 @@ class EditorKeyboardShortcuts extends StatelessWidget {
+       }
+     }
+ 
+-    if (event is! KeyDownEvent) {
++    // FOLIO PATCH: a Tab held down goes on, as any key does.
++    if (event is! KeyDownEvent && !(isTab && event is KeyRepeatEvent)) {
+       return KeyEventResult.ignored;
+     }
+     // Handle indenting blocks when pressing the tab key.
+@@ -187,18 +188,38 @@ class EditorKeyboardShortcuts extends StatelessWidget {
+       return KeyEventResult.handled;
+     }
+ 
+-    if (controller.selection.baseOffset != controller.selection.extentOffset) {
+-      if (child.node == null || child.node!.parent == null) {
+-        return KeyEventResult.handled;
+-      }
+-      final parentBlock = child.node!.parent!;
+-      if (parentBlock.style.containsKey(Attribute.ol.key) ||
+-          parentBlock.style.containsKey(Attribute.ul.key) ||
+-          parentBlock.style.containsKey(Attribute.checked.key)) {
+-        controller.indentSelection(!HardwareKeyboard.instance.isShiftPressed);
++    // FOLIO PATCH: Tab as in Word. Over whole paragraphs, or part of more
++    // than one, it indents them; over part of one it takes its place; and
++    // Shift+Tab takes an indent back. With a selection Tab did nothing
++    // outside a list, and Shift+Tab wrote a tab.
++    final shift = HardwareKeyboard.instance.isShiftPressed;
++    final selection = controller.selection;
++    if (!selection.isCollapsed) {
++      if (readOnly) return KeyEventResult.handled;
++      final line = controller.document.queryChild(selection.start);
++      final length = line.node?.length ?? 0;
++      final whole = line.offset == 0 &&
++          selection.end - selection.start >= length - 1;
++      final within = line.offset + selection.end - selection.start < length;
++      final listed = controller.document
++          .collectStyle(selection.start, 0)
++          .containsKey(Attribute.list.key);
++      if (shift || whole || !within || listed) {
++        controller.indentSelection(!shift);
++      } else {
++        controller.replaceText(
++          selection.start,
++          selection.end - selection.start,
++          '\t',
++          TextSelection.collapsed(offset: selection.start + 1),
++        );
+       }
+       return KeyEventResult.handled;
+     }
++    if (shift) {
++      if (!readOnly) controller.indentSelection(false);
++      return KeyEventResult.handled;
++    }
+ 
+     if (child.node == null) {
+       return insertTabCharacter();
 diff --git a/lib/src/editor/raw_editor/raw_editor.dart b/lib/src/editor/raw_editor/raw_editor.dart
 index edfaecf..347eca3 100644
 --- a/lib/src/editor/raw_editor/raw_editor.dart
@@ -473,7 +1310,7 @@ index d795362..325cb8d 100644
    }
  }
 diff --git a/lib/src/editor/raw_editor/raw_editor_state.dart b/lib/src/editor/raw_editor/raw_editor_state.dart
-index 98905c2..6716742 100644
+index 98905c2..dedf638 100644
 --- a/lib/src/editor/raw_editor/raw_editor_state.dart
 +++ b/lib/src/editor/raw_editor/raw_editor_state.dart
 @@ -4,7 +4,8 @@ import 'dart:math' as math;
@@ -737,7 +1574,28 @@ index 98905c2..6716742 100644
    }
  
    HorizontalSpacing _getHorizontalSpacingForLine(
-@@ -1136,6 +1258,34 @@ class QuillRawEditorState extends EditorState
+@@ -917,8 +1039,9 @@ class QuillRawEditorState extends EditorState
+     _cursorCont.style = widget.config.cursorStyle;
+ 
+     if (controller != oldWidget.controller) {
+-      oldWidget.controller.removeListener(_didChangeTextEditingValue);
+-      controller.addListener(_didChangeTextEditingValue);
++      oldWidget.controller
++          .removeListener(_didChangeTextEditingValueListener);
++      controller.addListener(_didChangeTextEditingValueListener);
+       updateRemoteValueIfNeeded();
+     }
+ 
+@@ -1024,6 +1147,8 @@ class QuillRawEditorState extends EditorState
+ 
+     _shortcutActionsManager.adjacentLineAction
+         .stopCurrentVerticalRunIfSelectionChanges();
++    _shortcutActionsManager.adjacentPageAction
++        .stopCurrentVerticalRunIfSelectionChanges();
+   }
+ 
+   void _onChangeTextEditingValue([bool ignoreCaret = false]) {
+@@ -1136,6 +1261,34 @@ class QuillRawEditorState extends EditorState
  
      _showCaretOnScreenScheduled = true;
      SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -772,7 +1630,7 @@ index 98905c2..6716742 100644
        if (widget.config.scrollable || _scrollController.hasClients) {
          _showCaretOnScreenScheduled = false;
  
-@@ -1231,6 +1381,10 @@ class QuillRawEditorState extends EditorState
+@@ -1231,6 +1384,10 @@ class QuillRawEditorState extends EditorState
        return false;
      }
  
@@ -783,8 +1641,23 @@ index 98905c2..6716742 100644
      _selectionOverlay!.update(textEditingValue);
      _selectionOverlay!.showToolbar();
      return true;
+diff --git a/lib/src/editor/raw_editor/raw_editor_text_boundaries.dart b/lib/src/editor/raw_editor/raw_editor_text_boundaries.dart
+index f15fd8e..bda3b1c 100644
+--- a/lib/src/editor/raw_editor/raw_editor_text_boundaries.dart
++++ b/lib/src/editor/raw_editor/raw_editor_text_boundaries.dart
+@@ -141,6 +141,10 @@ class QuillEditorWordBoundary extends QuillEditorTextBoundary {
+ 
+   @override
+   TextPosition getTrailingTextBoundaryAt(TextPosition position) {
++    // FOLIO PATCH: past the last letter there is no word. Asked there, the
++    // layout answered with one before, and Ctrl+Right at the end of a
++    // document went back into it.
++    if (position.offset >= textEditingValue.text.length) return position;
+     return TextPosition(
+       offset: textLayout.getWordBoundary(position).end,
+       // Word boundary seems to always report downstream on many platforms.
 diff --git a/lib/src/editor/widgets/delegate.dart b/lib/src/editor/widgets/delegate.dart
-index 20216df..ac6d426 100644
+index 20216df..fd159fb 100644
 --- a/lib/src/editor/widgets/delegate.dart
 +++ b/lib/src/editor/widgets/delegate.dart
 @@ -200,6 +200,8 @@ class EditorTextSelectionGestureDetectorBuilder {
@@ -796,10 +1669,33 @@ index 20216df..ac6d426 100644
      SchedulerBinding.instance.addPostFrameCallback((_) {
        // added to show toolbar by right click
        if (checkSelectionToolbarShouldShow(isAdditionalAction: true)) {
-@@ -312,6 +314,14 @@ class EditorTextSelectionGestureDetectorBuilder {
+@@ -302,6 +304,15 @@ class EditorTextSelectionGestureDetectorBuilder {
+     }
+   }
+ 
++  /// FOLIO PATCH: a third click of the mouse selects the paragraph; it put
++  /// the caret down and lost the word the second had selected.
++  @protected
++  void onTripleTapDown(TapDownDetails details) {
++    if (delegate.selectionEnabled) {
++      renderEditor!.selectParagraph(SelectionChangedCause.tap);
++    }
++  }
++
+   /// Handler for [EditorTextSelectionGestureDetector.onDragSelectionStart].
+   ///
+   /// By default, it selects a text position specified in [details].
+@@ -311,8 +322,20 @@ class EditorTextSelectionGestureDetectorBuilder {
+   ///  * [EditorTextSelectionGestureDetector.onDragSelectionStart],
    ///  which triggers this callback.
    @protected
-   void onDragSelectionStart(DragStartDetails details) {
+-  void onDragSelectionStart(DragStartDetails details) {
+-    renderEditor!.handleDragStart(details);
++  void onDragSelectionStart(DragStartDetails details, [int clicks = 1]) {
++    // FOLIO PATCH: a quick drag begins before its press counts as a tap, the
++    // only place this was noted: the first one in a document was not known
++    // to be the mouse's, and opened the menu over the text just selected.
++    kind = details.kind ?? kind;
 +    // FOLIO PATCH: selecting with the mouse takes the keyboard, as it does in
 +    // Flutter's own text fields. Only a tap asked for it before, so text
 +    // dragged over in an editor that had lost the focus was highlighted but
@@ -808,10 +1704,19 @@ index 20216df..ac6d426 100644
 +    if (state != null && !state.widget.config.focusNode.hasFocus) {
 +      state.requestKeyboard();
 +    }
-     renderEditor!.handleDragStart(details);
++    renderEditor!.handleDragStart(details, clicks: clicks);
    }
  
-diff --git b/lib/src/editor/widgets/page_geometry.dart b/lib/src/editor/widgets/page_geometry.dart
+   /// Handler for [EditorTextSelectionGestureDetector.onDragSelectionUpdate].
+@@ -376,6 +399,7 @@ class EditorTextSelectionGestureDetectorBuilder {
+       onSingleLongTapMoveUpdate: onSingleLongTapMoveUpdate,
+       onSingleLongTapEnd: onSingleLongTapEnd,
+       onDoubleTapDown: onDoubleTapDown,
++      onTripleTapDown: onTripleTapDown,
+       onSecondarySingleTapUp: onSecondarySingleTapUp,
+       onDragSelectionStart: onDragSelectionStart,
+       onDragSelectionUpdate: onDragSelectionUpdate,
+diff --git a/lib/src/editor/widgets/page_geometry.dart b/lib/src/editor/widgets/page_geometry.dart
 new file mode 100644
 index 0000000..fb87d4b
 --- /dev/null
@@ -1301,7 +2206,7 @@ index 9504a11..9d96818 100644
    @override
    void dispose() {
      super.dispose();
-diff --git b/lib/src/editor/widgets/text/hanging_indent.dart b/lib/src/editor/widgets/text/hanging_indent.dart
+diff --git a/lib/src/editor/widgets/text/hanging_indent.dart b/lib/src/editor/widgets/text/hanging_indent.dart
 new file mode 100644
 index 0000000..c8b0f54
 --- /dev/null
@@ -1988,7 +2893,7 @@ index 47b5e01..1e9553d 100644
      // Of the alignment buttons
      // final textAlign = line.style.attributes[Attribute.align.key]?.value != null
 diff --git a/lib/src/editor/widgets/text/text_line.dart b/lib/src/editor/widgets/text/text_line.dart
-index ee09dcc..ffe9120 100644
+index ee09dcc..787d5e2 100644
 --- a/lib/src/editor/widgets/text/text_line.dart
 +++ b/lib/src/editor/widgets/text/text_line.dart
 @@ -18,7 +18,9 @@ import '../../../document/nodes/leaf.dart' as leaf;
@@ -2769,16 +3674,45 @@ index ee09dcc..ffe9120 100644
    }
  
    @override
-@@ -1071,7 +1247,7 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1071,37 +1247,71 @@ class RenderEditableTextLine extends RenderEditableBox {
      bool checkLimit(double offset) => offset < 4.0 ? false : offset > limit();
  
      /// Move up by fraction of the default font height, larger font sizes need larger offset, embed images need larger offset
 -    for (var offset = 0.5;; offset += offset < 4 ? 0.25 : 1.0) {
 +    for (var offset = 0.5; ; offset += offset < 4 ? 0.25 : 1.0) {
        final pos = _getPosition(position, -offset);
-       if (pos?.offset != position.offset || checkLimit(offset)) {
-         return pos;
-@@ -1087,21 +1263,38 @@ class RenderEditableTextLine extends RenderEditableBox {
+-      if (pos?.offset != position.offset || checkLimit(offset)) {
+-        return pos;
+-      }
++      // FOLIO PATCH: only a position on a row above.
++      if (pos == null || _rowsApart(pos, position)) return pos;
++      if (checkLimit(offset)) return null;
+     }
+   }
+ 
+   @override
+   TextPosition? getPositionBelow(TextPosition position) {
+-    return _getPosition(position, 1.5);
++    // FOLIO PATCH: only a position on a row below, looked for further down
++    // until there is one. A step of a row and a half from a small letter in
++    // a tall row, or from the line a table is on, ended where it began, and
++    // the caret never got past a table.
++    for (var offset = 1.5;; offset += 1) {
++      final pos = _getPosition(position, offset);
++      if (pos == null || _rowsApart(position, pos)) return pos;
++    }
+   }
+ 
++  /// Whether [below] is on a row under [above]'s. Letters of two sizes on
++  /// one row do not stand equally low, which is not another row.
++  bool _rowsApart(TextPosition above, TextPosition below) =>
++      _rowOf(below) - _rowOf(above) > .4 * preferredLineHeight(above);
++
++  /// How far down the line the foot of the letters at [position] is.
++  double _rowOf(TextPosition position) =>
++      getOffsetForCaret(position).dy +
++      (_body!.getFullHeightForCaret(position) ?? 0);
++
    @override
    bool get isRepaintBoundary => true;
  
@@ -2825,7 +3759,7 @@ index ee09dcc..ffe9120 100644
    }
  
    @override
-@@ -1175,8 +1368,9 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1175,8 +1385,9 @@ class RenderEditableTextLine extends RenderEditableBox {
      for (final child in _children) {
        child.detach();
      }
@@ -2837,7 +3771,7 @@ index ee09dcc..ffe9120 100644
      if (_attachedToCursorController) {
        cursorCont.removeListener(markNeedsLayout);
        cursorCont.color.removeListener(safeMarkNeedsPaint);
-@@ -1222,8 +1416,8 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1222,8 +1433,8 @@ class RenderEditableTextLine extends RenderEditableBox {
      final bodyWidth = _body == null
          ? 0
          : _body!
@@ -2848,7 +3782,7 @@ index ee09dcc..ffe9120 100644
      return horizontalPadding + leadingWidth + bodyWidth;
    }
  
-@@ -1238,8 +1432,8 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1238,8 +1449,8 @@ class RenderEditableTextLine extends RenderEditableBox {
      final bodyWidth = _body == null
          ? 0
          : _body!
@@ -2859,7 +3793,7 @@ index ee09dcc..ffe9120 100644
      return horizontalPadding + leadingWidth + bodyWidth;
    }
  
-@@ -1249,8 +1443,9 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1249,8 +1460,9 @@ class RenderEditableTextLine extends RenderEditableBox {
      final horizontalPadding = _resolvedPadding!.left + _resolvedPadding!.right;
      final verticalPadding = _resolvedPadding!.top + _resolvedPadding!.bottom;
      if (_body != null) {
@@ -2871,7 +3805,7 @@ index ee09dcc..ffe9120 100644
            verticalPadding;
      }
      return verticalPadding;
-@@ -1262,8 +1457,9 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1262,8 +1474,9 @@ class RenderEditableTextLine extends RenderEditableBox {
      final horizontalPadding = _resolvedPadding!.left + _resolvedPadding!.right;
      final verticalPadding = _resolvedPadding!.top + _resolvedPadding!.bottom;
      if (_body != null) {
@@ -2883,7 +3817,7 @@ index ee09dcc..ffe9120 100644
            verticalPadding;
      }
      return verticalPadding;
-@@ -1276,6 +1472,77 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1276,6 +1489,77 @@ class RenderEditableTextLine extends RenderEditableBox {
          _resolvedPadding!.top;
    }
  
@@ -2961,7 +3895,7 @@ index ee09dcc..ffe9120 100644
    @override
    void performLayout() {
      final constraints = this.constraints;
-@@ -1285,10 +1552,12 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1285,10 +1569,12 @@ class RenderEditableTextLine extends RenderEditableBox {
      assert(_resolvedPadding != null);
  
      if (_body == null && _leading == null) {
@@ -2978,7 +3912,7 @@ index ee09dcc..ffe9120 100644
        return;
      }
      final innerConstraints = constraints.deflate(_resolvedPadding!);
-@@ -1297,37 +1566,59 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1297,37 +1583,59 @@ class RenderEditableTextLine extends RenderEditableBox {
          ? _resolvedPadding!.left
          : _resolvedPadding!.right;
  
@@ -3058,7 +3992,7 @@ index ee09dcc..ffe9120 100644
  
    @override
    void paint(PaintingContext context, Offset offset) {
-@@ -1341,10 +1632,7 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1341,10 +1649,7 @@ class RenderEditableTextLine extends RenderEditableBox {
          final effectiveOffset = offset + parentData.offset;
          context.paintChild(
            _leading!,
@@ -3070,7 +4004,7 @@ index ee09dcc..ffe9120 100644
          );
        }
      }
-@@ -1352,10 +1640,10 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1352,10 +1657,10 @@ class RenderEditableTextLine extends RenderEditableBox {
      if (boxDecoration != null) {
        final paintRect = offset & size;
        boxDecoration.createBoxPainter().paint(
@@ -3085,7 +4019,7 @@ index ee09dcc..ffe9120 100644
      }
  
      if (_body != null) {
-@@ -1419,9 +1707,7 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1419,9 +1724,7 @@ class RenderEditableTextLine extends RenderEditableBox {
            line.documentOffset <= textSelection.end &&
            textSelection.start <= line.documentOffset + line.length - 1) {
          final local = localSelection(line, textSelection, false);
@@ -3096,7 +4030,7 @@ index ee09dcc..ffe9120 100644
  
          // Paint a small rect at the start of empty lines that
          // are contained by the selection.
-@@ -1429,18 +1715,10 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1429,18 +1732,10 @@ class RenderEditableTextLine extends RenderEditableBox {
              textSelection.baseOffset <= line.offset &&
              textSelection.extentOffset > line.offset) {
            final lineHeight = preferredLineHeight(
@@ -3117,7 +4051,7 @@ index ee09dcc..ffe9120 100644
            );
          }
  
-@@ -1458,10 +1736,14 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1458,10 +1753,14 @@ class RenderEditableTextLine extends RenderEditableBox {
    }
  
    void _paintCursor(
@@ -3134,7 +4068,7 @@ index ee09dcc..ffe9120 100644
                  line.documentOffset,
              affinity: cursorCont.floatingCursorTextPosition.value!.affinity,
            )
-@@ -1519,8 +1801,10 @@ class RenderEditableTextLine extends RenderEditableBox {
+@@ -1519,8 +1818,10 @@ class RenderEditableTextLine extends RenderEditableBox {
  
    @override
    TextPosition globalToLocalPosition(TextPosition position) {
@@ -3147,7 +4081,7 @@ index ee09dcc..ffe9120 100644
      return TextPosition(
        offset: position.offset - container.documentOffset,
        affinity: position.affinity,
-@@ -1597,7 +1881,10 @@ class _TextLineElement extends RenderObjectElement {
+@@ -1597,7 +1898,10 @@ class _TextLineElement extends RenderObjectElement {
  
    @override
    void moveRenderObjectChild(
@@ -3159,6 +4093,172 @@ index ee09dcc..ffe9120 100644
      throw UnimplementedError();
    }
  
+diff --git a/lib/src/editor/widgets/text/text_selection.dart b/lib/src/editor/widgets/text/text_selection.dart
+index 75517e4..a41bfd6 100644
+--- a/lib/src/editor/widgets/text/text_selection.dart
++++ b/lib/src/editor/widgets/text/text_selection.dart
+@@ -673,6 +673,7 @@ class EditorTextSelectionGestureDetector extends StatefulWidget {
+     this.onSingleLongTapMoveUpdate,
+     this.onSingleLongTapEnd,
+     this.onDoubleTapDown,
++    this.onTripleTapDown,
+     this.onDragSelectionStart,
+     this.onDragSelectionUpdate,
+     this.onDragSelectionEnd,
+@@ -734,8 +735,15 @@ class EditorTextSelectionGestureDetector extends StatefulWidget {
+   /// time (within [kDoubleTapTimeout]) to a previous short tap.
+   final GestureTapDownCallback? onDoubleTapDown;
+ 
++  /// FOLIO PATCH: called for the third of three quick clicks of the mouse.
++  final GestureTapDownCallback? onTripleTapDown;
++
+   /// Called when a mouse starts dragging to select text.
+-  final GestureDragStartCallback? onDragSelectionStart;
++  ///
++  /// FOLIO PATCH: told how many clicks it began with: a drag after a double
++  /// click selects by words, after a triple one by paragraphs.
++  final void Function(DragStartDetails details, int clicks)?
++      onDragSelectionStart;
+ 
+   /// Called repeatedly as a mouse moves while dragging.
+   ///
+@@ -792,6 +800,8 @@ class _EditorTextSelectionGestureDetectorState
+   @override
+   void dispose() {
+     _doubleTapTimer?.cancel();
++    _thirdClickTimer?.cancel();
++    _heldTimer?.cancel();
+     _dragUpdateThrottleTimer?.cancel();
+     widget.dragOffsetNotifier?.removeListener(_dragOffsetListener);
+     super.dispose();
+@@ -822,6 +832,20 @@ class _EditorTextSelectionGestureDetectorState
+   // run before a long press success.
+   void _handleTapDown(TapDownDetails details) {
+     widget.onTapDown?.call(details);
++    _pressedAt = details.globalPosition;
++    _clicks = 1;
++    // One left over from a press that was given up.
++    _isDoubleTap = false;
++
++    if (_isThirdClick(details.globalPosition)) {
++      _forgetSecondClick();
++      if (details.kind == PointerDeviceKind.mouse) {
++        widget.onTripleTapDown?.call(details);
++        _isDoubleTap = true;
++        _clicks = 3;
++        return;
++      }
++    }
+ 
+     // This isn't detected as a double tap gesture in the gesture recognizer
+     // because it's 2 single taps, each of which may do different things
+@@ -837,9 +861,29 @@ class _EditorTextSelectionGestureDetectorState
+       _doubleTapTimer!.cancel();
+       _doubleTapTimeout();
+       _isDoubleTap = true;
++      _clicks = 2;
++      _secondClickAt = details.globalPosition;
++      _thirdClickTimer = Timer(kDoubleTapTimeout, _forgetSecondClick);
+     }
+   }
+ 
++  // FOLIO PATCH: where the second click of a double one was, while a third
++  // may follow; and how many clicks the button now held began with.
++  Offset? _secondClickAt;
++  Timer? _thirdClickTimer;
++  Offset? _pressedAt;
++  int _clicks = 1;
++
++  bool _isThirdClick(Offset at) =>
++      _secondClickAt != null &&
++      (at - _secondClickAt!).distance <= kDoubleTapSlop;
++
++  void _forgetSecondClick() {
++    _thirdClickTimer?.cancel();
++    _thirdClickTimer = null;
++    _secondClickAt = null;
++  }
++
+   void _handleTapUp(TapUpDetails details) {
+     if (!_isDoubleTap) {
+       widget.onSingleTapUp?.call(details);
+@@ -847,6 +891,7 @@ class _EditorTextSelectionGestureDetectorState
+       _doubleTapTimer = Timer(kDoubleTapTimeout, _doubleTapTimeout);
+     }
+     _isDoubleTap = false;
++    _clicks = 1;
+   }
+ 
+   void _handleTapCancel() {
+@@ -889,7 +934,17 @@ class _EditorTextSelectionGestureDetectorState
+     assert(_lastDragStartDetails == null);
+     _lastDragStartDetails = details;
+     widget.dragOffsetNotifier?.value = details.globalPosition;
+-    widget.onDragSelectionStart?.call(details);
++    // The mouse may move before the press was counted as a click.
++    final counted = _pressedAt != null &&
++        (_pressedAt! - details.globalPosition).distance <= kDoubleTapSlop;
++    final clicks = counted && _clicks > 1
++        ? _clicks
++        : _isThirdClick(details.globalPosition)
++            ? 3
++            : _isWithinDoubleTapTolerance(details.globalPosition)
++                ? 2
++                : 1;
++    widget.onDragSelectionStart?.call(details, clicks);
+   }
+ 
+   void _handleDragUpdate(DragUpdateDetails details) {
+@@ -916,9 +971,24 @@ class _EditorTextSelectionGestureDetectorState
+           _lastDragUpdateDetails!);
+     }
+     _dragUpdateThrottleTimer = null;
++    _held = _lastDragUpdateDetails;
++    _heldTimer ??= Timer.periodic(const Duration(milliseconds: 60), (_) {
++      if (_held case final held?) widget.onDragSelectionUpdate?.call(held);
++    });
+     _lastDragUpdateDetails = null;
+   }
+ 
++  // FOLIO PATCH: the mouse held still beyond the edge goes on selecting, as
++  // the page scrolls on under it. It waited for the mouse to move again.
++  DragUpdateDetails? _held;
++  Timer? _heldTimer;
++
++  void _letGo() {
++    _heldTimer?.cancel();
++    _heldTimer = null;
++    _held = null;
++  }
++
+   void _handleDragEnd(DragEndDetails details) {
+     assert(_lastDragStartDetails != null);
+     if (_dragUpdateThrottleTimer != null) {
+@@ -928,8 +998,14 @@ class _EditorTextSelectionGestureDetectorState
+       _handleDragUpdateThrottled();
+     }
+ 
++    _letGo();
+     widget.onDragSelectionEnd?.call(details);
+ 
++    // FOLIO PATCH: a drag that began with a double click ends it. Left
++    // standing, it swallowed the next click, which put no caret anywhere.
++    _isDoubleTap = false;
++    _clicks = 1;
++    _forgetSecondClick();
+     _dragUpdateThrottleTimer = null;
+     _lastDragStartDetails = null;
+     _lastDragUpdateDetails = null;
+@@ -1037,7 +1113,8 @@ class _EditorTextSelectionGestureDetectorState
+             ..dragStartBehavior = DragStartBehavior.down
+             ..onStart = _handleDragStart
+             ..onUpdate = _handleDragUpdate
+-            ..onEnd = _handleDragEnd;
++            ..onEnd = _handleDragEnd
++            ..onCancel = _letGo;
+         },
+       );
+     }
 diff --git a/lib/src/editor/widgets/text/utils/text_block_utils.dart b/lib/src/editor/widgets/text/utils/text_block_utils.dart
 index a9ede7a..354d138 100644
 --- a/lib/src/editor/widgets/text/utils/text_block_utils.dart
@@ -3241,3 +4341,235 @@ index a9ede7a..354d138 100644
  typedef TextSpanBuilder = InlineSpan Function(
    BuildContext context,
    Node node,
+diff --git a/lib/src/rules/delete.dart b/lib/src/rules/delete.dart
+index d0af099..7d2f966 100644
+--- a/lib/src/rules/delete.dart
++++ b/lib/src/rules/delete.dart
+@@ -4,6 +4,8 @@ import '../../quill_delta.dart';
+ import '../document/attribute.dart';
+ import '../document/document.dart';
+ import '../document/nodes/embeddable.dart';
++import '../document/nodes/leaf.dart';
++import '../document/nodes/line.dart';
+ import 'rule.dart';
+ 
+ /// A heuristic rule for delete operations.
+@@ -37,6 +39,44 @@ class EnsureLastLineBreakDeleteRule extends DeleteRule {
+   }
+ }
+ 
++/// Keeps a table or a picture on a line of its own when what stands before
++/// or after it is deleted (Folio): the text beside it is not drawn up onto
++/// its line, and an empty line taken away before it does not give it its
++/// attributes, a picture's size being one of them.
++@immutable
++class KeepEmbedLineRule extends DeleteRule {
++  const KeepEmbedLineRule();
++
++  @override
++  Delta? applyRule(Document document, int index,
++      {int? len, Object? data, Attribute? attribute}) {
++    final end = index + len!;
++    if (end >= document.length) return null;
++    final from = document.queryChild(index), to = document.queryChild(end);
++    final first = from.node, last = to.node;
++    if (first is! Line || last is! Line || identical(first, last)) return null;
++    final embed = Embed.kObjectReplacementCharacter;
++    // Up to the start of its line.
++    if (last.hasEmbed &&
++        to.offset == 0 &&
++        last.toPlainText().startsWith(embed)) {
++      return Delta()
++        ..retain(index)
++        ..delete(from.offset == 0 ? len : len - 1);
++    }
++    // From the end of its line.
++    if (first.hasEmbed &&
++        from.offset == first.length - 1 &&
++        first.toPlainText().startsWith(embed, from.offset - 1) &&
++        to.offset < last.length - 1) {
++      return Delta()
++        ..retain(index + 1)
++        ..delete(len - 1);
++    }
++    return null;
++  }
++}
++
+ /// Fallback rule for delete operations which simply deletes specified text
+ /// range without any special handling.
+ @immutable
+diff --git a/lib/src/rules/insert.dart b/lib/src/rules/insert.dart
+index 1245204..b5e5ca9 100644
+--- a/lib/src/rules/insert.dart
++++ b/lib/src/rules/insert.dart
+@@ -4,7 +4,10 @@ import '../../quill_delta.dart';
+ import '../common/extensions/uri_ext.dart';
+ import '../document/attribute.dart';
+ import '../document/document.dart';
++import '../document/nodes/block.dart';
+ import '../document/nodes/embeddable.dart';
++import '../document/nodes/leaf.dart';
++import '../document/nodes/line.dart';
+ import '../document/style.dart';
+ import 'rule.dart';
+ 
+@@ -186,6 +189,18 @@ class AutoExitBlockRule extends InsertRule {
+     if (cur.isPlain || blockStyle == null) {
+       return null;
+     }
++    // FOLIO PATCH: only a list, a quote or a code block is left this way.
++    // To Quill an alignment, an indent and a line spacing are blocks too:
++    // the second Enter after a justified paragraph made no line, it took
++    // the alignment away, and the third the indent.
++    final left = [
++      Attribute.list.key,
++      Attribute.codeBlock.key,
++      Attribute.blockQuote.key,
++    ].where((key) => cur.attributes?[key] != null).firstOrNull;
++    if (left == null) {
++      return null;
++    }
+     // We are not on an empty line, ignore.
+     if (!_isEmptyLine(prev, cur)) {
+       return null;
+@@ -217,10 +232,18 @@ class AutoExitBlockRule extends InsertRule {
+ 
+     // Here we now know that the line after `cur` is not in the same block
+     // therefore we can exit this block.
+-    final attributes = cur.attributes ?? <String, dynamic>{};
+-    final k =
+-        attributes.keys.firstWhere(Attribute.blockKeysExceptHeader.contains);
+-    attributes[k] = null;
++    // FOLIO PATCH: an item under another goes up a level, one at the first
++    // level ends the list, its indent with it. Quill took away whichever of
++    // the line's attributes came first, its alignment as a rule, and left
++    // the lawyer in the list.
++    final attributes = Map<String, dynamic>.of(cur.attributes!);
++    final level = attributes[Attribute.indent.key];
++    if (left == Attribute.list.key && level is int && level > 1) {
++      attributes[Attribute.indent.key] = level - 1;
++    } else {
++      attributes[left] = null;
++      if (level != null) attributes[Attribute.indent.key] = null;
++    }
+     // retain(1) should be '\n', set it with no attribute
+     return Delta()
+       ..retain(index + (len ?? 0))
+@@ -605,6 +628,14 @@ class PreserveInlineStylesRule extends InsertRule {
+         }
+       }
+     }
++    if (attributes.isEmpty) {
++      // FOLIO PATCH: nothing to take the look from right there (an empty
++      // line, a line that holds a table, a selection that began at a
++      // line's end): the font and the size of the nearest text, the text
++      // before it first. Written without them, it came out in the editor's
++      // own font in the middle of a document set in another.
++      attributes.addAll(_nearestFont(documentDelta, index));
++    }
+     if (attributes.isEmpty) {
+       return null;
+     }
+@@ -618,6 +649,81 @@ class PreserveInlineStylesRule extends InsertRule {
+   }
+ }
+ 
++Map<String, dynamic> _nearestFont(Delta delta, int index) {
++  Map<String, dynamic>? found;
++  var at = 0;
++  for (final op in delta.toList()) {
++    final data = op.data;
++    if (at >= index && found != null) break;
++    if (data is String && data.trim().isNotEmpty) {
++      final a = op.attributes;
++      final font = a?[Attribute.font.key], size = a?[Attribute.size.key];
++      found = {
++        if (font != null) Attribute.font.key: font,
++        if (size != null) Attribute.size.key: size,
++      };
++    }
++    at += op.length!;
++  }
++  return found ?? const {};
++}
++
++/// Text typed beside a table or a picture gets a line of its own (Folio).
++///
++/// Each stands on a line that is its own in every format saved. Text typed
++/// on that line was drawn beside it and, whichever side it was typed on,
++/// saved as the paragraph before it.
++@immutable
++class OwnLineForEmbedRule extends InsertRule {
++  const OwnLineForEmbedRule();
++
++  @override
++  Delta? applyRule(
++    Document document,
++    int index, {
++    int? len,
++    Object? data,
++    Attribute? attribute,
++  }) {
++    // Typed over a selection: the rule on deleting sees to the rest.
++    if (data is! String || (len ?? 0) > 0) return null;
++    final found = document.queryChild(index);
++    final line = found.node;
++    if (line is! Line || !line.hasEmbed) return null;
++    final text = line.toPlainText();
++    final at = found.offset;
++    final embed = Embed.kObjectReplacementCharacter;
++    final after = at > 0 && text.startsWith(embed, at - 1);
++    final before = text.startsWith(embed, at);
++    if (!after && !(before && at == 0)) return null;
++
++    final font = data.contains('\n')
++        ? const <String, dynamic>{}
++        : _nearestFont(document.toDelta(), index);
++    final look = font.isEmpty ? null : font;
++    if (!after) {
++      return Delta()
++        ..retain(index)
++        ..insert(data, look)
++        ..insert(data == '\n' ? '' : '\n');
++    }
++    // The end of its line stays with it, and what followed the caret there,
++    // the line's end as a rule, ends the new line, plain.
++    final block = line.parent;
++    final attributes =
++        (block is Block ? line.style.mergeAll(block.style) : line.style)
++            .toJson();
++    final delta = Delta()
++      ..retain(index)
++      ..insert('\n', attributes);
++    if (data != '\n') delta.insert(data, look);
++    final rest = text.length - at - 1;
++    return delta
++      ..retain(rest)
++      ..retain(1, attributes?.map((key, _) => MapEntry(key, null)));
++  }
++}
++
+ /// Fallback rule which simply inserts text as-is without any special handling.
+ @immutable
+ class CatchAllInsertRule extends InsertRule {
+diff --git a/lib/src/rules/rule.dart b/lib/src/rules/rule.dart
+index e1870db..4335c73 100644
+--- a/lib/src/rules/rule.dart
++++ b/lib/src/rules/rule.dart
+@@ -57,6 +57,7 @@ class Rules {
+     ResolveInlineFormatRule(),
+     ResolveImageFormatRule(),
+     InsertEmbedsRule(),
++    OwnLineForEmbedRule(),
+     AutoExitBlockRule(),
+     PreserveBlockStyleOnInsertRule(),
+     PreserveLineStyleOnSplitRule(),
+@@ -65,6 +66,7 @@ class Rules {
+     AutoFormatMultipleLinksRule(),
+     PreserveInlineStylesRule(),
+     CatchAllInsertRule(),
++    KeepEmbedLineRule(),
+     EnsureEmbedLineRule(),
+     PreserveLineStyleOnMergeRule(),
+     CatchAllDeleteRule(),

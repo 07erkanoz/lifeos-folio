@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_quill/quill_delta.dart';
 
@@ -1128,12 +1129,57 @@ class _EditorTableViewState extends State<EditorTableView> {
                   fontFamily: DocumentFonts.family(attribute.value as String?),
                 )
               : const TextStyle(),
+          // ignore: experimental_member_use
+          onKeyPressed: (event, _) => _cellKey(cell, event),
           scrollable: false,
           expands: false,
           padding: EdgeInsets.zero,
         ),
       ),
     );
+  }
+
+  /// Tab goes to the next cell and Shift+Tab to the one before, as in Word
+  /// and UYAP; from the last cell Tab adds a row. A tab in a cell's text is
+  /// Ctrl+Tab.
+  KeyEventResult? _cellKey(_Cell cell, KeyEvent event) {
+    if (event is KeyUpEvent || event.logicalKey != LogicalKeyboardKey.tab) {
+      return null;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isAltPressed || keys.isMetaPressed) return null;
+    final controller = cell.controller!;
+    if (keys.isControlPressed) {
+      final at = controller.selection;
+      controller.replaceText(
+        at.start,
+        at.end - at.start,
+        '\t',
+        TextSelection.collapsed(offset: at.start + 1),
+      );
+      return KeyEventResult.handled;
+    }
+    final cells = _editable.toList();
+    final to = cells.indexOf(cell) + (keys.isShiftPressed ? -1 : 1);
+    if (to < 0) return KeyEventResult.handled;
+    if (to < cells.length) {
+      final next = cells[to];
+      // What it holds is selected, to be typed over.
+      next.controller!.updateSelection(
+        TextSelection(
+          baseOffset: 0,
+          extentOffset: next.controller!.document.length - 1,
+        ),
+        ChangeSource.local,
+      );
+      next.focus!.requestFocus();
+    } else {
+      _addRow();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _cells.last.firstOrNull?.focus?.requestFocus();
+      });
+    }
+    return KeyEventResult.handled;
   }
 
   /// One shared set is enough: only one cell holds the cursor at a time, and

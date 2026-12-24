@@ -6,8 +6,9 @@ import '../../services/editor/suggestions/suggestion_engine.dart';
 ///
 /// Unlike an [OverlayCard] it lays nothing over the page and never takes
 /// the keyboard: the reader keeps typing into the document, Tab takes the
-/// marked line, the arrows move the mark, Esc closes it. The editor owns it
-/// and decides when it shows.
+/// marked line, the arrows move the mark, Esc closes it. Enter opens a line
+/// in the document unless the arrows were used. The editor owns it and
+/// decides when it shows.
 class SuggestionPopup {
   SuggestionPopup({required this.onTake});
 
@@ -17,6 +18,7 @@ class SuggestionPopup {
   OverlayEntry? _entry;
   List<Suggestion> _items = const [];
   int _selected = 0;
+  bool _chosen = false;
   Offset _at = Offset.zero;
   double _lineHeight = 20;
   void Function()? onDismissed;
@@ -26,6 +28,9 @@ class SuggestionPopup {
   bool get isOpen => _entry != null;
   List<Suggestion> get items => _items;
   int get selected => _selected;
+
+  /// Whether the mark was moved. Until then the list is only an offer.
+  bool get chosen => _chosen;
   Suggestion? get current => _items.isEmpty ? null : _items[_selected];
 
   /// Closes the list that is showing, if any: Esc's first job.
@@ -48,6 +53,7 @@ class SuggestionPopup {
     if (items.isEmpty) return hide();
     _items = items;
     _selected = 0;
+    _chosen = false;
     _at = caret;
     _lineHeight = lineHeight;
     if (_entry == null) {
@@ -61,6 +67,7 @@ class SuggestionPopup {
 
   void move(int by) {
     if (_items.isEmpty) return;
+    _chosen = true;
     _selected = (_selected + by) % _items.length;
     if (_selected < 0) _selected += _items.length;
     _entry?.markNeedsBuild();

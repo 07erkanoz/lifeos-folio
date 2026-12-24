@@ -963,6 +963,11 @@ void main() {
         .widgetList<QuillEditor>(find.byType(QuillEditor))
         .firstWhere((e) => e.focusNode.debugLabel == 'document-editor')
         .controller;
+    // Typed on the table's line, before it: a line of its own above it.
+    body.replaceText(0, 0, 'W', const TextSelection.collapsed(offset: 1));
+    await tester.pump();
+    expect(body.document.toPlainText(), startsWith('W\n\uFFFC\n'));
+    expect(body.selection.baseOffset, 1);
     var cellsBuilt = 0;
     debugOnRebuildDirtyWidget = (element, _) {
       if (element.widget is QuillEditor &&
@@ -970,9 +975,9 @@ void main() {
         cellsBuilt++;
       }
     };
-    body.replaceText(0, 0, 'X', const TextSelection.collapsed(offset: 1));
+    body.replaceText(1, 0, 'X', const TextSelection.collapsed(offset: 2));
     await tester.pump();
-    body.replaceText(1, 0, 'Y', const TextSelection.collapsed(offset: 2));
+    body.replaceText(2, 0, 'Y', const TextSelection.collapsed(offset: 3));
     await tester.pump();
     debugOnRebuildDirtyWidget = null;
     expect(cellsBuilt, 0);

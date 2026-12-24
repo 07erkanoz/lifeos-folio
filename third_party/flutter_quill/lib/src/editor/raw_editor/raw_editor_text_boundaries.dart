@@ -141,6 +141,10 @@ class QuillEditorWordBoundary extends QuillEditorTextBoundary {
 
   @override
   TextPosition getTrailingTextBoundaryAt(TextPosition position) {
+    // FOLIO PATCH: past the last letter there is no word. Asked there, the
+    // layout answered with one before, and Ctrl+Right at the end of a
+    // document went back into it.
+    if (position.offset >= textEditingValue.text.length) return position;
     return TextPosition(
       offset: textLayout.getWordBoundary(position).end,
       // Word boundary seems to always report downstream on many platforms.

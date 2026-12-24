@@ -12,6 +12,9 @@
 - Ctrl+Shift+L veya Ctrl+Shift+8: madde işaretleri; Ctrl+Shift+7: numaralı liste.
 - Ctrl+M / Ctrl+Shift+M: girintiyi artır / azalt.
 - Ctrl+A / C / X / V: seç / kopyala / kes / yapıştır.
+- Ctrl+↑ / ↓: önceki / sonraki paragraf (Shift ile seçerek); Page Up / Page Down: bir ekran.
+- Tab: seçili paragrafları girintiler; Shift+Tab azaltır. Tabloda Tab sonraki, Shift+Tab önceki hücreye gider, son hücrede yeni satır ekler; hücreye sekme Ctrl+Tab ile yazılır.
+- Öneri listesi açıkken Tab öneriyi alır; Enter yeni satır açar, öneriyi ancak oklarla seçilmişse alır.
 
 macOS üzerinde karşılık gelen komut tuşu ⌘'dir. İmzalı kaynak üzerine yazılmaz: ilk kaydetmede uyarı gösterilir ve imzasız kopya oluşturulur. Sonraki Ctrl+S aynı kopyaya yazar. PDF dışa aktarma düzenlenebilir kaydetme hedefini değiştirmez.
 

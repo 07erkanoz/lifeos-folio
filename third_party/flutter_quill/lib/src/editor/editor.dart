@@ -934,8 +934,19 @@ class RenderEditor extends RenderEditableContainerBox
 
   bool _isDragging = false;
 
-  void handleDragStart(DragStartDetails details) {
+  void handleDragStart(DragStartDetails details, {int clicks = 1}) {
     _isDragging = true;
+    _dragUnit = switch (clicks) {
+      1 => null,
+      2 => selectWordAtPosition,
+      _ => selectParagraphAtPosition,
+    };
+    if (_dragUnit case final unit?) {
+      final picked = unit(getPositionForOffset(details.globalPosition));
+      _handleSelectionChange(picked, SelectionChangedCause.drag);
+      _extendSelectionOrigin = picked;
+      return;
+    }
 
     final newSelection = selectPositionAt(
       from: details.globalPosition,
@@ -990,31 +1001,52 @@ class RenderEditor extends RenderEditableContainerBox
 
   /// Extends current selection to the position closest to specified offset.
   void extendSelection(Offset to, {required SelectionChangedCause cause}) {
-    /// The below logic does not exactly match the native version because
-    /// we do not allow swapping of base and extent positions.
-    assert(_extendSelectionOrigin != null);
+    // FOLIO PATCH: from where the selection began to the mouse, and back to
+    // nothing with it. Dragged back over its start, the selection kept its
+    // last letter; selected leftwards, it was turned round, and Shift with
+    // an arrow then moved the wrong end; and Shift+click selected from the
+    // last click, not from the caret an arrow had since moved.
     final position = getPositionForOffset(to);
-
-    if (position.offset < _extendSelectionOrigin!.baseOffset) {
-      _handleSelectionChange(
-        TextSelection(
-          baseOffset: position.offset,
-          extentOffset: _extendSelectionOrigin!.extentOffset,
-          affinity: selection.affinity,
-        ),
-        cause,
-      );
-    } else if (position.offset > _extendSelectionOrigin!.extentOffset) {
-      _handleSelectionChange(
-        TextSelection(
-          baseOffset: _extendSelectionOrigin!.baseOffset,
-          extentOffset: position.offset,
-          affinity: selection.affinity,
-        ),
-        cause,
-      );
+    final origin = cause == SelectionChangedCause.drag
+        ? _extendSelectionOrigin ??
+            TextSelection.collapsed(offset: selection.baseOffset)
+        : TextSelection.collapsed(offset: selection.baseOffset);
+    var from = position.offset, until = position.offset;
+    final unit = cause == SelectionChangedCause.drag ? _dragUnit : null;
+    if (unit != null) {
+      final whole = unit(position);
+      from = whole.start;
+      until = whole.end;
     }
+    final TextSelection next;
+    if (from < origin.start) {
+      next = TextSelection(baseOffset: origin.end, extentOffset: from);
+    } else if (until > origin.end) {
+      next = TextSelection(baseOffset: origin.start, extentOffset: until);
+    } else {
+      next = origin;
+    }
+    _handleSelectionChange(next.copyWith(affinity: selection.affinity), cause);
   }
+
+  /// FOLIO PATCH: what a drag selects by: letters when null, words after a
+  /// double click, paragraphs after a triple one.
+  TextSelection Function(TextPosition position)? _dragUnit;
+
+  /// The paragraph at [position], its closing break left out.
+  TextSelection selectParagraphAtPosition(TextPosition position) {
+    final line = document.queryChild(position.offset).node;
+    if (line == null) return TextSelection.fromPosition(position);
+    final start = line.documentOffset;
+    return TextSelection(
+        baseOffset: start, extentOffset: start + line.length - 1);
+  }
+
+  /// Selects the paragraph the mouse was pressed on (a triple click).
+  void selectParagraph(SelectionChangedCause cause) => _handleSelectionChange(
+        selectParagraphAtPosition(getPositionForOffset(_lastTapDownPosition!)),
+        cause,
+      );
 
   @override
   void selectWordEdge(SelectionChangedCause cause) {
@@ -1494,8 +1526,12 @@ class RenderEditor extends RenderEditableContainerBox
   @override
   TextPosition getTextPositionAbove(TextPosition position) {
     final child = childAtPosition(position);
-    final localPosition =
-        TextPosition(offset: position.offset - child.container.documentOffset);
+    // FOLIO PATCH: with its affinity. The end of a wrapped row and the start
+    // of the next are one offset; taken for the start, the caret at a row's
+    // end moved from the row after it.
+    final localPosition = TextPosition(
+        offset: position.offset - child.container.documentOffset,
+        affinity: position.affinity);
 
     var newPosition = child.getPositionAbove(localPosition);
 
@@ -1532,6 +1568,7 @@ class RenderEditor extends RenderEditableContainerBox
     final child = childAtPosition(position);
     final localPosition = TextPosition(
       offset: position.offset - child.container.documentOffset,
+      affinity: position.affinity,
     );
 
     var newPosition = child.getPositionBelow(localPosition);
@@ -1588,6 +1625,27 @@ class QuillVerticalCaretMovementRun implements Iterator<TextPosition> {
 
   final RenderEditor _editor;
 
+  /// FOLIO PATCH: how far across the caret was when the run began. Every row
+  /// it passes is asked for the letter nearest to that, so a short one on
+  /// the way does not draw the caret to the left for the rest of it.
+  double? _across;
+
+  void _step(TextPosition Function(TextPosition) next) {
+    final from = _editor.getLocalRectForCaret(_currentTextPosition);
+    final across = _across ??= from.left;
+    final to = next(_currentTextPosition);
+    final row = _editor.getLocalRectForCaret(to);
+    if ((row.center.dy - from.center.dy).abs() < 1) {
+      _currentTextPosition = to;
+      return;
+    }
+    final kept = _editor.getPositionForOffset(
+        _editor.localToGlobal(Offset(across, row.center.dy)));
+    final keptRow = _editor.getLocalRectForCaret(kept);
+    _currentTextPosition =
+        (keptRow.center.dy - row.center.dy).abs() < row.height ? kept : to;
+  }
+
   @override
   TextPosition get current {
     return _currentTextPosition;
@@ -1595,18 +1653,18 @@ class QuillVerticalCaretMovementRun implements Iterator<TextPosition> {
 
   @override
   bool moveNext() {
-    _currentTextPosition = _editor.getTextPositionBelow(_currentTextPosition);
+    _step(_editor.getTextPositionBelow);
     return true;
   }
 
   bool movePrevious() {
-    _currentTextPosition = _editor.getTextPositionAbove(_currentTextPosition);
+    _step(_editor.getTextPositionAbove);
     return true;
   }
 
   void moveVertical(double verticalOffset) {
-    _currentTextPosition = _editor.getTextPositionMoveVertical(
-        _currentTextPosition, verticalOffset);
+    _step((position) =>
+        _editor.getTextPositionMoveVertical(position, verticalOffset));
   }
 }
 

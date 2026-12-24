@@ -304,6 +304,15 @@ class EditorTextSelectionGestureDetectorBuilder {
     }
   }
 
+  /// FOLIO PATCH: a third click of the mouse selects the paragraph; it put
+  /// the caret down and lost the word the second had selected.
+  @protected
+  void onTripleTapDown(TapDownDetails details) {
+    if (delegate.selectionEnabled) {
+      renderEditor!.selectParagraph(SelectionChangedCause.tap);
+    }
+  }
+
   /// Handler for [EditorTextSelectionGestureDetector.onDragSelectionStart].
   ///
   /// By default, it selects a text position specified in [details].
@@ -313,7 +322,11 @@ class EditorTextSelectionGestureDetectorBuilder {
   ///  * [EditorTextSelectionGestureDetector.onDragSelectionStart],
   ///  which triggers this callback.
   @protected
-  void onDragSelectionStart(DragStartDetails details) {
+  void onDragSelectionStart(DragStartDetails details, [int clicks = 1]) {
+    // FOLIO PATCH: a quick drag begins before its press counts as a tap, the
+    // only place this was noted: the first one in a document was not known
+    // to be the mouse's, and opened the menu over the text just selected.
+    kind = details.kind ?? kind;
     // FOLIO PATCH: selecting with the mouse takes the keyboard, as it does in
     // Flutter's own text fields. Only a tap asked for it before, so text
     // dragged over in an editor that had lost the focus was highlighted but
@@ -322,7 +335,7 @@ class EditorTextSelectionGestureDetectorBuilder {
     if (state != null && !state.widget.config.focusNode.hasFocus) {
       state.requestKeyboard();
     }
-    renderEditor!.handleDragStart(details);
+    renderEditor!.handleDragStart(details, clicks: clicks);
   }
 
   /// Handler for [EditorTextSelectionGestureDetector.onDragSelectionUpdate].
@@ -386,6 +399,7 @@ class EditorTextSelectionGestureDetectorBuilder {
       onSingleLongTapMoveUpdate: onSingleLongTapMoveUpdate,
       onSingleLongTapEnd: onSingleLongTapEnd,
       onDoubleTapDown: onDoubleTapDown,
+      onTripleTapDown: onTripleTapDown,
       onSecondarySingleTapUp: onSecondarySingleTapUp,
       onDragSelectionStart: onDragSelectionStart,
       onDragSelectionUpdate: onDragSelectionUpdate,

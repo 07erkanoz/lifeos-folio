@@ -9,6 +9,12 @@ import 'editor_keyboard_shortcut_actions.dart';
 final _isDesktopMacOS = isMacOS;
 
 @internal
+// FOLIO PATCH: only the keys whose result a document can keep. Taken out:
+// inline code, code block, quote, check list and headings 4 to 6, none of
+// which is written to a UDF (Ctrl+Shift+C, a copy to anyone who also uses a
+// terminal, turned the paragraph into a check list); Ctrl+G, which is a
+// picture's key here and "find next" elsewhere; Ctrl+Up and Ctrl+Down, which
+// go a paragraph as in Word.
 Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
   return {
     const SingleActivator(
@@ -48,23 +54,6 @@ Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
       shift: true,
     ): const ToggleTextStyleIntent(Attribute.strikeThrough),
     SingleActivator(
-      LogicalKeyboardKey.backquote,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-    ): const ToggleTextStyleIntent(Attribute.inlineCode),
-    SingleActivator(
-      LogicalKeyboardKey.tilde,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-      shift: true,
-    ): const ToggleTextStyleIntent(Attribute.codeBlock),
-    SingleActivator(
-      LogicalKeyboardKey.keyB,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-      shift: true,
-    ): const ToggleTextStyleIntent(Attribute.blockQuote),
-    SingleActivator(
       LogicalKeyboardKey.keyK,
       control: !_isDesktopMacOS,
       meta: _isDesktopMacOS,
@@ -83,12 +72,6 @@ Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
       meta: _isDesktopMacOS,
       shift: true,
     ): const ToggleTextStyleIntent(Attribute.ol),
-    SingleActivator(
-      LogicalKeyboardKey.keyC,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-      shift: true,
-    ): const QuillEditorApplyCheckListIntent(),
 
     // Indents
     SingleActivator(
@@ -120,31 +103,10 @@ Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
       meta: _isDesktopMacOS,
     ): const QuillEditorApplyHeaderIntent(Attribute.h3),
     SingleActivator(
-      LogicalKeyboardKey.digit4,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-    ): const QuillEditorApplyHeaderIntent(Attribute.h4),
-    SingleActivator(
-      LogicalKeyboardKey.digit5,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-    ): const QuillEditorApplyHeaderIntent(Attribute.h5),
-    SingleActivator(
-      LogicalKeyboardKey.digit6,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-    ): const QuillEditorApplyHeaderIntent(Attribute.h6),
-    SingleActivator(
       LogicalKeyboardKey.digit0,
       control: !_isDesktopMacOS,
       meta: _isDesktopMacOS,
     ): const QuillEditorApplyHeaderIntent(Attribute.header),
-
-    SingleActivator(
-      LogicalKeyboardKey.keyG,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-    ): const QuillEditorInsertEmbedIntent(Attribute.image),
 
     SingleActivator(
       LogicalKeyboardKey.keyF,
@@ -152,17 +114,15 @@ Map<SingleActivator, Intent> defaultSinlgeActivatorIntents() {
       meta: _isDesktopMacOS,
     ): const OpenSearchIntent(),
 
-    //  Arrow key scrolling
-    SingleActivator(
-      LogicalKeyboardKey.arrowUp,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-    ): const ScrollIntent(direction: AxisDirection.up),
-    SingleActivator(
-      LogicalKeyboardKey.arrowDown,
-      control: !_isDesktopMacOS,
-      meta: _isDesktopMacOS,
-    ): const ScrollIntent(direction: AxisDirection.down),
+    // By paragraphs. Flutter binds these with Shift only; macOS has its own.
+    if (!_isDesktopMacOS) ...{
+      const SingleActivator(LogicalKeyboardKey.arrowUp, control: true):
+          const ExtendSelectionToNextParagraphBoundaryIntent(
+              forward: false, collapseSelection: true),
+      const SingleActivator(LogicalKeyboardKey.arrowDown, control: true):
+          const ExtendSelectionToNextParagraphBoundaryIntent(
+              forward: true, collapseSelection: true),
+    },
     SingleActivator(
       LogicalKeyboardKey.pageUp,
       control: !_isDesktopMacOS,

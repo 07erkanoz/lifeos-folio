@@ -673,6 +673,7 @@ class EditorTextSelectionGestureDetector extends StatefulWidget {
     this.onSingleLongTapMoveUpdate,
     this.onSingleLongTapEnd,
     this.onDoubleTapDown,
+    this.onTripleTapDown,
     this.onDragSelectionStart,
     this.onDragSelectionUpdate,
     this.onDragSelectionEnd,
@@ -734,8 +735,15 @@ class EditorTextSelectionGestureDetector extends StatefulWidget {
   /// time (within [kDoubleTapTimeout]) to a previous short tap.
   final GestureTapDownCallback? onDoubleTapDown;
 
+  /// FOLIO PATCH: called for the third of three quick clicks of the mouse.
+  final GestureTapDownCallback? onTripleTapDown;
+
   /// Called when a mouse starts dragging to select text.
-  final GestureDragStartCallback? onDragSelectionStart;
+  ///
+  /// FOLIO PATCH: told how many clicks it began with: a drag after a double
+  /// click selects by words, after a triple one by paragraphs.
+  final void Function(DragStartDetails details, int clicks)?
+      onDragSelectionStart;
 
   /// Called repeatedly as a mouse moves while dragging.
   ///
@@ -792,6 +800,8 @@ class _EditorTextSelectionGestureDetectorState
   @override
   void dispose() {
     _doubleTapTimer?.cancel();
+    _thirdClickTimer?.cancel();
+    _heldTimer?.cancel();
     _dragUpdateThrottleTimer?.cancel();
     widget.dragOffsetNotifier?.removeListener(_dragOffsetListener);
     super.dispose();
@@ -822,6 +832,20 @@ class _EditorTextSelectionGestureDetectorState
   // run before a long press success.
   void _handleTapDown(TapDownDetails details) {
     widget.onTapDown?.call(details);
+    _pressedAt = details.globalPosition;
+    _clicks = 1;
+    // One left over from a press that was given up.
+    _isDoubleTap = false;
+
+    if (_isThirdClick(details.globalPosition)) {
+      _forgetSecondClick();
+      if (details.kind == PointerDeviceKind.mouse) {
+        widget.onTripleTapDown?.call(details);
+        _isDoubleTap = true;
+        _clicks = 3;
+        return;
+      }
+    }
 
     // This isn't detected as a double tap gesture in the gesture recognizer
     // because it's 2 single taps, each of which may do different things
@@ -837,7 +861,27 @@ class _EditorTextSelectionGestureDetectorState
       _doubleTapTimer!.cancel();
       _doubleTapTimeout();
       _isDoubleTap = true;
+      _clicks = 2;
+      _secondClickAt = details.globalPosition;
+      _thirdClickTimer = Timer(kDoubleTapTimeout, _forgetSecondClick);
     }
+  }
+
+  // FOLIO PATCH: where the second click of a double one was, while a third
+  // may follow; and how many clicks the button now held began with.
+  Offset? _secondClickAt;
+  Timer? _thirdClickTimer;
+  Offset? _pressedAt;
+  int _clicks = 1;
+
+  bool _isThirdClick(Offset at) =>
+      _secondClickAt != null &&
+      (at - _secondClickAt!).distance <= kDoubleTapSlop;
+
+  void _forgetSecondClick() {
+    _thirdClickTimer?.cancel();
+    _thirdClickTimer = null;
+    _secondClickAt = null;
   }
 
   void _handleTapUp(TapUpDetails details) {
@@ -847,6 +891,7 @@ class _EditorTextSelectionGestureDetectorState
       _doubleTapTimer = Timer(kDoubleTapTimeout, _doubleTapTimeout);
     }
     _isDoubleTap = false;
+    _clicks = 1;
   }
 
   void _handleTapCancel() {
@@ -889,7 +934,17 @@ class _EditorTextSelectionGestureDetectorState
     assert(_lastDragStartDetails == null);
     _lastDragStartDetails = details;
     widget.dragOffsetNotifier?.value = details.globalPosition;
-    widget.onDragSelectionStart?.call(details);
+    // The mouse may move before the press was counted as a click.
+    final counted = _pressedAt != null &&
+        (_pressedAt! - details.globalPosition).distance <= kDoubleTapSlop;
+    final clicks = counted && _clicks > 1
+        ? _clicks
+        : _isThirdClick(details.globalPosition)
+            ? 3
+            : _isWithinDoubleTapTolerance(details.globalPosition)
+                ? 2
+                : 1;
+    widget.onDragSelectionStart?.call(details, clicks);
   }
 
   void _handleDragUpdate(DragUpdateDetails details) {
@@ -916,7 +971,22 @@ class _EditorTextSelectionGestureDetectorState
           _lastDragUpdateDetails!);
     }
     _dragUpdateThrottleTimer = null;
+    _held = _lastDragUpdateDetails;
+    _heldTimer ??= Timer.periodic(const Duration(milliseconds: 60), (_) {
+      if (_held case final held?) widget.onDragSelectionUpdate?.call(held);
+    });
     _lastDragUpdateDetails = null;
+  }
+
+  // FOLIO PATCH: the mouse held still beyond the edge goes on selecting, as
+  // the page scrolls on under it. It waited for the mouse to move again.
+  DragUpdateDetails? _held;
+  Timer? _heldTimer;
+
+  void _letGo() {
+    _heldTimer?.cancel();
+    _heldTimer = null;
+    _held = null;
   }
 
   void _handleDragEnd(DragEndDetails details) {
@@ -928,8 +998,14 @@ class _EditorTextSelectionGestureDetectorState
       _handleDragUpdateThrottled();
     }
 
+    _letGo();
     widget.onDragSelectionEnd?.call(details);
 
+    // FOLIO PATCH: a drag that began with a double click ends it. Left
+    // standing, it swallowed the next click, which put no caret anywhere.
+    _isDoubleTap = false;
+    _clicks = 1;
+    _forgetSecondClick();
     _dragUpdateThrottleTimer = null;
     _lastDragStartDetails = null;
     _lastDragUpdateDetails = null;
@@ -1037,7 +1113,8 @@ class _EditorTextSelectionGestureDetectorState
             ..dragStartBehavior = DragStartBehavior.down
             ..onStart = _handleDragStart
             ..onUpdate = _handleDragUpdate
-            ..onEnd = _handleDragEnd;
+            ..onEnd = _handleDragEnd
+            ..onCancel = _letGo;
         },
       );
     }

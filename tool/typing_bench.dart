@@ -4,14 +4,20 @@
 //   flutter build linux --profile -t tool/typing_bench.dart --dart-define=N=600
 //   env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a \
 //     -s '-screen 0 1600x1000x24' build/linux/x64/profile/bundle/lifeos_folio
+//
+// The same build measures other lengths and files: BENCH_N, BENCH_FILE. The
+// keys go the way the keyboard's do, through the editor's text input, with
+// the whole text read from the engine's message each time as it sends it.
 // ignore_for_file: avoid_print, depend_on_referenced_packages
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as dev;
 import 'dart:isolate';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:vm_service/vm_service.dart' as vm;
@@ -22,10 +28,13 @@ import 'package:evrak_convert/services/editor/editor_drafts.dart';
 import 'package:evrak_convert/ui/widgets/editor_ribbon.dart';
 import 'package:evrak_convert/ui/widgets/editor_widget.dart';
 
-const paragraphs = int.fromEnvironment('N', defaultValue: 600);
+final paragraphs =
+    int.tryParse(Platform.environment['BENCH_N'] ?? '') ??
+    const int.fromEnvironment('N', defaultValue: 600);
 
 /// A document to open instead, as the archive opens it (--dart-define=FILE=).
-const file = String.fromEnvironment('FILE');
+final file =
+    Platform.environment['BENCH_FILE'] ?? const String.fromEnvironment('FILE');
 const keys = 60;
 
 Future<void> main() async {
@@ -173,7 +182,10 @@ Future<void> main() async {
     'BENCH işli kare, çizim: '
     '${ms(worked.map((f) => f.rasterDuration.inMicroseconds))}',
   );
-  print('BENCH metin değişikliği (replaceText): ${ms(replace)}');
+  print(
+    'BENCH metin değişikliği (${_input() == null ? 'replaceText' : 'klavye '
+              'yolu'}): ${ms(replace)}',
+  );
   print(
     'BENCH kare, arayüz (build+layout+paint): '
     '${ms(frames.map((f) => f.buildDuration.inMicroseconds))}',
@@ -191,13 +203,45 @@ Future<void> main() async {
 
 /// One key: the letter written, then the frame it makes waited for.
 Future<int> _key(QuillController controller, int at) async {
+  final input = _input();
+  final text = controller.document.toPlainText();
+  final sent = jsonEncode({
+    'text': text.replaceRange(at, at, 'a'),
+    'selectionBase': at + 1,
+    'selectionExtent': at + 1,
+  });
   final watch = Stopwatch()..start();
-  controller.replaceText(at, 0, 'a', TextSelection.collapsed(offset: at + 1));
+  if (input == null) {
+    controller.replaceText(at, 0, 'a', TextSelection.collapsed(offset: at + 1));
+  } else {
+    input.updateEditingValue(
+      TextEditingValue.fromJSON(jsonDecode(sent) as Map<String, dynamic>),
+    );
+  }
   final took = watch.elapsedMicroseconds;
   await SchedulerBinding.instance.endOfFrame;
   // Two keys a frame apart at most, as a fast typist's are.
   await Future<void>.delayed(const Duration(milliseconds: 60));
   return took;
+}
+
+/// The editor's end of the keyboard, once it is listening to it.
+TextInputClient? _input() {
+  TextInputClient? found;
+  void visit(Element e) {
+    if (found != null) return;
+    if (e is StatefulElement && e.state is TextInputClient) {
+      final client = e.state as TextInputClient;
+      if (client.currentTextEditingValue != null) {
+        found = client;
+        return;
+      }
+    }
+    e.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(visit);
+  return found;
 }
 
 T? _find<T extends Widget>() {
