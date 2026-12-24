@@ -1,0 +1,8 @@
+{
+  "tr": "Ana sayfa yenilendi: açılışta kısa bir brifing gelir. UYAP’tan dosyalarınıza yeni gelen evrak, bugünün duruşmaları ve süreleri, önünüzdeki günler tek sayfada görünür; UYAP, UETS ve cihaz eşitlemesinin durumu da oradadır. Her haberden dosyayı ya da evrakı açabilir, süre ekleyebilir, “Okundu say” ile kaldırabilirsiniz. Süresi kaydedilmemiş kararlar, günü değişen duruşmalar ve kapanan dosyalar da söylenir. Duruşmalar artık üç ay değil bir yıl ileriye kadar sorulur ve öteki cihazlarınıza da gider. Kapanan dosyalar portföyde “Açık” görünmez. Telefonda, kurulu olmayan uygulamalarla ilgili seçenekler gösterilmez.",
+  "en": "The home page is new: it opens with a short briefing. Documents newly come to your cases from UYAP, today's hearings and deadlines and the days ahead are on one page, with the state of UYAP, UETS and your devices' sync. From each item you can open the case or the document, add a deadline, or put it away with “Okundu say”. Decisions with no deadline kept, hearings whose day changed and closed cases are told too. Hearings are now asked for a year ahead instead of three months, and go to your other devices. Closed cases no longer show as open in the portfolio. On a phone, options for apps that are not installed are not shown.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.17.72: Folio ile aynı sürüme getirildi.",
+    "en": "LifeOS Ofis 1.8.17.72: brought to the same version as Folio."
+  }
+}
