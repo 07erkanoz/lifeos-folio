@@ -1,0 +1,8 @@
+{
+  "tr": "Brifingli ana sayfa artık telefonda ve tablette de var. Folio günün özetiyle açılır: UYAP’tan dosyalarınıza yeni gelen evrak, bugünün duruşmaları ve süreleri, önünüzdeki günler, UYAP ve UETS bağlantıları ile cihaz eşitlemesinin durumu. Bir satıra dokununca ayrıntısı açılır; evrakı ya da dosyayı açabilir, süre ekleyebilir, “Okundu say” diyebilirsiniz. Katlanır telefonun açık ekranında ve tablette menüye Anasayfa geldi, geri tuşu da oraya döner. Telefonu katlayıp açınca bulunduğunuz sayfada kalırsınız. Bilgisayarda: ana sayfadayken soldan bir klasör seçince artık o klasörün evrakları açılır.",
+  "en": "The home page with the briefing is now on phones and tablets too. Folio opens with the day's summary: documents newly come to your cases from UYAP, today's hearings and deadlines, the days ahead, the UYAP and UETS connections and the state of your devices' sync. Tap a row to read it; open the document or the case, add a deadline, or put it away with “Okundu say”. On an unfolded phone and on a tablet the menu now has the home page, and back goes there. Folding or unfolding the phone keeps the page you are on. On a computer: choosing a folder on the left while on the home page now opens that folder's documents.",
+  "ofis": {
+    "tr": "LifeOS Ofis 1.8.18.73: Folio ile aynı sürüme getirildi.",
+    "en": "LifeOS Ofis 1.8.18.73: brought to the same version as Folio."
+  }
+}
