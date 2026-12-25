@@ -261,7 +261,12 @@ void main() {
     await tester.tap(find.textContaining('İstinaf Başvurusu').last);
     await settle();
     await tester.tap(find.byKey(const ValueKey('uyap-portal-finish')));
-    for (var i = 0; i < 20; i++) {
+    // Written on the real clock: a busy computer takes longer.
+    for (
+      var i = 0;
+      i < 200 && find.text('Yeniden aç').evaluate().isEmpty;
+      i++
+    ) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );

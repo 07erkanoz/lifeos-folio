@@ -3535,11 +3535,14 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                     ),
                                   ),
                                   // The archive's line is the archive's; on a
-                                  // phone the office's pages have the screen.
+                                  // phone or a tablet the office's pages and
+                                  // the first one have the screen.
                                   if (_showLibrary &&
                                       !mobileHome &&
                                       !cramped &&
-                                      !(mobile && _isOfficePage(_group)))
+                                      !((mobile || _handheld) &&
+                                          (_isOfficePage(_group) ||
+                                              _group == 'home')))
                                     _statusBar(),
                                 ],
                               ),

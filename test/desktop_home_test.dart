@@ -153,6 +153,52 @@ void main() {
   Finder item(String id) => find.byKey(ValueKey('briefing-item-$id'));
   Finder detail(String id) => find.byKey(ValueKey('briefing-detail-$id'));
 
+  // The Fold open (the owner's own, both ways), tablets and iPads, less the
+  // panel's icons and the system's bars.
+  for (final size in const [
+    Size(814, 757),
+    Size(726, 845),
+    Size(774, 880),
+    Size(668, 1080),
+    Size(724, 1230),
+    Size(1057, 700),
+    Size(1104, 776),
+  ]) {
+    testWidgets('a Fold or a tablet of $size sees the whole page, today with '
+        'it', (tester) async {
+      await pump(tester, size, office: office(count: 9));
+      expect(tester.takeException(), isNull);
+      final page = tester.state<ScrollableState>(find.byType(Scrollable).first);
+      expect(page.position.maxScrollExtent, 0);
+      for (final shown in [
+        find.byKey(const ValueKey('home-portal-uets')),
+        find.byKey(const ValueKey('home-devices')),
+        find.byKey(const ValueKey('briefing-agenda')),
+        item('durusma:1'),
+        find.byKey(const ValueKey('home-recent-0')),
+      ]) {
+        final at = tester.getRect(shown);
+        expect(at.top, greaterThanOrEqualTo(0));
+        expect(at.bottom, lessThanOrEqualTo(size.height));
+        expect(shown.hitTestable(), findsOne);
+      }
+    });
+  }
+
+  testWidgets('what is typed stays as a keyboard comes and goes', (
+    tester,
+  ) async {
+    await pump(tester, const Size(1104, 900), office: office());
+    await tester.enterText(find.byType(TextField), 'tanık');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 420);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('tanık'), findsOne);
+    tester.view.resetViewInsets();
+    await tester.pump();
+    expect(find.text('tanık'), findsOne);
+  });
+
   for (final size in const [
     Size(1900, 1000),
     Size(1200, 860),
@@ -213,14 +259,14 @@ void main() {
     tester,
   ) async {
     await pump(tester, const Size(1000, 900), office: office(count: 9));
-    expect(item('evrak:5'), findsOne);
-    expect(item('evrak:6'), findsNothing);
+    expect(item('evrak:4'), findsOne);
+    expect(item('evrak:5'), findsNothing);
     expect(item('durusma:1'), findsOne);
     await tester.ensureVisible(
       find.byKey(const ValueKey('briefing-news-more')),
     );
     await tester.pump();
-    await tester.tap(find.text('4 yenilik daha'));
+    await tester.tap(find.text('5 yenilik daha'));
     await tester.pump();
     expect(item('evrak:9'), findsOne);
   });

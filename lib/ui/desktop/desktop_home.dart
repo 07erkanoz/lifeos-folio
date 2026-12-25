@@ -402,43 +402,45 @@ class _DesktopHomeState extends State<DesktopHome> {
             // room beside each other.
             final type = MediaQuery.textScalerOf(context).scale(14) / 14;
             final wide = box.maxWidth / math.max(1.0, type) >= 1000;
-            final top = [
-              _head(context),
-              const SizedBox(height: 16),
-              _saying(context),
-              const SizedBox(height: 16),
-              _portals(context, wide: wide),
-              const SizedBox(height: 16),
-            ];
-            final board = _boardCard(context);
-            final bottom = [const SizedBox(height: 16), _documents(context)];
-            // The lists take what the window leaves; in a low one they keep
-            // a height of their own and the page scrolls.
-            if (wide && box.maxHeight >= 800) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(28, 18, 28, 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ...top,
-                    Expanded(child: board),
-                    ...bottom,
-                  ],
+            // Room for the large words and the portals' cards; elsewhere (a
+            // Fold, a tablet, a low window) all is set close, so that the
+            // page is seen whole. By the window's height, which a keyboard
+            // does not change.
+            final roomy = wide && MediaQuery.sizeOf(context).height >= 860;
+            final gap = roomy ? 16.0 : 10.0;
+            // The lists take what the page leaves them; it scrolls only
+            // where they would be left too little. Always this one tree:
+            // the search keeps its words as the keyboard comes and goes.
+            return SingleChildScrollView(
+              child: SizedBox(
+                height: math.max(
+                  box.maxHeight,
+                  (roomy ? 780 : 560) * math.max(1.0, type),
                 ),
-              );
-            }
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(24, 18, 24, 22),
-              children: [
-                ...top,
-                // A tablet's page, or an unfolded phone's, is tall: the lists
-                // take what is left of it.
-                SizedBox(
-                  height: math.max(460, box.maxHeight - 440),
-                  child: board,
+                child: Padding(
+                  padding: roomy
+                      ? const EdgeInsets.fromLTRB(28, 18, 28, 20)
+                      : const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _head(context),
+                      SizedBox(height: gap),
+                      _saying(context, roomy: roomy),
+                      SizedBox(height: gap),
+                      _portals(
+                        context,
+                        slim: !roomy,
+                        across: roomy || box.maxWidth / type >= 660,
+                      ),
+                      SizedBox(height: gap),
+                      Expanded(child: _boardCard(context)),
+                      SizedBox(height: gap),
+                      _documents(context, slim: !roomy),
+                    ],
+                  ),
                 ),
-                ...bottom,
-              ],
+              ),
             );
           },
         ),
@@ -475,7 +477,7 @@ class _DesktopHomeState extends State<DesktopHome> {
   }
 
   /// The day in one sentence, and when UYAP was read.
-  Widget _saying(BuildContext context) {
+  Widget _saying(BuildContext context, {required bool roomy}) {
     final now = _now();
     final b = widget.office.briefing;
     final line = [
@@ -489,19 +491,20 @@ class _DesktopHomeState extends State<DesktopHome> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!widget.office.loaded)
-          const SizedBox(height: 30)
+          SizedBox(height: roomy ? 30 : 23)
         else
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 980),
             child: BriefingSentence(
               pieces: b.sentence,
+              size: roomy ? 22 : 17,
               onItem: (id) {
                 setState(() => _chosen = id);
                 _board.requestFocus();
               },
             ),
           ),
-        const SizedBox(height: 5),
+        SizedBox(height: roomy ? 5 : 2),
         Text(
           line,
           key: const ValueKey('home-line'),
@@ -717,7 +720,13 @@ class _DesktopHomeState extends State<DesktopHome> {
     return '${d.inMinutes} dk';
   }
 
-  Widget _portals(BuildContext context, {required bool wide}) {
+  /// The portals and the devices: cards, or [slim] ones; four [across], or
+  /// two and two.
+  Widget _portals(
+    BuildContext context, {
+    required bool slim,
+    required bool across,
+  }) {
     final web = UyapWebService.instance;
     final mobile = UyapMobileApi.instance;
     final uets = UetsApi.instance;
@@ -750,19 +759,19 @@ class _DesktopHomeState extends State<DesktopHome> {
             uetsSession.expires.difference(DateTime.now()).inMinutes < 10;
         final mobileState = state(PortalChannel.uyapMobile);
         Widget lay(List<Widget> cards) {
-          final rows = wide
+          final rows = across
               ? [cards]
               : [cards.take(2).toList(), cards.skip(2).toList()];
           return Column(
             children: [
               for (final (n, row) in rows.indexed) ...[
-                if (n > 0) const SizedBox(height: 10),
+                if (n > 0) SizedBox(height: slim ? 6 : 10),
                 IntrinsicHeight(
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       for (final (i, w) in row.indexed) ...[
-                        if (i > 0) const SizedBox(width: 10),
+                        if (i > 0) SizedBox(width: slim ? 8 : 10),
                         Expanded(child: w),
                       ],
                     ],
@@ -775,6 +784,7 @@ class _DesktopHomeState extends State<DesktopHome> {
 
         return lay([
           _portal(
+            slim: slim,
             key: const ValueKey('home-portal-web'),
             icon: Icons.account_balance_outlined,
             fill: AgendaColors.hearingFill,
@@ -802,6 +812,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                 : unawaited(connectUyapWeb(context)),
           ),
           _portal(
+            slim: slim,
             key: const ValueKey('home-portal-mobile'),
             icon: Icons.gavel_rounded,
             fill: AgendaColors.eHearingFill,
@@ -832,6 +843,7 @@ class _DesktopHomeState extends State<DesktopHome> {
             },
           ),
           _portal(
+            slim: slim,
             key: const ValueKey('home-portal-uets'),
             icon: Icons.mark_email_unread_outlined,
             fill: AgendaColors.deadlineFill,
@@ -869,15 +881,16 @@ class _DesktopHomeState extends State<DesktopHome> {
               }
             },
           ),
-          if (widget.onDevices != null) _devicesCard(context),
+          if (widget.onDevices != null) _devicesCard(context, slim: slim),
         ]);
       },
     );
   }
 
   /// The person's other devices, and whether they are kept alike.
-  Widget _devicesCard(BuildContext context) {
+  Widget _devicesCard(BuildContext context, {required bool slim}) {
     Widget card(HomeDevices d) => _portal(
+      slim: slim,
       key: const ValueKey('home-devices'),
       icon: Icons.devices_rounded,
       fill: AgendaColors.taskFill,
@@ -918,7 +931,27 @@ class _DesktopHomeState extends State<DesktopHome> {
     /// Not asked for as the others are: its button is the quieter one.
     bool optional = false,
     bool icons = true,
+    bool slim = false,
   }) {
+    if (slim) {
+      return _slimPortal(
+        key: key,
+        title: title,
+        dot: dot,
+        status: status,
+        busy: busy,
+        hint: hint,
+        action: action,
+        icon: !icons
+            ? Icons.chevron_right_rounded
+            : connected
+            ? Icons.sync_rounded
+            : Icons.add_rounded,
+        strong: !connected && !optional,
+        onAction: onAction,
+        onTap: onTap,
+      );
+    }
     final style = ButtonStyle(
       visualDensity: VisualDensity.compact,
       padding: const WidgetStatePropertyAll(
@@ -1053,7 +1086,110 @@ class _DesktopHomeState extends State<DesktopHome> {
 
   /// "Kaldığınız belgeler": the three worked on last, each with what else
   /// can be done of it.
-  Widget _documents(BuildContext context) {
+  /// A portal in two short lines, pressed as a whole: the same as its card
+  /// where the page is small.
+  Widget _slimPortal({
+    required ValueKey<String> key,
+    required String title,
+    required Color dot,
+    required String status,
+    required bool busy,
+    required String? hint,
+    required String action,
+    required IconData icon,
+    required bool strong,
+    required VoidCallback onAction,
+    required VoidCallback? onTap,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: key,
+      color: scheme.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      child: InkWell(
+        onTap: onTap ?? (busy ? null : onAction),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 3, 2, 3),
+          child: Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: [?hint, status].join('\n'),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: dot,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        status,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: AgendaColors.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SizedBox.square(
+                dimension: 40,
+                child: IconButton(
+                  key: ValueKey('${key.value}-action'),
+                  tooltip: action,
+                  padding: EdgeInsets.zero,
+                  onPressed: busy ? null : onAction,
+                  icon: busy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          icon,
+                          size: 20,
+                          color: strong
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _documents(BuildContext context, {required bool slim}) {
     final files = _existing.take(3).toList();
     Widget link(Key key, String text, VoidCallback onTap) => TextButton(
       key: key,
@@ -1068,6 +1204,50 @@ class _DesktopHomeState extends State<DesktopHome> {
       ),
       child: Text(text),
     );
+    const none = 'Açtığınız ve düzenlediğiniz belgeler burada görünür.';
+    if (slim) {
+      return _card(
+        padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+        child: Row(
+          children: [
+            if (files.isEmpty)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    none,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: AgendaColors.muted),
+                  ),
+                ),
+              ),
+            for (final (n, f) in files.indexed)
+              Expanded(child: _document(context, n, f, slim: true)),
+            PopupMenuButton<VoidCallback>(
+              key: const ValueKey('home-documents-menu'),
+              tooltip: 'Taslaklar ve tüm evraklar',
+              icon: Icon(
+                Icons.folder_open_outlined,
+                size: 20,
+                color: AgendaColors.muted,
+              ),
+              onSelected: (run) => run(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: widget.onArchive,
+                  child: const Text('Tüm evraklar'),
+                ),
+                PopupMenuItem(
+                  value: widget.onDrafts,
+                  child: const Text('Taslaklar'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
     return _card(
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       child: Column(
@@ -1094,7 +1274,7 @@ class _DesktopHomeState extends State<DesktopHome> {
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
               child: Text(
-                'Açtığınız ve düzenlediğiniz belgeler burada görünür.',
+                none,
                 style: TextStyle(fontSize: 13, color: AgendaColors.muted),
               ),
             )
@@ -1111,7 +1291,12 @@ class _DesktopHomeState extends State<DesktopHome> {
     );
   }
 
-  Widget _document(BuildContext context, int n, EvrakFile f) {
+  Widget _document(
+    BuildContext context,
+    int n,
+    EvrakFile f, {
+    bool slim = false,
+  }) {
     final link = _cases[f.path];
     final modified = _modified(f);
     final edits = f.format.canEdit;
@@ -1123,11 +1308,13 @@ class _DesktopHomeState extends State<DesktopHome> {
           ? widget.onEdit(f)
           : widget.onOpen(f),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 2, 6),
+        padding: slim
+            ? const EdgeInsets.only(left: 8)
+            : const EdgeInsets.fromLTRB(10, 6, 2, 6),
         child: Row(
           children: [
             SizedBox(
-              width: 42,
+              width: slim ? 34 : 42,
               child: Text(
                 _kind(f),
                 maxLines: 1,

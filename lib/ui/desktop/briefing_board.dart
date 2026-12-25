@@ -218,13 +218,14 @@ class _BriefingBoardState extends State<BriefingBoard> {
             if (!widget.loaded) {
               return const Center(child: CircularProgressIndicator());
             }
-            final wide = box.maxWidth >= 1040;
+            final wide = box.maxWidth >= 1000;
+            _close = !wide;
             final news = _news(context, few: !wide);
             final days = _days(context);
             Widget scroll(String name, List<Widget> children) =>
                 SingleChildScrollView(
                   key: PageStorageKey('briefing-$name'),
-                  padding: const EdgeInsets.all(8),
+                  padding: EdgeInsets.all(wide ? 8 : 4),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: children,
@@ -243,16 +244,16 @@ class _BriefingBoardState extends State<BriefingBoard> {
                   Expanded(flex: 9, child: edged(scroll('days', days))),
                 ] else
                   Expanded(
-                    flex: 9,
+                    flex: 10,
                     child: edged(
                       scroll('both', [
                         ...news,
-                        const Divider(height: 17),
+                        const Divider(height: 9),
                         ...days,
                       ]),
                     ),
                   ),
-                Expanded(flex: wide ? 13 : 11, child: _detail(context)),
+                Expanded(flex: wide ? 13 : 10, child: _detail(context)),
               ],
             );
           },
@@ -293,12 +294,15 @@ class _BriefingBoardState extends State<BriefingBoard> {
   }
 
   Widget _quiet(String text) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+    padding: EdgeInsets.fromLTRB(12, 4, 12, _close ? 6 : 10),
     child: Text(
       text,
       style: TextStyle(fontSize: 13, height: 1.45, color: AgendaColors.muted),
     ),
   );
+
+  /// Two lists in one, in a page with little room: set closer.
+  bool _close = false;
 
   /// How many news stand over the days in the one list of a narrow window,
   /// for today not to be pushed out of sight.
@@ -310,7 +314,7 @@ class _BriefingBoardState extends State<BriefingBoard> {
     // Those older than a week stand behind a button; in a narrow window all
     // but a few do.
     final recent = b.recent ?? b.news.length;
-    final most = widget.phone ? _fewNews - 1 : _fewNews;
+    final most = widget.phone || _close ? _fewNews - 1 : _fewNews;
     final shown = few && recent > most + 1 ? most : recent;
     final cut =
         !_allNews &&
@@ -327,7 +331,9 @@ class _BriefingBoardState extends State<BriefingBoard> {
     ].join(', ');
     return [
       Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 4, 4),
+        padding: _close
+            ? const EdgeInsets.fromLTRB(12, 2, 4, 0)
+            : const EdgeInsets.fromLTRB(12, 6, 4, 4),
         child: Row(
           children: [
             Expanded(
@@ -412,6 +418,9 @@ class _BriefingBoardState extends State<BriefingBoard> {
           alignment: Alignment.centerLeft,
           child: TextButton(
             key: const ValueKey('briefing-news-more'),
+            style: _close
+                ? TextButton.styleFrom(visualDensity: VisualDensity.compact)
+                : null,
             onPressed: () => setState(() => _allNews = true),
             child: Text(
               shown < recent
@@ -427,7 +436,9 @@ class _BriefingBoardState extends State<BriefingBoard> {
   List<Widget> _days(BuildContext context) => [
     for (final (n, g) in widget.briefing.groups.indexed) ...[
       Padding(
-        padding: EdgeInsets.fromLTRB(12, n == 0 ? 6 : 16, 4, n == 0 ? 4 : 6),
+        padding: _close
+            ? EdgeInsets.fromLTRB(12, n == 0 ? 0 : 10, 4, n == 0 ? 0 : 4)
+            : EdgeInsets.fromLTRB(12, n == 0 ? 6 : 16, 4, n == 0 ? 4 : 6),
         child: Row(
           children: [
             Expanded(
@@ -499,12 +510,14 @@ class _BriefingBoardState extends State<BriefingBoard> {
           borderRadius: BorderRadius.circular(9),
           onTap: () => widget.phone ? widget.onSelect(i.id) : _choose(i.id),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+            padding: _close
+                ? const EdgeInsets.fromLTRB(12, 5, 8, 5)
+                : const EdgeInsets.fromLTRB(12, 8, 10, 8),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  width: 70,
+                  width: _close ? 66 : 70,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 1),
                     child: Text(
@@ -521,7 +534,7 @@ class _BriefingBoardState extends State<BriefingBoard> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                SizedBox(width: _close ? 4 : 8),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -558,7 +571,9 @@ class _BriefingBoardState extends State<BriefingBoard> {
 
   Widget _detail(BuildContext context) {
     final i = _chosen;
-    if (i != null) return BriefingDetail(item: i, handlers: widget.handlers);
+    if (i != null) {
+      return BriefingDetail(item: i, handlers: widget.handlers, close: _close);
+    }
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -580,11 +595,15 @@ class BriefingDetail extends StatelessWidget {
     required this.item,
     required this.handlers,
     this.sheet = false,
+    this.close = false,
   });
 
   final BriefingItem item;
   final BriefingHandlers handlers;
   final bool sheet;
+
+  /// In a small page: set closer.
+  final bool close;
 
   @override
   Widget build(BuildContext context) {
@@ -592,7 +611,11 @@ class BriefingDetail extends StatelessWidget {
     final muted = TextStyle(fontSize: 13, color: AgendaColors.muted);
     final head = muted.copyWith(fontWeight: FontWeight.w600);
     final h = handlers;
-    final side = sheet ? 20.0 : 24.0;
+    final side = close
+        ? 16.0
+        : sheet
+        ? 20.0
+        : 24.0;
     return Column(
       key: ValueKey('briefing-detail-${i.id}'),
       mainAxisSize: sheet ? MainAxisSize.min : MainAxisSize.max,
@@ -602,14 +625,23 @@ class BriefingDetail extends StatelessWidget {
           fit: sheet ? FlexFit.loose : FlexFit.tight,
           child: SelectionArea(
             child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(side, sheet ? 0 : 20, side, 12),
+              padding: EdgeInsets.fromLTRB(
+                side,
+                sheet
+                    ? 0
+                    : close
+                    ? 12
+                    : 20,
+                side,
+                12,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     i.title,
-                    style: const TextStyle(
-                      fontSize: 19,
+                    style: TextStyle(
+                      fontSize: close ? 17 : 19,
                       height: 1.3,
                       fontWeight: FontWeight.w700,
                       letterSpacing: -.2,
@@ -649,7 +681,7 @@ class BriefingDetail extends StatelessWidget {
         ),
         if (i.actions.isNotEmpty || i.canRead || i.canFinish)
           Padding(
-            padding: EdgeInsets.fromLTRB(side, 8, side, 18),
+            padding: EdgeInsets.fromLTRB(side, 8, side, close ? 12 : 18),
             child: Wrap(
               spacing: 8,
               runSpacing: 8,

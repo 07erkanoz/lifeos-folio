@@ -188,6 +188,7 @@ class LibrarySidebar extends StatelessWidget {
                             IconButton.filled(
                               tooltip: 'Dosya Aç',
                               onPressed: pickFiles,
+                              color: scheme.onPrimary,
                               icon: const Icon(Icons.add_rounded),
                             ),
                             const SizedBox(height: 8),
@@ -222,6 +223,7 @@ class LibrarySidebar extends StatelessWidget {
                                   key: const ValueKey('sidebar-open-file'),
                                   tooltip: 'Dosya Aç',
                                   onPressed: pickFiles,
+                                  color: scheme.onPrimary,
                                   icon: const Icon(Icons.add_rounded),
                                 ),
                                 stretch: true,

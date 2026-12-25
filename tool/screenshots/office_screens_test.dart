@@ -1082,8 +1082,12 @@ void main() {
       _size(tester, const Size(1000, 760));
       await _shot(tester, 'ofis-anasayfa-dar');
       // An unfolded phone, beside the panel's icons.
-      _size(tester, const Size(774, 900));
+      _size(tester, const Size(814, 757));
       await _shot(tester, 'ofis-anasayfa-katlanir');
+      _size(tester, const Size(726, 845));
+      await _shot(tester, 'ofis-anasayfa-katlanir-dik');
+      _size(tester, const Size(1104, 776));
+      await _shot(tester, 'ofis-anasayfa-tablet');
       _size(tester, phone);
       await tester.pumpWidget(
         _app(
